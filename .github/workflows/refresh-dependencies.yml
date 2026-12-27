@@ -75,7 +75,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for workflow in build.yml deploy.yml contracts-ci.yml; do
+          # Only workflows that exist in .github/workflows/ and accept
+          # workflow_dispatch. There is no deploy.yml: production deploys
+          # to Cloudflare Workers outside Actions (docs/hosting.md).
+          for workflow in build.yml contracts-ci.yml; do
             curl --fail-with-body --silent --show-error \
               --request POST \
               --url "https://api.github.com/repos/$GH_REPOSITORY/actions/workflows/$workflow/dispatches" \
