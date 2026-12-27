@@ -106,9 +106,13 @@ export function CreatorSteps({ showMore = true }: { showMore?: boolean }) {
           </p>
         </div>
 
-        <ol className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {steps.map((step) => (
-            <li key={step.n} className="lift card flex flex-col p-6">
+            <ol className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {steps.map((step, i) => (
+                <li
+                  key={step.n}
+                  className="lift card float-soft flex flex-col p-6"
+                  style={{ animationDelay: `-${i * 1.6}s` }}
+                >
               <span className="step-num">{step.n}</span>
               <h3 className="mt-4 text-[19px] leading-tight">{step.title}</h3>
               <p className="mt-2.5 text-[13px] leading-6 text-mute">{step.body}</p>
@@ -146,8 +150,8 @@ export function CreatorFeatures() {
 
           <div className="grid gap-4 sm:grid-cols-2">
             {features.map(({ icon: Icon, title, body }) => (
-              <div key={title} className="lift card p-5">
-                <span className="glass grid h-9 w-9 place-items-center rounded-full text-paper">
+                  <div key={title} className="lift card p-5">
+                    <span className="glass halo grid h-9 w-9 place-items-center rounded-full text-paper">
                   <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
                 </span>
                 <h3 className="mt-4 text-[16px] leading-tight">{title}</h3>
@@ -190,10 +194,10 @@ export function CreatorFaq() {
 
 export function CreatorCta() {
   return (
-    <section className="relative overflow-hidden border-t border-line">
-      <div className="hero-aurora pointer-events-none absolute inset-0" aria-hidden="true" />
-      <div className="grid-noise pointer-events-none absolute inset-0 opacity-20" aria-hidden="true" />
-      <div className="wrap relative flex flex-col items-center py-20 text-center sm:py-28">
+        <section className="relative overflow-hidden border-t border-line">
+          <div className="hero-aurora pointer-events-none absolute inset-0" aria-hidden="true" />
+          <div className="grid-noise grid-drift pointer-events-none absolute inset-0 opacity-20" aria-hidden="true" />
+          <div className="wrap relative flex flex-col items-center py-20 text-center sm:py-28">
         <p className="eyebrow">Make it yours</p>
         <h2 className="mt-4 max-w-[680px] text-balance text-[34px] leading-[1.04] sm:text-[52px]">
           The next piece someone falls for could be yours.

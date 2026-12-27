@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Hero } from "@/components/hero";
+import { Marquee } from "@/components/marquee";
 import {
   CreatorCta,
   CreatorFaq,
@@ -17,10 +18,21 @@ export const metadata: Metadata = {
 
 export default function HomePage() {
   return (
-    <main>
-      <Hero />
+        <main>
+          <Hero />
+          <Marquee
+            items={[
+              "Launch a collection",
+              "Mint up to 200 pieces",
+              "Royalties on every resale",
+              "Built on Base mainnet",
+              "No listing fees",
+              "A wallet included",
+              "Your contract, your name",
+            ]}
+          />
 
-      <section className="border-b border-line">
+          <section className="border-b border-line">
         <div className="wrap py-12 sm:py-16">
           <div className="mx-auto max-w-[640px] text-center">
             <p className="eyebrow">Onchain, right now</p>

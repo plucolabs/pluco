@@ -5,8 +5,9 @@ export function Hero() {
   return (
     <section className="relative overflow-hidden border-b border-line">
       <div className="hero-aurora pointer-events-none absolute inset-0" aria-hidden="true" />
-      <div className="grid-noise pointer-events-none absolute inset-0 opacity-30" aria-hidden="true" />
-      <div className="wrap relative flex flex-col items-center pb-20 pt-24 text-center sm:pb-28 sm:pt-32 lg:pb-32 lg:pt-36">
+        <div className="grid-noise grid-drift pointer-events-none absolute inset-0 opacity-30" aria-hidden="true" />
+        <div className="wrap relative flex flex-col items-center pb-20 pt-24 text-center sm:pb-28 sm:pt-32 lg:pb-32 lg:pt-36">
+          <div className="hero-ring" aria-hidden="true" />
         <p className="rise glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium text-body">
           <span className="live-dot" aria-hidden="true" /> Live on Base mainnet
         </p>

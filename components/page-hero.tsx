@@ -9,7 +9,8 @@ export function PageHero({
 }) {
   return (
     <section className="relative overflow-hidden border-b border-line text-center">
-      <div className="grid-noise absolute inset-0 opacity-30" />
+          <div className="hero-aurora pointer-events-none absolute inset-0" aria-hidden="true" />
+          <div className="grid-noise grid-drift pointer-events-none absolute inset-0 opacity-30" aria-hidden="true" />
       <div className="wrap relative flex flex-col items-center py-12 sm:py-16">
         <p className="eyebrow">{eyebrow}</p>
         <h1 className="mt-4 max-w-[900px] text-balance text-[34px] leading-[1.05] sm:text-[48px]">{title}</h1>
