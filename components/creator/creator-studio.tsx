@@ -11,11 +11,12 @@
  * unsupported calls fail honestly in the notice area.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { BrowserProvider, Contract, formatEther, JsonRpcProvider } from "ethers";
-import { ArrowUpRight, Loader2, Plus, Settings2 } from "lucide-react";
+import { ArrowDownToLine, ArrowUpRight, Eye, EyeOff, Images, Loader2, Pause, Play, Plus, RefreshCw, Save, Settings2 } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
+import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isAddress, loadChainConfig } from "@/lib/chain-config";
 import { BASE_RPC_URL } from "@/lib/rpc";
 import { shortAddress } from "@/lib/onchain";
@@ -80,11 +81,11 @@ function errorMessage(error: unknown, fallback: string): string {
 
 export function CreatorStudio() {
   const { account, provider, switchChain, onBase } = useWallet();
-  const { catalog } = useCatalog();
+  const { catalog, error: catalogError } = useCatalog();
   const activityStats = useActivityStats();
   const [collections, setCollections] = useState<StudioCollection[]>([]);
   const [credit, setCredit] = useState("0");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [txHash, setTxHash] = useState("");
@@ -93,10 +94,13 @@ export function CreatorStudio() {
   const [royaltyInput, setRoyaltyInput] = useState("");
   const [royaltyReceiver, setRoyaltyReceiver] = useState("");
 
-  const refresh = useCallback(async () => {
+  const refreshGeneration = useRef(0);
+  const refresh = useCallback(async (preserveNotice = false) => {
+    const generation = ++refreshGeneration.current;
     if (!account) {
       setCollections([]);
       setCredit("0");
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -143,12 +147,16 @@ export function CreatorStudio() {
       );
       const market = new Contract(config.marketplace, MARKET_READ, read);
       const balance = await market.credits(account).catch(() => BigInt(0));
+      if (generation !== refreshGeneration.current) return;
       setCollections(rows);
       setCredit(formatEther(balance as bigint));
     } catch (error) {
-      setNotice(errorMessage(error, "Could not load your creator studio."));
+      if (generation !== refreshGeneration.current) return;
+      // A background refresh after a confirmed transaction must not replace
+      // the success message with a read error.
+      if (!preserveNotice) setNotice(errorMessage(error, "Could not load your creator studio."));
     } finally {
-      setLoading(false);
+      if (generation === refreshGeneration.current) setLoading(false);
     }
   }, [account]);
 
@@ -177,6 +185,9 @@ export function CreatorStudio() {
     await switchChain(BASE_MAINNET);
     const wallet = new BrowserProvider(provider as never);
     const signer = await wallet.getSigner();
+    if ((await signer.getAddress()).toLowerCase() !== account.toLowerCase()) {
+      throw new Error("The wallet account changed. Reconnect the wallet that owns this collection.");
+    }
     return new Contract(address, abi, signer);
   }
 
@@ -191,7 +202,7 @@ export function CreatorStudio() {
       const receipt = await tx.wait();
       if (!receipt || receipt.status !== 1) throw new Error("Transaction did not confirm.");
       setNotice(done);
-      await refresh();
+      await refresh(true);
     } catch (error) {
       setNotice(errorMessage(error, "Transaction failed."));
     } finally {
@@ -235,7 +246,7 @@ export function CreatorStudio() {
       const receipt = await tx.wait();
       if (!receipt || receipt.status !== 1) throw new Error("Registry update did not confirm.");
       setNotice("Collection profile updated. The collection page now shows the new logo, banner and links.");
-      await refresh();
+      await refresh(true);
     } catch (error) {
       setNotice(errorMessage(error, "Could not update the collection profile."));
     } finally {
@@ -244,6 +255,10 @@ export function CreatorStudio() {
   }
 
   async function saveRoyalty(row: StudioCollection) {
+    if (!/^\d+(\.\d{1,2})?$/.test(royaltyInput.trim())) {
+      setNotice("Enter a royalty percentage between 0% and 20% (up to two decimals).");
+      return;
+    }
     const percent = Number(royaltyInput);
     if (!Number.isFinite(percent) || percent < 0 || percent > 20) {
       setNotice("Royalty must be between 0% and 20%.");
@@ -274,9 +289,11 @@ export function CreatorStudio() {
           Connect the wallet you use to register collections to create collections and items,
           edit collection settings, and withdraw marketplace proceeds.
         </p>
-        <div className="mt-6 flex flex-wrap gap-2">
-          <Link href="/launch" className="btn">Create a collection</Link>
-          <Link href="/connect" className="btn-secondary">Connect wallet</Link>
+        <div className="mt-6 max-w-[420px]">
+          <WalletButtons />
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Link href="/launch" className="btn-secondary"><Plus size={14} aria-hidden="true" /> Create a collection</Link>
         </div>
       </div>
     );
@@ -294,10 +311,28 @@ export function CreatorStudio() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/launch" className="btn"><Plus size={14} /> New collection</Link>
-          <Link href="/mint" className="btn-secondary">Create item</Link>
-          <button type="button" onClick={() => void refresh()} className="btn-secondary">Refresh</button>
+          <Link href="/mint" className="btn-secondary"><Plus size={14} aria-hidden="true" /> Create item</Link>
+          <button type="button" onClick={() => void refresh()} disabled={loading} className="btn-secondary disabled:opacity-50">
+            <RefreshCw size={14} className={loading ? "animate-spin" : ""} aria-hidden="true" /> Refresh
+          </button>
         </div>
       </header>
+
+      {notice ? (
+        <p role="status" className="break-all rounded-2xl border border-line bg-surface p-4 text-sm">
+          {notice}
+          {txHash ? (
+            <a className="link-underline ml-2 inline-flex items-center gap-1" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">
+              View transaction <ArrowUpRight size={13} aria-hidden="true" />
+            </a>
+          ) : null}
+        </p>
+      ) : null}
+      {catalogError ? (
+        <p role="status" className="text-[12px] leading-5 text-faint">
+          Marketplace listing totals could not be read, so “Listed now” may be incomplete. Collection settings below still read directly from Base.
+        </p>
+      ) : null}
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Studio totals">
         {[
@@ -350,6 +385,7 @@ export function CreatorStudio() {
             }
             className="btn disabled:opacity-40"
           >
+            {busy === "withdraw" ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowDownToLine size={14} aria-hidden="true" />}
             {busy === "withdraw" ? "Withdrawing…" : "Withdraw proceeds"}
           </button>
         </div>
@@ -370,12 +406,15 @@ export function CreatorStudio() {
           </p>
         ) : collections.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-line-strong p-8 text-center">
-            <h3 className="text-lg">No registered collections found.</h3>
+            <span className="mx-auto grid h-11 w-11 place-items-center rounded-full border border-line bg-surface">
+              <Images size={18} aria-hidden="true" />
+            </span>
+            <h3 className="mt-3 text-lg">No registered collections found.</h3>
             <p className="mx-auto mt-2 max-w-[460px] text-sm leading-6 text-mute">
               Collections registered by this wallet appear here with stats and settings. Create
               your first collection to get started.
             </p>
-            <Link href="/launch" className="btn mt-5 inline-flex">Create a collection</Link>
+            <Link href="/launch" className="btn mt-5 inline-flex"><Plus size={14} aria-hidden="true" /> Create a collection</Link>
           </div>
         ) : (
           <div className="space-y-4">
@@ -485,6 +524,7 @@ export function CreatorStudio() {
                             onClick={() => void saveProfile(row)}
                             className="btn mt-4 disabled:opacity-40"
                           >
+                            {busy === "profile-" + row.address ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Save size={13} aria-hidden="true" />}
                             {busy === "profile-" + row.address ? "Saving…" : "Save profile"}
                           </button>
                         </div>
@@ -514,6 +554,7 @@ export function CreatorStudio() {
                                 }
                                 className="btn-secondary disabled:opacity-40"
                               >
+                                {busy === "active-" + row.address ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : row.active ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
                                 {busy === "active-" + row.address ? "Confirming…" : row.active ? "Delist collection" : "Relist collection"}
                               </button>
                               {isOwner && row.saleOpen !== null ? (
@@ -533,6 +574,7 @@ export function CreatorStudio() {
                                   }
                                   className="btn-secondary disabled:opacity-40"
                                 >
+                                  {busy === "sale-" + row.address ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : row.saleOpen ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
                                   {busy === "sale-" + row.address ? "Confirming…" : row.saleOpen ? "Pause primary sale" : "Open primary sale"}
                                 </button>
                               ) : null}
@@ -556,6 +598,7 @@ export function CreatorStudio() {
                                 <span className="text-xs text-body">Royalty %</span>
                                 <input
                                   value={royaltyInput}
+                                  disabled={!isOwner}
                                   onChange={(event) => setRoyaltyInput(event.target.value)}
                                   inputMode="decimal"
                                   placeholder="7.5"
@@ -566,6 +609,7 @@ export function CreatorStudio() {
                                 <span className="text-xs text-body">Receiver</span>
                                 <input
                                   value={royaltyReceiver}
+                                  disabled={!isOwner}
                                   onChange={(event) => setRoyaltyReceiver(event.target.value)}
                                   placeholder="0x…"
                                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper"
@@ -578,6 +622,7 @@ export function CreatorStudio() {
                               onClick={() => void saveRoyalty(row)}
                               className="btn-secondary mt-3 disabled:opacity-40"
                             >
+                              {busy === "royalty-" + row.address ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Save size={13} aria-hidden="true" />}
                               {busy === "royalty-" + row.address ? "Confirming…" : "Save royalty"}
                             </button>
                           </div>
@@ -592,16 +637,6 @@ export function CreatorStudio() {
         )}
       </section>
 
-      {notice ? (
-        <p role="status" className="break-all rounded-2xl border border-line bg-surface p-4 text-sm">
-          {notice}
-          {txHash ? (
-            <a className="link-underline ml-2" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">
-              View transaction
-            </a>
-          ) : null}
-        </p>
-      ) : null}
     </div>
   );
 }

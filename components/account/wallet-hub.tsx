@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDownToLine, Copy, ExternalLink, Loader2, RefreshCw, Wallet } from "lucide-react";
+import { ArrowDownToLine, Copy, ExternalLink, Loader2, LogOut, RefreshCw, TriangleAlert, Wallet } from "lucide-react";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth, loadChainConfig } from "@/lib/chain-config";
@@ -113,7 +113,6 @@ export function WalletHub() {
             <WalletButtons />
             {options.length === 0 && !connecting && <p className="mt-3 text-[11px] leading-5 text-faint">If your wallet is not installed in this browser, choose WalletConnect to pair it from your phone.</p>}
           </div>
-          {error && <p role="alert" className="mt-3 text-[12px] text-gold">{error}</p>}
         </div>
       )}
 
@@ -124,10 +123,10 @@ export function WalletHub() {
         </button>
         {account && !onBase ? (
           <button type="button" onClick={() => void switchToBase().catch(() => undefined)} className="btn-secondary h-12 w-full">
-            Switch to Base
+            <TriangleAlert size={15} aria-hidden="true" /> Switch to Base
           </button>
         ) : account ? (
-          <button type="button" onClick={disconnect} className="btn-secondary h-12 w-full">Disconnect wallet</button>
+          <button type="button" onClick={disconnect} className="btn-secondary h-12 w-full"><LogOut size={15} aria-hidden="true" /> Disconnect wallet</button>
         ) : (
           <button type="button" onClick={() => void connect("hosted")} disabled={connecting} className="btn-secondary h-12 w-full">
             {connecting ? <Loader2 size={15} className="animate-spin" /> : <Wallet size={15} />}
@@ -135,6 +134,7 @@ export function WalletHub() {
           </button>
         )}
       </div>
+      {account && error ? <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{error}</p> : null}
       {notice && <p role="status" className="mt-3 text-[12px] leading-5 text-mute">{notice}</p>}
       <div className="mt-5 border-t border-line pt-4">
         <p className="text-[12px] leading-6 text-mute">

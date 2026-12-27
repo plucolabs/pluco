@@ -8,7 +8,8 @@
 
 import { useMemo } from "react";
 import Link from "next/link";
-import { ArrowRight, BadgeCheck, Flame, LayoutGrid, Loader2, TrendingUp } from "lucide-react";
+import { ArrowRight, Compass, Flame, Inbox, LayoutGrid, Loader2, Plus, Sparkles, Store, Trophy, TrendingUp } from "lucide-react";
+import { categoryIcon, EmptyState, STAT_ICONS, VerifiedBadge } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth } from "@/lib/market/format";
 import { CollectionSummary, MarketItem } from "@/lib/market/types";
@@ -39,7 +40,7 @@ function FeaturedCard({ item, large }: { item: MarketItem; large?: boolean }) {
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-4 pt-14 text-white">
         <p className="flex items-center gap-1 text-[12px] font-medium text-white/80">
           <span className="truncate">{item.collectionName}</span>
-          <BadgeCheck size={13} className="shrink-0" aria-label="Registered collection" />
+          <VerifiedBadge size={14} />
         </p>
         <div className="mt-1 flex items-end justify-between gap-3">
           <h3 className={large ? "truncate text-[22px] sm:text-[28px]" : "truncate text-[16px]"}>{item.name}</h3>
@@ -79,17 +80,17 @@ export function FeaturedHero() {
           </p>
           <div className="rise rise-3 mt-7 flex flex-wrap gap-3">
             <Link href="/explore" className="btn btn-light h-11 px-5 text-[13.5px]">
-              Explore <ArrowRight size={15} />
+              <Compass size={16} aria-hidden="true" /> Explore <ArrowRight size={16} aria-hidden="true" />
             </Link>
             <Link href="/launch" className="btn-secondary h-11 px-5 text-[13.5px]">
-              Create a collection
+              <Plus size={16} aria-hidden="true" /> Create a collection
             </Link>
           </div>
         </div>
 
         {loading ? (
           <div className="mt-10 flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-10 text-[13px] text-faint" role="status">
-            <Loader2 size={15} className="animate-spin" /> Reading featured listings from Base…
+            <Loader2 size={16} aria-hidden="true" className="animate-spin" /> Reading featured listings from Base…
           </div>
         ) : items.length ? (
           <div className="mt-10 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
@@ -101,14 +102,14 @@ export function FeaturedHero() {
             </div>
           </div>
         ) : (
-          <div className="mt-10 rounded-2xl border border-dashed border-line-strong p-8 text-center">
-            <h2 className="text-[20px]">The market opens with its first listing.</h2>
+          <EmptyState icon={Store} className="mt-10 rounded-2xl border border-dashed border-line-strong p-8">
+            <h2 className="mt-4 text-[20px]">The market opens with its first listing.</h2>
             <p className="mx-auto mt-2 max-w-[440px] text-[13px] leading-6 text-mute">
               No active listings are on Base yet. Featured pieces appear here automatically as
               sellers list them.
             </p>
-            <Link href="/mint" className="btn btn-light mt-5 h-10 px-5 text-[13px]">Mint the first piece</Link>
-          </div>
+            <Link href="/mint" className="btn btn-light mt-5 h-10 px-5 text-[13px]"><Sparkles size={14} aria-hidden="true" />Mint the first piece</Link>
+          </EmptyState>
         )}
       </div>
     </section>
@@ -136,26 +137,28 @@ export function TrendingTable() {
     <section className="wrap py-12 sm:py-14" aria-labelledby="trending-heading">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow flex items-center gap-1.5"><Flame size={12} /> Trending</p>
+          <p className="eyebrow flex items-center gap-1.5"><Flame size={14} aria-hidden="true" /> Trending</p>
           <h2 id="trending-heading" className="mt-2 text-[26px] sm:text-[32px]">Trending collections</h2>
         </div>
         <div className="flex gap-2" role="group" aria-label="Trending period">
-          <span className="rounded-full bg-paper px-3.5 py-1.5 text-[12px] font-semibold text-ink">Live</span>
-          <Link href="/rankings" className="rounded-full border border-line px-3.5 py-1.5 text-[12px] font-medium text-body transition hover:border-line-strong hover:text-paper">
-            All rankings
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-paper px-3.5 py-1.5 text-[12px] font-semibold text-ink"><span className="live-dot" aria-hidden="true" />Live</span>
+          <Link href="/rankings" className="inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-[12px] font-medium text-body transition hover:border-line-strong hover:text-paper">
+            <Trophy size={14} aria-hidden="true" /> All rankings
           </Link>
         </div>
       </div>
 
       {loading ? (
         <div className="mt-6 flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
-          <Loader2 size={14} className="animate-spin" /> Ranking collections…
+          <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Ranking collections…
         </div>
       ) : !rows.length ? (
-        <p className="mt-6 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] leading-6 text-mute">
-          No registered collections yet. Trending fills in from real Base registry and listing data —
-          nothing is estimated.
-        </p>
+        <EmptyState icon={Inbox} className="mt-6 rounded-2xl border border-line bg-surface px-5 py-8">
+          <p className="mt-3 max-w-[480px] text-[13px] leading-6 text-mute">
+            No registered collections yet. Trending fills in from real Base registry and listing data —
+            nothing is estimated.
+          </p>
+        </EmptyState>
       ) : (
         <div className="mt-6 grid gap-x-10 lg:grid-cols-2">
           {[rows.slice(0, 5), rows.slice(5, 10)].map((half, halfIndex) => (
@@ -165,11 +168,11 @@ export function TrendingTable() {
                   <tr className="border-b border-line text-[11px] text-faint">
                     <th className="py-2.5 pr-2 font-medium">#</th>
                     <th className="py-2.5 font-medium">Collection</th>
-                    <th className="py-2.5 text-right font-medium">Floor</th>
-                    <th className="py-2.5 text-right font-medium">7d</th>
-                    <th className="py-2.5 pl-3 text-right font-medium">Volume</th>
-                    <th className="hidden py-2.5 pl-3 text-right font-medium sm:table-cell">Sales</th>
-                    <th className="hidden py-2.5 pl-3 text-right font-medium md:table-cell">Listed</th>
+                    <th scope="col" className="py-2.5 text-right font-medium"><span className="inline-flex items-center gap-1"><STAT_ICONS.floor size={14} aria-hidden="true" />Floor</span></th>
+                    <th scope="col" className="py-2.5 text-right font-medium"><span className="inline-flex items-center gap-1"><STAT_ICONS.change size={14} aria-hidden="true" />7d</span></th>
+                    <th scope="col" className="py-2.5 pl-3 text-right font-medium"><span className="inline-flex items-center gap-1"><STAT_ICONS.volume size={14} aria-hidden="true" />Volume</span></th>
+                    <th scope="col" className="hidden py-2.5 pl-3 text-right font-medium sm:table-cell"><span className="inline-flex items-center gap-1"><STAT_ICONS.sales size={14} aria-hidden="true" />Sales</span></th>
+                    <th scope="col" className="hidden py-2.5 pl-3 text-right font-medium md:table-cell"><span className="inline-flex items-center gap-1"><STAT_ICONS.listed size={14} aria-hidden="true" />Listed</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -184,7 +187,7 @@ export function TrendingTable() {
                           <span className="min-w-0">
                             <span className="flex items-center gap-1 text-[13.5px] font-semibold text-paper">
                               <span className="truncate">{row.name}</span>
-                              <BadgeCheck size={13} className="shrink-0 text-mute" aria-label="Registered" />
+                              <VerifiedBadge size={14} className="text-mute" />
                             </span>
                             <span className="block truncate text-[11.5px] text-faint">{row.category} · {compact(row.listedCount)} listed</span>
                           </span>
@@ -235,27 +238,30 @@ export function CategoryStrip() {
       <div className="wrap py-10">
         <div className="flex items-end justify-between gap-4">
           <div>
-            <p className="eyebrow flex items-center gap-1.5"><LayoutGrid size={12} /> Categories</p>
+            <p className="eyebrow flex items-center gap-1.5"><LayoutGrid size={14} aria-hidden="true" /> Categories</p>
             <h2 id="categories-heading" className="mt-2 text-[24px] sm:text-[30px]">Browse by category</h2>
           </div>
-          <Link href="/explore" className="link-underline shrink-0 text-[12.5px] text-mute hover:text-paper">Explore all</Link>
+          <Link href="/explore" className="link-underline inline-flex shrink-0 items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><Compass size={14} aria-hidden="true" />Explore all</Link>
         </div>
         <div className="scrollbar-hide -mx-1 mt-6 flex gap-3 overflow-x-auto px-1 pb-1">
-          {categories.map((category) => (
+          {categories.map((category) => {
+            const CategoryIcon = categoryIcon(category);
+            return (
             <Link
               key={category}
               href={"/explore/?q=" + encodeURIComponent(category)}
               className="lift group w-[168px] shrink-0 rounded-2xl border border-line bg-surface p-4 focus-ring"
             >
-              <span className="grid h-10 w-10 place-items-center rounded-xl bg-surface-2 text-[15px] font-semibold uppercase text-paper">
-                {category.slice(0, 1)}
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-surface-2 text-paper">
+                <CategoryIcon size={18} aria-hidden="true" />
               </span>
               <span className="mt-3 block truncate text-[14px] font-semibold text-paper">{category}</span>
               <span className="num mt-0.5 block text-[12px] text-faint">
                 {counts.get(category) ? compact(counts.get(category)!) + " listed" : "Explore"}
               </span>
             </Link>
-          ))}
+            );
+          })}
         </div>
       </div>
     </section>
@@ -281,14 +287,14 @@ export function NotableCollections() {
     <section className="wrap py-12 sm:py-14" aria-labelledby="notable-heading">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow flex items-center gap-1.5"><TrendingUp size={12} /> Notable</p>
+          <p className="eyebrow flex items-center gap-1.5"><TrendingUp size={14} aria-hidden="true" /> Notable</p>
           <h2 id="notable-heading" className="mt-2 text-[26px] sm:text-[32px]">Notable collections</h2>
         </div>
-        <Link href="/collections" className="link-underline text-[12.5px] text-mute hover:text-paper">All collections</Link>
+        <Link href="/collections" className="link-underline inline-flex items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><LayoutGrid size={14} aria-hidden="true" />All collections</Link>
       </div>
       {loading ? (
         <div className="mt-6 flex items-center gap-3 text-[13px] text-faint" role="status">
-          <Loader2 size={14} className="animate-spin" /> Loading collections…
+          <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Loading collections…
         </div>
       ) : (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -307,39 +313,39 @@ export function NotableCollections() {
                 <div className="p-4">
                   <p className="flex items-center gap-1.5 text-[15px] font-semibold text-paper">
                     <span className="truncate">{row.name}</span>
-                    <BadgeCheck size={14} className="shrink-0 text-mute" aria-label="Registered" />
+                    <VerifiedBadge size={14} className="text-mute" />
                   </p>
                   <p className="mt-1 line-clamp-2 min-h-[36px] text-[12.5px] leading-[18px] text-mute">
                     {row.description || row.category + " collection registered on Base."}
                   </p>
                   <dl className="mt-4 grid grid-cols-3 gap-x-2 gap-y-3 border-t border-line pt-3 text-center">
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Floor</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.floor size={14} aria-hidden="true" />Floor</dt>
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">{row.floorEth === null ? "—" : formatEth(row.floorEth)}</dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">7d change</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.change size={14} aria-hidden="true" />7d change</dt>
                       <dd className="mt-1"><ChangeBadge value={row.floorChange7d} /></dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Volume</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.volume size={14} aria-hidden="true" />Volume</dt>
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">
                         {(() => { const volume = statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? "—" : formatEth(volume); })()}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Sales</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.sales size={14} aria-hidden="true" />Sales</dt>
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">{statsFor(activityStats, row.key) === null ? "—" : compact(statsFor(activityStats, row.key)!.sales)}</dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Listed</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.listed size={14} aria-hidden="true" />Listed</dt>
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">
                         {compact(row.listedCount)}
                         {listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercent(row.listedCount, row.itemCount)!.toFixed(0)}%</span> : null}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Items</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.items size={14} aria-hidden="true" />Items</dt>
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">{row.itemCount === null ? "—" : compact(row.itemCount)}</dd>
                     </div>
                   </dl>

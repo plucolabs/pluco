@@ -24,7 +24,7 @@ export function Button({ href, children, variant = "primary", className, arrow =
       )}
     >
       {children}
-      {arrow && <ArrowUpRight size={14} strokeWidth={1.75} />}
+      {arrow && <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" />}
     </Link>
   );
 }

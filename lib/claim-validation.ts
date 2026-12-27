@@ -77,6 +77,9 @@ export function validateClaimDraft(draft: ClaimDraft): string | null {
     return "Content hash must be a 32-byte hex value.";
   }
   if (draft.tokenId && !/^\d+$/.test(draft.tokenId)) return "Token ID must be a non-negative integer.";
+  if (draft.tokenId && BigInt(draft.tokenId) >= (BigInt(1) << BigInt(256)) - BigInt(1)) {
+    return "Token ID is out of range; leave it blank for a collection-wide claim.";
+  }
   const days = Number(draft.validDays);
   if (!Number.isInteger(days) || days < 0 || days > MAX_EXPIRY_DAYS) {
     return "Expiry must be between 0 and " + MAX_EXPIRY_DAYS + " days.";

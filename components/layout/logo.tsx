@@ -24,7 +24,7 @@ export function Logo({
     >
       <Image
         src={asset("/brand/pluco-wordmark-white.png")}
-        alt="PLUCO"
+        alt=""
         width={400}
         height={200}
         priority

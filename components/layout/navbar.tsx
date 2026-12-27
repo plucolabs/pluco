@@ -5,12 +5,22 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  BookOpen,
+  Brush,
   CircleUser,
+  Compass,
   Gift,
+  Info,
+  LayoutGrid,
   Menu,
+  Palette,
+  Plus,
+  ScrollText,
   Search,
   Settings,
+  Sparkles,
   Star,
+  Trophy,
   Wallet,
   X,
 } from "lucide-react";
@@ -21,28 +31,28 @@ import { loadWallet } from "@/lib/wallet/embedded-wallet";
 import { useWallet } from "../account/wallet-provider";
 
 const primary = [
-  ["Explore", "/explore"],
-  ["Collections", "/collections"],
-  ["Rankings", "/rankings"],
-  ["Activity", "/activity"],
-  ["Create", "/studio"],
-];
+  { label: "Explore", href: "/explore", icon: Compass },
+  { label: "Collections", href: "/collections", icon: LayoutGrid },
+  { label: "Rankings", href: "/rankings", icon: Trophy },
+  { label: "Activity", href: "/activity", icon: Activity },
+  { label: "Create", href: "/studio", icon: Plus },
+] as const;
 
 const siteLinks = [
-  ["For creators", "/creators"],
-  ["About", "/about"],
-  ["Protocol", "/protocol"],
-  ["Docs", "/docs"],
-];
+  { label: "For creators", href: "/creators", icon: Palette },
+  { label: "About", href: "/about", icon: Info },
+  { label: "Protocol", href: "/protocol", icon: ScrollText },
+  { label: "Docs", href: "/docs", icon: BookOpen },
+] as const;
 
 const accountLinks = [
   { label: "Profile", href: "/profile/view", icon: CircleUser },
-  { label: "Creator Studio", href: "/studio", icon: Settings },
+  { label: "Creator Studio", href: "/studio", icon: Brush },
   { label: "Wallets", href: "/app/wallet", icon: Wallet },
-  { label: "Watchlist", href: "/explore", icon: Star },
+  { label: "Explore", href: "/explore", icon: Star },
   { label: "Activity", href: "/activity", icon: Activity },
-  { label: "Rewards", href: "/community", icon: Gift },
-  { label: "Settings", href: "/connect", icon: Settings },
+  { label: "Community", href: "/community", icon: Gift },
+  { label: "Account", href: "/connect", icon: Settings },
 ];
 
 export function Navbar() {
@@ -106,27 +116,38 @@ export function Navbar() {
           </div>
 
           <form onSubmit={search} className="relative hidden min-w-0 flex-1 md:block" role="search">
-            <Search size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
+            <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
             <input
               data-bare
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search collections, items and creators"
               aria-label="Search collections, items and creators"
-              className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none transition placeholder:text-faint hover:border-line-strong focus:border-line-strong"
+              className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-11 text-[13.5px] text-paper outline-none transition placeholder:text-faint hover:border-line-strong focus:border-line-strong"
             />
+            {query ? (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setQuery("")}
+                className="focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint transition hover:text-paper"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            ) : null}
           </form>
 
           <nav className="hidden shrink-0 items-center gap-0.5 lg:flex" aria-label="Primary">
-            {primary.map(([label, href]) => {
+            {primary.map(({ label, href, icon: Icon }) => {
               const active = pathname === href || pathname.startsWith(href + "/");
               return (
                 <Link
                   key={href}
                   href={href}
                   aria-current={active ? "page" : undefined}
-                  className={`focus-ring rounded-full px-3 py-2 text-[13.5px] font-semibold transition hover:bg-paper/[.06] hover:text-paper ${active ? "text-paper" : "text-body"}`}
+                  className={`focus-ring inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[13.5px] font-semibold transition hover:bg-paper/[.06] hover:text-paper ${active ? "text-paper" : "text-body"}`}
                 >
+                  <Icon size={16} aria-hidden="true" />
                   {label}
                 </Link>
               );
@@ -141,18 +162,20 @@ export function Navbar() {
                   onClick={() => setMenuOpen((value) => !value)}
                   className="glass focus-ring inline-flex h-9 w-9 items-center justify-center rounded-full text-paper lg:hidden"
                 >
-                  {menuOpen ? <X size={16} /> : <Menu size={16} />}
+                  {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
                 </button>
                 <Link
                   href="/app"
-                  className="glass focus-ring hidden h-9 items-center rounded-full px-3.5 text-[12px] font-semibold text-paper sm:inline-flex"
+                  className="glass focus-ring hidden h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold text-paper sm:inline-flex"
                 >
+                  <Sparkles size={14} aria-hidden="true" />
                   Join
                 </Link>
             {address ? (
               <button
                 type="button"
                 aria-label="Account menu"
+                aria-haspopup="true"
                 aria-expanded={open}
                 onClick={() => setOpen((value) => !value)}
                 className="focus-ring inline-flex h-10 items-center rounded-full transition hover:opacity-90"
@@ -169,28 +192,31 @@ export function Navbar() {
           {menuOpen && (
             <div className="fixed inset-x-0 top-[64px] z-40 border-b border-line bg-ink/95 px-6 pb-5 pt-2 backdrop-blur-xl lg:hidden">
               <form onSubmit={search} className="relative mb-3 md:hidden" role="search">
-                <Search size={15} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
+                <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
                 <input data-bare value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search collections, items and creators" aria-label="Search collections, items and creators" className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-faint" />
               </form>
               <nav className="grid gap-0.5" aria-label="Menu">
-                {primary.map(([label, href]) => (
+                {primary.map(({ label, href, icon: Icon }) => (
                   <Link
                     key={href}
                     href={href}
                     onClick={() => setMenuOpen(false)}
-                    className="focus-ring rounded-xl px-2 py-2.5 text-[15px] font-medium text-paper transition hover:bg-paper/[.05]"
+                    aria-current={pathname === href || pathname.startsWith(href + "/") ? "page" : undefined}
+                    className="focus-ring flex items-center gap-3 rounded-xl px-2 py-2.5 text-[15px] font-medium text-paper transition hover:bg-paper/[.05]"
                   >
+                    <Icon size={18} aria-hidden="true" className="text-mute" />
                     {label}
                   </Link>
                 ))}
                 <div className="my-2 h-px bg-line" />
-                {siteLinks.map(([label, href]) => (
+                {siteLinks.map(({ label, href, icon: Icon }) => (
                   <Link
                     key={href}
                     href={href}
                     onClick={() => setMenuOpen(false)}
-                    className="focus-ring rounded-xl px-2 py-2.5 text-[14px] text-body transition hover:bg-paper/[.05] hover:text-paper"
+                    className="focus-ring flex items-center gap-3 rounded-xl px-2 py-2.5 text-[14px] text-body transition hover:bg-paper/[.05] hover:text-paper"
                   >
+                    <Icon size={16} aria-hidden="true" className="text-faint" />
                     {label}
                   </Link>
                 ))}
@@ -199,6 +225,7 @@ export function Navbar() {
                   onClick={() => setMenuOpen(false)}
                   className="btn btn-light mt-3 h-11 text-[13px]"
                 >
+                  <Sparkles size={16} aria-hidden="true" />
                   Join PLUCO
                 </Link>
               </nav>
@@ -233,7 +260,7 @@ export function Navbar() {
                 onClick={() => setOpen(false)}
                 className="focus-ring inline-flex h-8 w-8 items-center justify-center rounded-full text-mute transition hover:text-paper"
               >
-                <X size={17} />
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
 
@@ -245,7 +272,7 @@ export function Navbar() {
                   onClick={() => setOpen(false)}
                   className="flex items-center gap-3 rounded-xl px-2 py-3 text-[15px] text-paper transition hover:bg-paper/[.05]"
                 >
-                  <item.icon size={20} strokeWidth={1.6} />
+                  <item.icon size={18} strokeWidth={1.6} aria-hidden="true" />
                   {item.label}
                 </Link>
               ))}

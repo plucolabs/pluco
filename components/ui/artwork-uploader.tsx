@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { ImagePlus, Loader2, UploadCloud } from "lucide-react";
+import { BookOpen, ImagePlus, Loader2, UploadCloud } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase";
 import { uploadArtworkAndMetadata } from "@/lib/artwork-storage";
 import { parseTraits, validateArtworkFile } from "@/lib/artwork";
@@ -67,7 +67,7 @@ export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => v
           <p className="text-sm font-medium text-paper">Create piece metadata</p>
           <p className="mt-1 text-xs leading-5 text-faint">Upload artwork and generate its public ERC-721 metadata JSON.</p>
         </div>
-        <ImagePlus size={18} className="shrink-0 text-body" />
+        <ImagePlus size={18} aria-hidden="true" className="shrink-0 text-body" />
       </div>
 
       <label className="mt-4 block">
@@ -98,21 +98,21 @@ export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => v
         {preview ? (
           <Image src={preview} alt="Artwork preview" width={64} height={64} unoptimized className="h-16 w-16 rounded-md object-cover" />
         ) : (
-          <span className="grid h-16 w-16 place-items-center rounded-md bg-surface"><ImagePlus size={20} className="text-faint" /></span>
+          <span className="grid h-16 w-16 place-items-center rounded-md bg-surface"><ImagePlus size={18} aria-hidden="true" className="text-faint" /></span>
         )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs font-medium text-paper">{file?.name || "Choose artwork image"}</span>
           <span className="mt-1 block text-[11px] text-faint">PNG, JPEG, WebP or GIF · maximum 10 MB</span>
         </span>
-        <UploadCloud size={16} className="shrink-0 text-body" />
+        <UploadCloud size={16} aria-hidden="true" className="shrink-0 text-body" />
       </button>
 
       <button type="button" onClick={() => void upload()} disabled={busy || !file || !name.trim()} className="focus-ring mt-3 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-5 py-3 text-sm font-semibold text-ink disabled:opacity-45">
-        {busy ? <Loader2 size={15} className="animate-spin" /> : <UploadCloud size={15} />}
+        {busy ? <Loader2 size={16} aria-hidden="true" className="animate-spin" /> : <UploadCloud size={16} aria-hidden="true" />}
         {busy ? "Uploading…" : "Upload artwork and prepare piece"}
       </button>
       {status ? <p role="status" aria-live="polite" className="mt-3 text-xs leading-5 text-body">{status}</p> : null}
-      <p className="mt-3 text-[11px] leading-5 text-faint">Files are stored in PLUCO’s public artwork bucket. Uploads require a signed-in PLUCO account; your connected wallet separately approves the mint transaction. See the <a href="/docs" className="link-underline text-body">documentation</a> for details.</p>
+      <p className="mt-3 text-[11px] leading-5 text-faint">Files are stored in PLUCO’s public artwork bucket. Uploads require a signed-in PLUCO account; your connected wallet separately approves the mint transaction. See the <a href="/docs" className="link-underline inline-flex items-center gap-1 text-body"><BookOpen size={14} aria-hidden="true" />documentation</a> for details.</p>
     </div>
   );
 }

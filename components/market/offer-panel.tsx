@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BrowserProvider, Contract, JsonRpcProvider, formatEther, parseEther } from "ethers";
-import { Loader2 } from "lucide-react";
+import { Check, Clock, ExternalLink, HandCoins, History, Loader2, RefreshCw, Wallet, X } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { BASE_RPC_URL } from "@/lib/rpc";
@@ -146,36 +146,36 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
 
   if (!enabled) return (
     <section className="mt-4 rounded-2xl border border-line bg-surface p-4">
-      <p className="text-[11px] text-faint">Offers</p>
-      <p className="mt-2 text-[12px] leading-5 text-mute">Onchain offers will become available after the unified marketplace is deployed and independently verified. No browser-local offers are represented as bids.</p>
+      <p className="flex items-center gap-1.5 text-[11px] text-faint"><HandCoins size={14} aria-hidden="true" />Offers</p>
+      <p className="mt-2 flex items-start gap-2 text-[12px] leading-5 text-mute"><Clock size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>Onchain offers will become available after the unified marketplace is deployed and independently verified. No browser-local offers are represented as bids.</span></p>
       {account ? creditBalances.filter((entry) => entry.balance > 0n).map((entry) => (
         <div key={entry.address} className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2">
-          <div><p className="text-[10px] text-faint">{entry.legacy ? "Previous marketplace balance" : "Marketplace balance"}</p><p className="num text-[13px] text-paper">{formatEther(entry.balance)} ETH</p></div>
-          <button type="button" onClick={() => void act("withdraw", undefined, entry.address)} disabled={busy} className="btn-secondary text-[11px]">Withdraw ETH</button>
+          <div><p className="flex items-center gap-1.5 text-[10px] text-faint"><Wallet size={14} aria-hidden="true" />{entry.legacy ? "Previous marketplace balance" : "Marketplace balance"}</p><p className="num text-[13px] text-paper">{formatEther(entry.balance)} ETH</p></div>
+          <button type="button" onClick={() => void act("withdraw", undefined, entry.address)} disabled={busy} className="btn-secondary text-[11px]"><Wallet size={14} aria-hidden="true" />Withdraw ETH</button>
         </div>
       )) : null}
-      {status ? <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">{status}{txHash ? <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="ml-1 underline">View transaction</a> : null}</p> : null}
+      {status ? <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">{status}{txHash ? <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center gap-1 underline">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}</p> : null}
     </section>
   );
 
   return (
     <section className="mt-4 rounded-2xl border border-line bg-surface p-4" aria-label="Onchain offers">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-[11px] uppercase tracking-[.14em] text-faint">Onchain offers</p>
-        <button type="button" onClick={() => void refresh()} disabled={busy} className="text-[11px] text-mute underline">Refresh</button>
+        <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.14em] text-faint"><HandCoins size={14} aria-hidden="true" />Onchain offers</p>
+        <button type="button" onClick={() => void refresh()} disabled={busy} className="inline-flex items-center gap-1.5 text-[11px] text-mute underline"><RefreshCw size={14} aria-hidden="true" className={busy ? "animate-spin" : ""} />Refresh</button>
       </div>
       {account ? creditBalances.filter((entry) => entry.balance > 0n).map((entry) => (
         <div key={entry.address} className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2">
-          <div><p className="text-[10px] text-faint">{entry.legacy ? "Previous marketplace balance" : "Marketplace balance"}</p><p className="num text-[13px] text-paper">{formatEther(entry.balance)} ETH</p></div>
-          <button type="button" onClick={() => void act("withdraw", undefined, entry.address)} disabled={busy} className="btn-secondary text-[11px]">Withdraw ETH</button>
+          <div><p className="flex items-center gap-1.5 text-[10px] text-faint"><Wallet size={14} aria-hidden="true" />{entry.legacy ? "Previous marketplace balance" : "Marketplace balance"}</p><p className="num text-[13px] text-paper">{formatEther(entry.balance)} ETH</p></div>
+          <button type="button" onClick={() => void act("withdraw", undefined, entry.address)} disabled={busy} className="btn-secondary text-[11px]"><Wallet size={14} aria-hidden="true" />Withdraw ETH</button>
         </div>
       )) : null}
       {account ? (
         <div className="mt-3 flex gap-2">
           <input value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" placeholder="Offer in ETH" aria-label="Offer amount in ETH" className="min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper" />
-          <button type="button" onClick={() => void act("make")} disabled={busy} className="btn-secondary text-[11px]">Make offer</button>
+          <button type="button" onClick={() => void act("make")} disabled={busy} className="btn-secondary text-[11px]">{busy ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <HandCoins size={14} aria-hidden="true" />}Make offer</button>
         </div>
-      ) : <p className="mt-2 text-[12px] text-mute">Connect a wallet to make or manage offers.</p>}
+      ) : <p className="mt-2 flex items-center gap-2 text-[12px] text-mute"><Wallet size={14} aria-hidden="true" />Connect a wallet to make or manage offers.</p>}
       <div className="mt-3 divide-y divide-line">
         {rows.map((row) => {
           const mine = account?.toLowerCase() === row.bidder.toLowerCase();
@@ -183,18 +183,18 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
             <div key={row.id.toString()} className="flex items-center justify-between gap-3 py-3">
               <div className="min-w-0">
                 <p className="num text-[13px] text-paper">{formatEther(row.amount)} ETH</p>
-                <p className="truncate font-mono text-[10px] text-faint">{row.bidder.slice(0, 6)}…{row.bidder.slice(-4)} · expires {new Date(Number(row.expiresAt) * 1000).toLocaleDateString()}</p>
+                <p className="flex items-center gap-1 truncate font-mono text-[10px] text-faint"><Wallet size={14} aria-hidden="true" className="shrink-0" />{row.bidder.slice(0, 6)}…{row.bidder.slice(-4)} · <Clock size={14} aria-hidden="true" className="shrink-0" />expires {new Date(Number(row.expiresAt) * 1000).toLocaleDateString()}</p>
               </div>
               {row.expiresAt < BigInt(Math.floor(clock / 1000))
-                ? <button type="button" onClick={() => void act("expire", row.id)} disabled={busy} className="text-[11px] underline">Release expired escrow</button>
-                : mine ? <button type="button" onClick={() => void act("cancel", row.id)} disabled={busy} className="text-[11px] underline">Cancel</button>
-                : account ? <button type="button" onClick={() => void act("accept", row.id)} disabled={busy} className="text-[11px] underline">Accept</button> : null}
+                ? <button type="button" onClick={() => void act("expire", row.id)} disabled={busy} className="inline-flex items-center gap-1.5 text-[11px] underline"><History size={14} aria-hidden="true" />Release expired escrow</button>
+                : mine ? <button type="button" onClick={() => void act("cancel", row.id)} disabled={busy} className="inline-flex items-center gap-1.5 text-[11px] underline"><X size={14} aria-hidden="true" />Cancel</button>
+                : account ? <button type="button" onClick={() => void act("accept", row.id)} disabled={busy} className="inline-flex items-center gap-1.5 text-[11px] underline"><Check size={14} aria-hidden="true" />Accept</button> : null}
             </div>
           );
         })}
-        {!rows.length ? <p className="py-3 text-[12px] text-mute">No active onchain offers for this item.</p> : null}
+        {!rows.length ? <p className="flex items-center gap-2 py-3 text-[12px] text-mute"><HandCoins size={14} aria-hidden="true" />No active onchain offers for this item.</p> : null}
       </div>
-      {status ? <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">{busy ? <Loader2 size={12} className="mr-1 inline animate-spin" /> : null}{status}{txHash ? <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="ml-1 underline">View transaction</a> : null}</p> : null}
+      {status ? <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">{busy ? <Loader2 size={14} aria-hidden="true" className="mr-1 inline animate-spin" /> : null}{status}{txHash ? <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center gap-1 underline">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}</p> : null}
     </section>
   );
 }

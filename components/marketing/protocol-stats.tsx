@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Layers, ListChecks, Percent } from "lucide-react";
 import { BASE_RPC_URL } from "@/lib/rpc";
 
 const REGISTRY = process.env.NEXT_PUBLIC_VECTOLITH_REGISTRY || "";
@@ -51,9 +52,9 @@ export function ProtocolStats() {
   const value = (n: number | null) => (n === null ? "—" : n.toLocaleString());
 
   const items = [
-    { value: value(collections), label: "Collections registered" },
-    { value: value(listings), label: "Listings created" },
-    { value: "2.5%", label: "Marketplace fee on a sale, capped at 5%" },
+    { value: value(collections), label: "Collections registered", icon: Layers },
+    { value: value(listings), label: "Listings created", icon: ListChecks },
+    { value: "2.5%", label: "Marketplace fee on a sale, capped at 5%", icon: Percent },
   ];
 
   return (
@@ -63,7 +64,10 @@ export function ProtocolStats() {
           <p className="num text-[34px] font-semibold leading-none tracking-[-0.04em] sm:text-[40px]">
             {item.value}
           </p>
-          <p className="mt-3 text-[11px] uppercase leading-5 tracking-[.18em] text-mute">{item.label}</p>
+          <p className="mt-3 flex items-center gap-1.5 text-[11px] uppercase leading-5 tracking-[.18em] text-mute sm:justify-center">
+            <item.icon size={14} aria-hidden="true" className="shrink-0" />
+            {item.label}
+          </p>
         </div>
       ))}
     </div>

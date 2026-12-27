@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, RotateCcw, X } from "lucide-react";
+import { Check, ChevronDown, Layers, Minus, RotateCcw, Search, Shapes, ShoppingBag, SlidersHorizontal, Sparkles, Tag, X, type LucideIcon } from "lucide-react";
+import { categoryIcon } from "@/components/ui/market-icons";
 import { activeFilterCount, toggle, toggleTrait, TraitFacet } from "@/lib/market/filters";
 import { compact, formatEth } from "@/lib/market/format";
 import { FilterState, StatusFilter } from "@/lib/market/types";
@@ -9,20 +10,23 @@ import { cn } from "@/lib/cn";
 
 type FacetOption = { key: string; label: string; count: number };
 
-function Group({ title, children, defaultOpen = true }: { title: string; children: React.ReactNode; defaultOpen?: boolean }) {
+function Group({ title, icon: Icon, children, defaultOpen = true }: { title: string; icon?: LucideIcon; children: React.ReactNode; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <section className="border-b border-line py-4">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="focus-ring flex w-full items-center justify-between text-left">
-        <span className="text-[11px] uppercase tracking-[.2em] text-mute">{title}</span>
-        <ChevronDown size={14} className={cn("text-faint transition", open ? "" : "-rotate-90")} />
+        <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[.2em] text-mute">
+          {Icon ? <Icon size={14} aria-hidden="true" /> : null}
+          {title}
+        </span>
+        <ChevronDown size={14} aria-hidden="true" className={cn("text-faint transition", open ? "" : "-rotate-90")} />
       </button>
       {open ? <div className="mt-3 space-y-1">{children}</div> : null}
     </section>
   );
 }
 
-function Check({ label, count, active, onChange }: { label: string; count?: number; active: boolean; onChange: () => void }) {
+function CheckRow({ label, count, active, onChange, icon: Icon }: { label: string; count?: number; active: boolean; onChange: () => void; icon?: LucideIcon }) {
   return (
     <button
       type="button"
@@ -33,9 +37,10 @@ function Check({ label, count, active, onChange }: { label: string; count?: numb
         active ? "bg-paper/[.06] text-paper" : "text-body hover:bg-paper/[.03] hover:text-paper"
       )}
     >
-      <span className={cn("grid h-3.5 w-3.5 shrink-0 place-items-center border text-[9px]", active ? "border-paper bg-paper text-ink" : "border-line-strong")}>
-        {active ? "✓" : ""}
+      <span aria-hidden="true" className={cn("grid h-4 w-4 shrink-0 place-items-center border", active ? "border-paper bg-paper text-ink" : "border-line-strong")}>
+        {active ? <Check size={14} strokeWidth={3} aria-hidden="true" /> : null}
       </span>
+      {Icon ? <Icon size={14} aria-hidden="true" className="shrink-0 text-faint" /> : null}
       <span className="truncate">{label}</span>
       {count !== undefined ? <span className="num ml-auto shrink-0 text-[11px] text-faint">{compact(count)}</span> : null}
     </button>
@@ -79,22 +84,23 @@ export function FilterRail({
   return (
         <aside className="rounded-2xl border border-line bg-surface p-4 lg:sticky lg:top-[80px] lg:self-start">
           <div className="flex items-center justify-between pb-2">
-            <p className="text-[13px] font-semibold text-paper">Filters</p>
+            <p className="flex items-center gap-1.5 text-[13px] font-semibold text-paper"><SlidersHorizontal size={14} aria-hidden="true" />Filters</p>
         {count > 0 ? (
           <button
             type="button"
             onClick={() => onChange({ ...filters, status: "all", categories: [], collections: [], traits: {}, minPrice: null, maxPrice: null, query: "" })}
             className="focus-ring flex items-center gap-1.5 text-[11px] text-mute hover:text-paper"
           >
-            <RotateCcw size={11} /> Clear {count}
+            <RotateCcw size={14} aria-hidden="true" /> Clear {count}
           </button>
         ) : null}
       </div>
 
-      <Group title="Status">
+      <Group title="Status" icon={ShoppingBag}>
         {STATUS.map((status) => (
-          <Check
+          <CheckRow
             key={status.key}
+            icon={status.key === "buy-now" ? ShoppingBag : Shapes}
             label={status.label}
             active={filters.status === status.key}
             onChange={() => onChange({ ...filters, status: filters.status === status.key ? "all" : status.key })}
@@ -102,7 +108,7 @@ export function FilterRail({
         ))}
       </Group>
 
-      <Group title="Price (ETH)">
+      <Group title="Price (ETH)" icon={Tag}>
         <div className="flex items-center gap-2">
           <input
             inputMode="decimal"
@@ -114,7 +120,7 @@ export function FilterRail({
             aria-label="Minimum price in ETH"
 className="num w-full rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper placeholder:text-faint focus:border-accent/60 focus:outline-none"
               />
-              <span className="text-faint">–</span>
+              <Minus size={14} aria-hidden="true" className="shrink-0 text-faint" />
           <input
             inputMode="decimal"
             value={maxPrice}
@@ -130,23 +136,24 @@ className="num w-full rounded-lg border border-line bg-ink px-3 py-2 text-[12px]
           <button
             type="button"
             onClick={() => { setMinPrice(""); setMaxPrice(""); onChange({ ...filters, minPrice: null, maxPrice: null }); }}
-            className="mt-2 text-[11px] text-mute hover:text-paper"
+            className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-mute hover:text-paper"
           >
-            Reset range
+            <RotateCcw size={14} aria-hidden="true" /> Reset range
           </button>
         ) : null}
       </Group>
 
-      <Group title="Category">
+      <Group title="Category" icon={Shapes}>
         {categories.map((category) => (
-          <Check key={category.key} label={category.label} count={category.count} active={filters.categories.includes(category.key)} onChange={() => onChange({ ...filters, categories: toggle(filters.categories, category.key) })} />
+          <CheckRow key={category.key} icon={categoryIcon(category.label)} label={category.label} count={category.count} active={filters.categories.includes(category.key)} onChange={() => onChange({ ...filters, categories: toggle(filters.categories, category.key) })} />
         ))}
       </Group>
 
-      <Group title="Collections" defaultOpen={false}>
+      <Group title="Collections" icon={Layers} defaultOpen={false}>
         {collections.map((collection) => (
-          <Check
+          <CheckRow
             key={collection.key}
+            icon={Layers}
             label={collection.label}
             count={collection.count}
             active={filters.collections.includes(collection.key)}
@@ -156,9 +163,9 @@ className="num w-full rounded-lg border border-line bg-ink px-3 py-2 text-[12px]
       </Group>
 
       {facets.map((facet) => (
-        <Group key={facet.type} title={facet.type} defaultOpen={false}>
+        <Group key={facet.type} title={facet.type} icon={Sparkles} defaultOpen={false}>
           {facet.values.map((value) => (
-            <Check
+            <CheckRow
               key={value.value}
               label={value.value}
               count={value.count}
@@ -171,7 +178,7 @@ className="num w-full rounded-lg border border-line bg-ink px-3 py-2 text-[12px]
 
       {floorByCollection.size ? (
         <div className="pt-4">
-          <p className="text-[11px] uppercase tracking-[.2em] text-mute">Floors</p>
+          <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.2em] text-mute"><Tag size={14} aria-hidden="true" />Floors</p>
           <ul className="mt-2 space-y-1">
             {[...floorByCollection.entries()].slice(0, 6).map(([key, floor]) => (
               <li key={key} className="flex items-center justify-between text-[12px] text-body">
@@ -187,16 +194,16 @@ className="num w-full rounded-lg border border-line bg-ink px-3 py-2 text-[12px]
 }
 
 export function ActiveChips({ filters, onChange }: { filters: FilterState; onChange: (next: FilterState) => void }) {
-  const chips: { label: string; clear: () => void }[] = [];
-  if (filters.status !== "all") chips.push({ label: STATUS.find((s) => s.key === filters.status)?.label ?? "", clear: () => onChange({ ...filters, status: "all" }) });
-  for (const category of filters.categories) chips.push({ label: category, clear: () => onChange({ ...filters, categories: toggle(filters.categories, category) }) });
-  for (const collection of filters.collections) chips.push({ label: collection, clear: () => onChange({ ...filters, collections: toggle(filters.collections, collection) }) });
+  const chips: { label: string; icon: LucideIcon; clear: () => void }[] = [];
+  if (filters.status !== "all") chips.push({ label: STATUS.find((s) => s.key === filters.status)?.label ?? "", icon: ShoppingBag, clear: () => onChange({ ...filters, status: "all" }) });
+  for (const category of filters.categories) chips.push({ label: category, icon: categoryIcon(category), clear: () => onChange({ ...filters, categories: toggle(filters.categories, category) }) });
+  for (const collection of filters.collections) chips.push({ label: collection, icon: Layers, clear: () => onChange({ ...filters, collections: toggle(filters.collections, collection) }) });
   for (const [type, values] of Object.entries(filters.traits)) {
-    for (const value of values) chips.push({ label: type + ": " + value, clear: () => onChange(toggleTrait(filters, type, value)) });
+    for (const value of values) chips.push({ label: type + ": " + value, icon: Sparkles, clear: () => onChange(toggleTrait(filters, type, value)) });
   }
-  if (filters.minPrice !== null) chips.push({ label: "≥ " + filters.minPrice + " ETH", clear: () => onChange({ ...filters, minPrice: null }) });
-  if (filters.maxPrice !== null) chips.push({ label: "≤ " + filters.maxPrice + " ETH", clear: () => onChange({ ...filters, maxPrice: null }) });
-  if (filters.query.trim()) chips.push({ label: "“" + filters.query.trim() + "”", clear: () => onChange({ ...filters, query: "" }) });
+  if (filters.minPrice !== null) chips.push({ label: "Min " + filters.minPrice + " ETH", icon: Tag, clear: () => onChange({ ...filters, minPrice: null }) });
+  if (filters.maxPrice !== null) chips.push({ label: "Max " + filters.maxPrice + " ETH", icon: Tag, clear: () => onChange({ ...filters, maxPrice: null }) });
+  if (filters.query.trim()) chips.push({ label: filters.query.trim(), icon: Search, clear: () => onChange({ ...filters, query: "" }) });
 
   if (!chips.length) return null;
 
@@ -207,10 +214,12 @@ export function ActiveChips({ filters, onChange }: { filters: FilterState; onCha
           key={chip.label + index}
           type="button"
           onClick={chip.clear}
-          className="focus-ring flex items-center gap-1.5 border border-line bg-surface px-2.5 py-1 text-[11.5px] text-paper"
+          aria-label={"Remove filter " + chip.label}
+          className="focus-ring flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11.5px] text-paper"
         >
+          <chip.icon size={14} aria-hidden="true" className="text-faint" />
           {chip.label}
-          <X size={11} className="text-faint" />
+          <X size={14} aria-hidden="true" className="text-faint" />
         </button>
       ))}
     </div>

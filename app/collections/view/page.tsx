@@ -7,6 +7,7 @@
  */
 
 import { Suspense } from "react";
+import { Loader2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { CollectionDetail } from "@/components/market/collection-detail";
 
@@ -17,7 +18,7 @@ function View() {
 
 export default function CollectionViewPage() {
   return (
-    <Suspense fallback={<main className="wrap py-16"><p className="text-sm text-faint">Loading…</p></main>}>
+    <Suspense fallback={<main className="wrap py-16"><p className="flex items-center gap-2 text-sm text-faint" role="status"><Loader2 size={13} className="animate-spin" aria-hidden="true" /> Loading…</p></main>}>
       <View />
     </Suspense>
   );

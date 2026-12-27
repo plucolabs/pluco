@@ -26,7 +26,9 @@ export type Portfolio = {
 export async function readEthUsd(provider: JsonRpcProvider = baseProvider()): Promise<number> {
   const feed = new Contract(ETH_USD_FEED_BASE, FEED_ABI, provider);
   const round = await feed.latestRoundData();
-  return Number(round[1]) / 1e8;
+  const answer = Number(round[1]);
+  if (!Number.isFinite(answer) || answer <= 0) throw new Error("The ETH price feed returned an invalid price.");
+  return answer / 1e8;
 }
 
 /** USD value of a token amount, by quoting it to WETH on Uniswap and pricing WETH with the feed. */

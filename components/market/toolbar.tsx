@@ -1,6 +1,6 @@
 "use client";
 
-import { Search, SlidersHorizontal } from "lucide-react";
+import { ArrowUpDown, Search, SlidersHorizontal, X, type LucideIcon } from "lucide-react";
 import { SortKey } from "@/lib/market/types";
 import { cn } from "@/lib/cn";
 
@@ -39,18 +39,28 @@ export function Toolbar({
         aria-expanded={filtersOpen}
         className="focus-ring flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-[12px] font-medium text-paper lg:hidden"
       >
-        <SlidersHorizontal size={13} /> Filters
+        <SlidersHorizontal size={14} aria-hidden="true" /> Filters
       </button>
 
       <label className="relative flex min-w-[180px] flex-1 items-center">
-        <Search size={14} className="pointer-events-none absolute left-4 text-faint" />
+        <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-4 text-faint" />
         <input
           value={query}
           onChange={(event) => onQuery(event.target.value)}
           placeholder="Search by name, collection, or token"
           aria-label="Search the marketplace"
-          className="h-11 w-full rounded-full border border-line bg-surface pl-10 pr-4 text-[13px] text-paper outline-none transition placeholder:text-faint focus:border-accent/60"
+          className="h-11 w-full rounded-full border border-line bg-surface pl-10 pr-11 text-[13px] text-paper outline-none transition placeholder:text-faint focus:border-accent/60"
         />
+        {query ? (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => onQuery("")}
+            className="focus-ring absolute right-2 grid h-8 w-8 place-items-center rounded-full text-faint transition hover:text-paper"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        ) : null}
       </label>
 
       <p className="num hidden text-[12px] text-faint sm:block">
@@ -58,6 +68,7 @@ export function Toolbar({
       </p>
 
       <label className="flex h-11 items-center gap-2 rounded-full border border-line bg-surface px-4">
+        <ArrowUpDown size={14} aria-hidden="true" className="shrink-0 text-faint" />
         <span className="text-[11px] uppercase tracking-[.12em] text-faint">Sort</span>
         <select
           value={sort}
@@ -76,24 +87,29 @@ export function Toolbar({
   );
 }
 
-export function Segmented<T extends string>({ options, value, onChange, label }: { options: { key: T; label: string; count?: number }[]; value: T; onChange: (next: T) => void; label: string }) {
+export function Segmented<T extends string>({ options, value, onChange, label }: { options: { key: T; label: string; count?: number; icon?: LucideIcon }[]; value: T; onChange: (next: T) => void; label: string }) {
   return (
     <div role="tablist" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-full border border-line bg-surface p-1">
-      {options.map((option) => (
+      {options.map((option) => {
+        const OptionIcon = option.icon;
+        return (
         <button
           key={option.key}
+          type="button"
           role="tab"
           aria-selected={value === option.key}
           onClick={() => onChange(option.key)}
           className={cn(
-            "focus-ring whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-medium transition",
+            "focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-medium transition",
             value === option.key ? "bg-accent text-ink" : "text-mute hover:text-paper"
           )}
         >
+          {OptionIcon ? <OptionIcon size={14} aria-hidden="true" /> : null}
           {option.label}
           {option.count !== undefined ? <span className="num ml-1.5 opacity-70">{option.count}</span> : null}
         </button>
-      ))}
+        );
+      })}
     </div>
   );
 }

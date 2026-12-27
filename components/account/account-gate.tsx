@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
-import { ArrowLeft, Eye, EyeOff, Loader2 } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, KeyRound, Loader2, LogIn, UserPlus, Wallet } from "lucide-react";
 import { Logo } from "../layout/logo";
 import { supabaseBrowser } from "@/lib/supabase";
 
@@ -15,9 +15,10 @@ type RouteRole = "browse" | "write";
 /**
  * Write surfaces: routes that create, publish or manage assets. Only these
  * require an account. "/profile" also matches /profile/view and
- * /profile/<address> by prefix.
+ * /profile/<address> by prefix. "/app/wallet" is listed explicitly so the
+ * in-app wallet is gated like /wallet, while the rest of /app stays public.
  */
-const WRITE_ROUTES = ["/mint", "/sell", "/studio", "/claims", "/wallet", "/profile"];
+const WRITE_ROUTES = ["/mint", "/sell", "/studio", "/claims", "/wallet", "/profile", "/launch", "/app/wallet"];
 
 /**
  * Browse routes: the marketplace, marketing pages and every read surface.
@@ -44,7 +45,6 @@ const BROWSE_ROUTES = [
   "/rankings",
   "/trade",
   "/connect",
-  "/launch",
   "/app",
 ];
 
@@ -62,6 +62,8 @@ function matchesRoute(path: string, route: string): boolean {
 function routeRole(pathname: string | null): RouteRole {
   if (!pathname) return "browse";
   const path = pathname.replace(/\/+$/, "") || "/";
+  // Exact write routes inside otherwise-public prefixes win over browse.
+  if (path === "/app/wallet") return "write";
   if (WRITE_ROUTES.some((route) => matchesRoute(path, route))) return "write";
   if (BROWSE_ROUTES.some((route) => matchesRoute(path, route))) return "browse";
   return "browse";
@@ -94,6 +96,9 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
 
   useEffect(() => {
     const supabase = supabaseBrowser();
@@ -124,8 +129,13 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
         window.clearTimeout(sessionTimeout);
       });
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+    // A password-reset email lands here with a recovery session; without
+    // this branch there is nowhere to actually choose the new password.
+    if (window.location.hash.includes("type=recovery")) queueMicrotask(() => { if (live) setRecovery(true); });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event, next) => {
       if (!live) return;
+      if (event === "PASSWORD_RECOVERY") setRecovery(true);
       setSession(next);
       setReady(true);
       setError(null);
@@ -137,6 +147,107 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
       sub.subscription.unsubscribe();
     };
   }, []);
+
+  async function submitRecovery(event: React.FormEvent) {
+    event.preventDefault();
+    if (newPassword.length < 6) {
+      setError("Use at least 6 characters for the new password.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("The passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const { error: updateError } = await supabaseBrowser().auth.updateUser({ password: newPassword });
+      if (updateError) {
+        setError(friendlyAuthError(updateError.message));
+        return;
+      }
+      setNewPassword("");
+      setConfirmPassword("");
+      setMessage("Password updated. You are signed in.");
+    } catch (cause) {
+      setError(cause instanceof Error ? friendlyAuthError(cause.message) : "We couldn't update your password. Try the reset link again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (recovery) {
+    return (
+      <main className="gate-shell relative grid min-h-screen place-items-center overflow-hidden bg-ink px-5 py-16 text-paper">
+        <div className="gate-glow pointer-events-none absolute inset-0" aria-hidden="true" />
+        <div className="relative w-full max-w-[420px]">
+          <div className="flex justify-center"><Logo /></div>
+          <div className="glass mt-9 rounded-[1.5rem] p-7 sm:p-9">
+            <p className="eyebrow">Your account</p>
+            <h1 className="mt-3 text-[28px] leading-[1.1]">Choose a new password.</h1>
+            <p className="mt-3 text-[13px] leading-6 text-mute">
+              You followed a password-reset link. Set the new password for your PLUCO account below.
+            </p>
+            {message ? (
+              <>
+                <p role="status" className="mt-5 text-[13px] leading-6 text-paper">{message}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecovery(false);
+                    setMessage(null);
+                    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+                  }}
+                  className="focus-ring mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-paper text-[13px] font-semibold text-ink transition hover:bg-white"
+                >
+                  <LogIn size={14} aria-hidden="true" /> Continue to PLUCO
+                </button>
+              </>
+            ) : (
+              <form onSubmit={submitRecovery} className="mt-7 grid gap-3">
+                <label className="grid gap-1.5 text-[12px] text-mute">
+                  New password
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="focus-ring h-12 rounded-xl border border-line-strong bg-transparent px-4 text-[14px] text-paper outline-none transition placeholder:text-faint hover:border-paper/40"
+                    placeholder="At least 6 characters"
+                  />
+                </label>
+                <label className="grid gap-1.5 text-[12px] text-mute">
+                  Repeat new password
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="focus-ring h-12 rounded-xl border border-line-strong bg-transparent px-4 text-[14px] text-paper outline-none transition placeholder:text-faint hover:border-paper/40"
+                    placeholder="Repeat the new password"
+                  />
+                </label>
+                {error && <p role="alert" className="text-[12px] leading-6 text-gold">{error}</p>}
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="focus-ring mt-2 flex h-12 items-center justify-center gap-2 rounded-full bg-paper text-[13px] font-semibold text-ink transition hover:bg-white active:translate-y-px disabled:opacity-60"
+                >
+                  {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <KeyRound size={14} aria-hidden="true" />}
+                  Set new password
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   if (session) return <>{children}</>;
   if (!writeRoute) return <>{children}</>;
@@ -280,7 +391,10 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
               disabled={busy}
               className="focus-ring mt-2 flex h-12 items-center justify-center gap-2 rounded-full bg-paper text-[13px] font-semibold text-ink transition hover:bg-white active:translate-y-px disabled:opacity-60"
             >
-              {busy && <Loader2 size={14} className="animate-spin" />}
+              {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                : mode === "signin" ? <LogIn size={14} aria-hidden="true" />
+                : mode === "signup" ? <UserPlus size={14} aria-hidden="true" />
+                : <KeyRound size={14} aria-hidden="true" />}
               {mode === "signin"
                 ? "Sign in"
                 : mode === "signup"
@@ -314,9 +428,9 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
             </button>
             <Link
               href="/connect"
-              className="focus-ring inline-flex shrink-0 items-center rounded-full px-3 py-1.5 text-[12px] text-faint transition hover:text-paper"
+              className="focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-faint transition hover:text-paper"
             >
-              Connect a wallet instead
+              <Wallet size={13} aria-hidden="true" /> Connect a wallet instead
             </Link>
           </div>
         </div>

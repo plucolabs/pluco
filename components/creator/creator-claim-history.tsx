@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { BrowserProvider, Contract, Interface, JsonRpcProvider, keccak256, toUtf8Bytes } from "ethers";
+import { ExternalLink, Flag, History, Loader2, RefreshCw } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
+import { WalletButtons } from "@/components/account/wallet-buttons";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 import { BASE_RPC_URL } from "@/lib/rpc";
 
@@ -54,14 +56,28 @@ type ReportRow = {
 
 type WindowResult = { claims: ClaimRow[]; reports: ReportRow[] };
 
-function externalURI(uri: string): string {
+/** Only https/ipfs/ar evidence URIs become links; anything else onchain stays inert text. */
+function externalURI(uri: string): string | null {
   if (uri.startsWith("ipfs://")) return "https://ipfs.io/ipfs/" + uri.slice(7);
   if (uri.startsWith("ar://")) return "https://arweave.net/" + uri.slice(5);
-  return uri;
+  if (/^https:\/\/[^\s]+$/.test(uri)) return uri;
+  return null;
+}
+
+function EvidenceLink({ uri, label, className }: { uri: string; label: string; className: string }) {
+  const href = externalURI(uri);
+  if (!href) return <p className={className}>{label} (unsupported URI scheme, not linked)</p>;
+  return (
+    <a href={href} target="_blank" rel="noreferrer" className={className + " inline-flex items-center gap-1"}>
+      {label} <ExternalLink size={11} aria-hidden="true" />
+    </a>
+  );
 }
 
 async function verifyReportEvidence(uri: string, reason: string): Promise<void> {
-  const response = await fetch(externalURI(uri), { cache: "no-store" });
+  const url = externalURI(uri);
+  if (!url) throw new Error("Provide a public HTTPS, IPFS or Arweave report document URI.");
+  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error("The public report document could not be fetched. Check its URI and CORS access.");
   const declaredLength = Number(response.headers.get("content-length") || "0");
   if (declaredLength > 1_000_000) throw new Error("Report document exceeds the 1 MB verification limit.");
@@ -193,12 +209,16 @@ function ReportForm({ claimId, contractAddress, onSubmitted }: {
       if (chainId !== BASE_MAINNET) await switchChain(BASE_MAINNET);
       const wallet = new BrowserProvider(provider as never);
       const signer = await wallet.getSigner();
+      if ((await signer.getAddress()).toLowerCase() !== account.toLowerCase()) {
+        throw new Error("The wallet account changed. Reconnect before submitting a report.");
+      }
       const contract = new Contract(contractAddress, ABI, signer);
       if (await contract.hasReported(claimId, account)) {
         setMessage("This wallet has already submitted a report for this claim.");
         return;
       }
       const reasonHash = keccak256(toUtf8Bytes(reason.trim()));
+      await contract.reportClaim.staticCall(claimId, reasonHash, evidenceURI);
       const tx = await contract.reportClaim(claimId, reasonHash, evidenceURI);
       const receipt = await tx.wait();
       if (!receipt || receipt.status !== 1) throw new Error("The report transaction was not confirmed.");
@@ -216,8 +236,16 @@ function ReportForm({ claimId, contractAddress, onSubmitted }: {
 
   return (
     <details className="mt-5 border-t border-line pt-4">
-      <summary className="cursor-pointer text-xs text-body">Report a concern</summary>
+      <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-body">
+        <Flag size={12} aria-hidden="true" /> Report a concern
+      </summary>
       <div className="mt-4 grid gap-3">
+        {!account ? (
+          <div className="max-w-[420px]">
+            <p className="mb-3 text-xs text-body">Connect a wallet to submit a public report.</p>
+            <WalletButtons />
+          </div>
+        ) : null}
         <label className="grid gap-2 text-xs">
           <span>Report reason (only its hash is stored onchain)</span>
           <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={3} maxLength={2000} className="border border-line bg-[#0b0b0b] px-3 py-2 text-sm outline-none" placeholder="Describe the concern. Put the same text in the public report document." />
@@ -228,7 +256,10 @@ function ReportForm({ claimId, contractAddress, onSubmitted }: {
           <input value={evidenceURI} onChange={(event) => setEvidenceURI(event.target.value)} maxLength={512} placeholder="https://… or ipfs://…" className="border border-line bg-[#0b0b0b] px-3 py-2 font-mono text-xs outline-none" />
         </label>
         <p className="text-[11px] leading-5 text-faint">Submitting writes a permanent public transaction and costs Base network gas. Reports do not deactivate claims and are not reviewed or adjudicated by this contract.</p>
-        <button type="button" disabled={busy} onClick={() => void submit()} className="w-fit border border-line px-4 py-2 text-xs disabled:opacity-50">{busy ? "Submitting…" : "Submit public report"}</button>
+        <button type="button" disabled={busy || !account} onClick={() => void submit()} className="inline-flex w-fit items-center gap-1.5 border border-line px-4 py-2 text-xs disabled:opacity-50">
+          {busy ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <Flag size={12} aria-hidden="true" />}
+          {busy ? "Submitting…" : "Submit public report"}
+        </button>
         {message ? <p role="status" className="text-xs text-body">{message}</p> : null}
       </div>
     </details>
@@ -298,7 +329,11 @@ export function CreatorClaimHistory() {
         for (const claim of result.claims) if (!byId.has(claim.id)) byId.set(claim.id, claim);
         return [...byId.values()].sort((a, b) => b.blockNumber - a.blockNumber);
       });
-      setReports((current) => [...current, ...result.reports]);
+      setReports((current) => {
+        const byId = new Map(current.map((report) => [report.id, report]));
+        for (const report of result.reports) if (!byId.has(report.id)) byId.set(report.id, report);
+        return [...byId.values()].sort((a, b) => b.blockNumber - a.blockNumber);
+      });
       setRange({ from, to: range.to });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load older creator claims.");
@@ -320,11 +355,17 @@ export function CreatorClaimHistory() {
           <h2 className="mt-2 text-2xl font-semibold">Creator claims and reports</h2>
           <p className="mt-2 text-xs text-faint">Base mainnet · blocks {range ? range.from.toLocaleString() + "–" + range.to.toLocaleString() : "—"}</p>
         </div>
-        <button type="button" onClick={() => setRefresh((value) => value + 1)} className="border border-line px-3 py-2 text-xs">Refresh</button>
+        <button type="button" disabled={loading} onClick={() => setRefresh((value) => value + 1)} className="inline-flex items-center gap-1.5 border border-line px-3 py-2 text-xs disabled:opacity-50">
+          <RefreshCw size={12} className={loading ? "animate-spin" : ""} aria-hidden="true" /> Refresh
+        </button>
       </div>
       {error ? <p role="alert" className="mt-4 border border-line p-4 text-sm text-body">{error}</p> : null}
       {loading ? <p className="mt-5 text-sm text-faint">Reading verified Base logs…</p> : null}
-      {!loading && claims.length === 0 && reports.length === 0 ? <p className="mt-5 text-sm text-faint">No creator claims or reports were found in this block range.</p> : null}
+      {!loading && claims.length === 0 && reports.length === 0 ? (
+        <p className="mt-5 flex items-center gap-2 text-sm text-faint">
+          <History size={14} aria-hidden="true" /> No creator claims or reports were found in this block range.
+        </p>
+      ) : null}
       <div className="mt-5 grid gap-4">
         {claims.map((claim) => (
           <article key={claim.id + ":" + claim.blockNumber} className="border border-line bg-surface p-5">
@@ -340,7 +381,7 @@ export function CreatorClaimHistory() {
               <div><dt className="text-faint">Content digest</dt><dd className="mt-1 break-all font-mono">{claim.contentHash}</dd></div>
               <div><dt className="text-faint">Submitted</dt><dd className="mt-1">{claim.createdAt ? new Date(claim.createdAt * 1000).toLocaleString() : "Timestamp unavailable"}</dd></div>
             </dl>
-            <a href={externalURI(claim.evidenceURI)} target="_blank" rel="noreferrer" className="mt-4 inline-block break-all text-xs underline underline-offset-4">Open creator evidence document</a>
+            <EvidenceLink uri={claim.evidenceURI} label="Open creator evidence document" className="mt-4 break-all text-xs underline underline-offset-4" />
             <p className="mt-3 text-[11px] leading-5 text-faint">A wallet signature records authorization of a claim. It does not independently verify identity, authorship or copyright.</p>
             <ReportForm claimId={claim.id} contractAddress={configuration.address!} onSubmitted={() => setRefresh((value) => value + 1)} />
           </article>
@@ -350,17 +391,20 @@ export function CreatorClaimHistory() {
             <p className="text-xs uppercase tracking-[.16em] text-faint">Community-submitted report · unreviewed</p>
             <p className="mt-3 break-all font-mono text-xs">Claim: {report.claimId}</p>
             {report.claimCollection ? <p className="mt-2 break-all text-xs">Subject: {report.claimCollection} · Token {report.claimTokenId} · Creator {report.claimCreator}</p> : <p className="mt-2 text-xs text-faint">Claim details could not be resolved from the configured contract.</p>}
-            {report.claimEvidenceURI ? <a href={externalURI(report.claimEvidenceURI)} target="_blank" rel="noreferrer" className="mt-2 inline-block break-all text-xs underline underline-offset-4">Open original claim evidence</a> : null}
+            {report.claimEvidenceURI ? <EvidenceLink uri={report.claimEvidenceURI} label="Open original claim evidence" className="mt-2 break-all text-xs underline underline-offset-4" /> : null}
             <p className="mt-2 break-all font-mono text-xs">Reporter: {report.reporter}</p>
             <p className="mt-2 break-all font-mono text-xs">Reason digest: {report.reasonHash}</p>
-            <a href={externalURI(report.evidenceURI)} target="_blank" rel="noreferrer" className="mt-3 inline-block break-all text-xs underline underline-offset-4">Open report evidence</a>
+            <EvidenceLink uri={report.evidenceURI} label="Open report evidence" className="mt-3 break-all text-xs underline underline-offset-4" />
             <p className="mt-2 text-[11px] text-faint">{new Date(report.reportedAt * 1000).toLocaleString()}</p>
           </article>
         ))}
       </div>
       {range && configuration.startBlock !== undefined && range.from > configuration.startBlock ? (
         <div className="mt-6">
-          <button type="button" disabled={olderLoading} onClick={() => void loadOlder()} className="border border-line px-4 py-3 text-xs disabled:opacity-50">{olderLoading ? "Loading older records…" : "Load older onchain records"}</button>
+          <button type="button" disabled={olderLoading} onClick={() => void loadOlder()} className="inline-flex items-center gap-1.5 border border-line px-4 py-3 text-xs disabled:opacity-50">
+            {olderLoading ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <History size={12} aria-hidden="true" />}
+            {olderLoading ? "Loading older records…" : "Load older onchain records"}
+          </button>
         </div>
       ) : null}
       <p className="mt-5 text-[11px] leading-5 text-faint">This view reads the configured contract&apos;s event logs directly from Base RPC in bounded 2,000-block windows. Reports are allegations, not moderation decisions or verified findings.</p>

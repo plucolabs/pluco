@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { BadgeCheck } from "lucide-react";
+import { ChartColumn, Tag, TrendingDown, TrendingUp } from "lucide-react";
+import { VerifiedBadge } from "@/components/ui/market-icons";
 import { CollectionSummary } from "@/lib/market/types";
 import { compact, formatEth } from "@/lib/market/format";
 import { cn } from "@/lib/cn";
@@ -11,9 +12,13 @@ import { PriceSpark } from "@/components/market/price-chart";
 export function ChangeBadge({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined) return <span className="num text-[12px] text-faint">—</span>;
   const up = value >= 0;
+  const TrendIcon = up ? TrendingUp : TrendingDown;
   return (
-    <span className={cn("num text-[12px] font-medium", up ? "text-emerald-400" : "text-red-400")}>
-      {up ? "▲ " : "▼ "}
+    <span
+      className={cn("num inline-flex items-center gap-1 text-[12px] font-medium", up ? "text-emerald-400" : "text-red-400")}
+      aria-label={`${up ? "Up" : "Down"} ${Math.abs(value).toFixed(1)} percent`}
+    >
+      <TrendIcon size={14} aria-hidden="true" />
       {Math.abs(value).toFixed(1)}%
     </span>
   );
@@ -37,10 +42,12 @@ export function CollectionCard({ collection }: { collection: CollectionSummary }
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-1 text-[14px] font-semibold text-paper">
           <span className="truncate">{collection.name}</span>
-          <BadgeCheck size={13} className="shrink-0 text-accent-2" />
+          <VerifiedBadge size={14} className="text-accent-2" />
         </p>
-        <p className="num truncate text-[12px] text-mute">
-          {collection.floorEth === null ? "—" : <><EthIcon size={9} className="mr-1 inline text-accent-2" />{formatEth(collection.floorEth)} ETH</>}
+        <p className="num flex items-center gap-1 truncate text-[12px] text-mute">
+          <Tag size={14} aria-hidden="true" className="shrink-0 text-faint" />
+          <span className="sr-only">Floor</span>
+          {collection.floorEth === null ? "—" : <><EthIcon size={9} className="text-accent-2" />{formatEth(collection.floorEth)} ETH</>}
         </p>
       </div>
 
@@ -51,7 +58,9 @@ export function CollectionCard({ collection }: { collection: CollectionSummary }
       ) : null}
 
       <div className="shrink-0 text-right">
-        <p className="num text-[13px] font-medium text-paper">
+        <p className="num flex items-center justify-end gap-1 text-[13px] font-medium text-paper">
+          <ChartColumn size={14} aria-hidden="true" className="text-faint" />
+          <span className="sr-only">Volume</span>
           {collection.volumeEth == null ? "—" : compact(collection.volumeEth)}
         </p>
         <ChangeBadge value={collection.floorChange7d} />

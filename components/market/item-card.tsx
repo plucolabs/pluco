@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Plus, Check } from "lucide-react";
+import { Check, Gem, Info, Plus, Tag, TagX } from "lucide-react";
 import { ethLabel, formatEth } from "@/lib/market/format";
 import { MarketItem } from "@/lib/market/types";
 import { cn } from "@/lib/cn";
@@ -35,6 +35,7 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
         <button
           type="button"
           aria-label={selected ? "Remove from sweep" : "Add to sweep"}
+          title={selected ? "Remove from sweep" : "Add to sweep"}
           aria-pressed={Boolean(selected)}
           onClick={() => onSelect(item.id)}
           className={cn(
@@ -44,7 +45,7 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
               : "border-white/25 bg-black/60 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
           )}
         >
-          {selected ? <Check size={14} /> : <Plus size={14} />}
+          {selected ? <Check size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
         </button>
       ) : null}
 
@@ -64,13 +65,13 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/55 to-transparent opacity-0 transition group-hover:opacity-100" />
 
           {item.rarityRank !== null ? (
-            <span className="absolute left-3 top-3 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[.1em] text-white backdrop-blur">
-              Rank #{item.rarityRank}
+            <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[.1em] text-white backdrop-blur">
+              <Gem size={14} aria-hidden="true" /> Rank #{item.rarityRank}
             </span>
           ) : null}
 
           {item.priceEth === null ? (
-            <span className="absolute bottom-3 left-3 rounded-full bg-black/70 px-2.5 py-1 text-[10px] font-medium text-white/80 backdrop-blur">Not listed</span>
+            <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[10px] font-medium text-white/80 backdrop-blur"><TagX size={14} aria-hidden="true" />Not listed</span>
           ) : null}
         </div>
 
@@ -79,7 +80,10 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
           <p className="mt-0.5 truncate text-[14px] font-semibold text-paper">{item.name}</p>
 
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-line px-0 pt-2">
-            <span className="text-[10px] uppercase tracking-[.12em] text-faint">{item.priceEth === null ? "Status" : "Price"}</span>
+            <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint">
+              {item.priceEth === null ? <Info size={14} aria-hidden="true" /> : <Tag size={14} aria-hidden="true" />}
+              {item.priceEth === null ? "Status" : "Price"}
+            </span>
             <span className="flex items-center gap-1.5 text-[13px] font-semibold text-paper">
               {item.priceEth === null ? (
                 <span className="text-[12px] font-medium text-mute">—</span>

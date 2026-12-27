@@ -54,17 +54,39 @@ export async function quoteBest(tokenIn: string, tokenOut: string, amountIn: big
   return best;
 }
 
+const ERC20_SPEND_ABI = [
+  "function allowance(address owner, address spender) view returns (uint256)",
+  "function approve(address spender, uint256 amount) returns (bool)",
+];
+
 /** Execute the swap at the quoted fee tier, with slippage in basis points. */
 export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = 50) {
+  if (quote.amountIn <= BigInt(0) || quote.amountOut <= BigInt(0)) {
+    throw new Error("Get a fresh quote before swapping.");
+  }
   const minOut = (quote.amountOut * BigInt(10_000 - slippageBps)) / 10_000n;
   const router = new Contract(SWAP_ROUTER_02_BASE, ROUTER_ABI, wallet);
-  return router.exactInputSingle({
+  const owner = await wallet.getAddress();
+  const params = {
     tokenIn: quote.tokenIn,
     tokenOut: quote.tokenOut,
     fee: quote.fee,
-    recipient: await wallet.getAddress(),
+    recipient: owner,
     amountIn: quote.amountIn,
     amountOutMinimum: minOut,
     sqrtPriceLimitX96: 0n,
-  });
+  };
+  if (quote.tokenIn.toLowerCase() === WETH_BASE.toLowerCase()) {
+    // SwapRouter02 wraps the ETH sent with the call; without the value the
+    // router would try to pull WETH the wallet may not hold.
+    return router.exactInputSingle(params, { value: quote.amountIn });
+  }
+  const token = new Contract(quote.tokenIn, ERC20_SPEND_ABI, wallet);
+  const allowance = (await token.allowance(owner, SWAP_ROUTER_02_BASE)) as bigint;
+  if (allowance < quote.amountIn) {
+    const approval = await token.approve(SWAP_ROUTER_02_BASE, quote.amountIn);
+    const receipt = await approval.wait();
+    if (!receipt || receipt.status !== 1) throw new Error("The token approval was not confirmed.");
+  }
+  return router.exactInputSingle(params);
 }

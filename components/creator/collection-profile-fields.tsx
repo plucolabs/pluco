@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ImagePlus } from "lucide-react";
+import { ImagePlus, X } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase";
 import { uploadCollectionProfile } from "@/lib/artwork-storage";
 import { validateArtworkFile } from "@/lib/artwork";
@@ -82,6 +82,7 @@ function ImagePicker({
   existing,
   aspect,
   onChange,
+  onRemoveExisting,
 }: {
   label: string;
   hint: string;
@@ -89,6 +90,7 @@ function ImagePicker({
   existing: string | null;
   aspect: string;
   onChange: (file: File | null) => void;
+  onRemoveExisting: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [issue, setIssue] = useState("");
@@ -120,6 +122,7 @@ function ImagePicker({
       />
       <button
         type="button"
+        aria-label={shown ? "Replace " + label.toLowerCase() : "Choose " + label.toLowerCase()}
         onClick={() => inputRef.current?.click()}
         className={
           "focus-ring mt-2 flex w-full items-center justify-center overflow-hidden rounded-xl border border-dashed border-line-strong bg-ink/40 transition hover:border-paper/50 " +
@@ -136,7 +139,19 @@ function ImagePicker({
           </span>
         )}
       </button>
-      {file ? <p className="mt-1.5 truncate text-[11px] text-faint">{file.name}</p> : null}
+      {file || existing ? (
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <p className="truncate text-[11px] text-faint">{file ? file.name : "Current published image"}</p>
+          <button
+            type="button"
+            aria-label={"Remove " + label.toLowerCase()}
+            onClick={() => { setIssue(""); if (file) onChange(null); else onRemoveExisting(); }}
+            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-body underline-offset-4 hover:text-paper hover:underline"
+          >
+            <X size={11} aria-hidden="true" /> Remove
+          </button>
+        </div>
+      ) : null}
       {issue ? <p role="alert" className="mt-1.5 text-[11px] text-gold">{issue}</p> : null}
     </div>
   );
@@ -163,6 +178,7 @@ export function CollectionProfileFields({
           existing={value.coverImage}
           aspect="aspect-square"
           onChange={(logoFile) => set({ logoFile })}
+          onRemoveExisting={() => set({ coverImage: null })}
         />
         <ImagePicker
           label="Banner image"
@@ -171,6 +187,7 @@ export function CollectionProfileFields({
           existing={value.bannerImage}
           aspect="aspect-[16/9] sm:aspect-auto sm:h-[calc(100%-24px)]"
           onChange={(bannerFile) => set({ bannerFile })}
+          onRemoveExisting={() => set({ bannerImage: null })}
         />
       </div>
       <label className="block">

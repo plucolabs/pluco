@@ -44,6 +44,7 @@ export function TokenIcon({
 
   const mark = !url || failed ? (
     <span
+      aria-hidden="true"
       className="grid place-items-center rounded-full border border-line bg-ink text-[10px] font-semibold uppercase text-paper"
       style={{ width: size, height: size }}
     >
@@ -53,7 +54,8 @@ export function TokenIcon({
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src={url}
-      alt={symbol}
+      alt=""
+      aria-hidden="true"
       width={size}
       height={size}
       onError={() => setFailed(true)}
@@ -74,7 +76,7 @@ export function TokenIcon({
         style={{ width: badgeSize, height: badgeSize, right: -2, bottom: -2 }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={badge} alt="" style={{ width: badgeSize, height: badgeSize }} />
+        <img src={badge} alt="" aria-hidden="true" style={{ width: badgeSize, height: badgeSize }} />
       </span>
     </span>
   );

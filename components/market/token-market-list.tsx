@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { ChartColumn, ChevronDown, Coins, Landmark, Loader2, ScrollText, TrendingDown, TrendingUp, TriangleAlert } from "lucide-react";
 import { TokenIcon } from "@/components/ui/token-icon";
 
 type Token = { symbol: string; name: string; id: string; address?: string };
@@ -89,8 +90,8 @@ export function TokenMarketList() {
 
   return (
     <section>
-      <h2 className="text-[18px] font-semibold">All tradeable tokens</h2>
-      {error ? <p className="mt-2 text-[12px] text-gold">{error}</p> : null}
+      <h2 className="flex items-center gap-2 text-[18px] font-semibold"><Coins size={18} aria-hidden="true" className="text-mute" />All tradeable tokens</h2>
+      {error ? <p role="alert" className="mt-2 flex items-center gap-2 text-[12px] text-gold"><TriangleAlert size={14} aria-hidden="true" />{error}</p> : null}
       <ul className="mt-4 divide-y divide-line border-y border-line">
         {TOKENS.map((token) => {
           const open = selected === token.symbol;
@@ -101,46 +102,54 @@ export function TokenMarketList() {
             <li key={token.symbol}>
               <button
                 type="button"
+                aria-expanded={open}
+                aria-label={`${token.name} (${token.symbol}) market details`}
                 onClick={() => setSelected(open ? null : token.symbol)}
                 className="flex w-full items-center gap-3 py-2.5 text-left"
               >
                 <TokenIcon symbol={token.symbol} address={token.address} size={26} chain="base" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium text-paper">{token.name}</span>
-                  <span className="num block text-[11px] text-mute">
-                    {change === undefined ? "" : `${up ? "\u25b2" : "\u25bc"} ${Math.abs(change).toFixed(2)}% · `}
-                    {m?.market_cap ? `cap ${compact(m.market_cap)}` : ""}
+                  <span className="num flex items-center gap-1 text-[11px] text-mute">
+                    {change === undefined ? null : (
+                      <span className={up ? "inline-flex items-center gap-1 text-emerald-400" : "inline-flex items-center gap-1 text-red-400"}>
+                        {up ? <TrendingUp size={14} aria-hidden="true" /> : <TrendingDown size={14} aria-hidden="true" />}
+                        {Math.abs(change).toFixed(2)}%
+                      </span>
+                    )}
+                    {m?.market_cap ? <span>· cap {compact(m.market_cap)}</span> : null}
                   </span>
                 </span>
                 <span className="num shrink-0 text-[12.5px] text-body">
                   {m?.current_price === undefined ? "—" : usd(m.current_price)}
                 </span>
+                <ChevronDown size={16} aria-hidden="true" className={"shrink-0 text-faint transition " + (open ? "rotate-180" : "")} />
               </button>
               {open ? (
                 <div className="pb-3">
                   {path ? (
-                    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="h-[90px] w-full">
+                    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={`${token.symbol} price chart, last 24 hours`} className="h-[90px] w-full">
                       <path d={path} fill="none" stroke="currentColor" strokeWidth="1.5" className="text-paper" />
                     </svg>
                   ) : (
-                    <p className="text-[12px] text-faint">Loading chart…</p>
+                    <p className="flex items-center gap-2 text-[12px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" />Loading chart…</p>
                   )}
                   <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[11.5px]">
                     <div className="flex justify-between">
-                      <dt className="text-mute">24h volume</dt>
+                      <dt className="flex items-center gap-1.5 text-mute"><ChartColumn size={14} aria-hidden="true" />24h volume</dt>
                       <dd className="num text-paper">{m?.total_volume ? compact(m.total_volume) : "—"}</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="text-mute">Market cap</dt>
+                      <dt className="flex items-center gap-1.5 text-mute"><Coins size={14} aria-hidden="true" />Market cap</dt>
                       <dd className="num text-paper">{m?.market_cap ? compact(m.market_cap) : "—"}</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="text-mute">Chain</dt>
+                      <dt className="flex items-center gap-1.5 text-mute"><Landmark size={14} aria-hidden="true" />Chain</dt>
                       <dd className="text-paper">Base</dd>
                     </div>
                     {token.address ? (
                       <div className="flex justify-between gap-2">
-                        <dt className="text-mute">Contract</dt>
+                        <dt className="flex items-center gap-1.5 text-mute"><ScrollText size={14} aria-hidden="true" />Contract</dt>
                         <dd className="truncate font-mono text-paper">{token.address.slice(0, 6)}…{token.address.slice(-4)}</dd>
                       </div>
                     ) : null}

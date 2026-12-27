@@ -78,6 +78,12 @@ export function lockEmbedded(): void {
 
 function requireSigner(): HDNodeWallet {
   if (!signer) throw new Error("Your device wallet is locked. Unlock it in Wallets to send transactions.");
+  // The stored wallet may have been replaced or removed after unlocking;
+  // never sign with a key that no longer matches the device wallet.
+  if (!signerAddress || embeddedAddress()?.toLowerCase() !== signerAddress.toLowerCase()) {
+    lockEmbedded();
+    throw new Error("Your device wallet changed. Unlock it again in Wallets to send transactions.");
+  }
   return signer;
 }
 
@@ -103,12 +109,31 @@ async function request({ method, params }: { method: string; params?: unknown[] 
       if (typeof message !== "string") throw new Error("Invalid sign request.");
       return wallet.signMessage(message.startsWith("0x") ? getBytes(message) : message);
     }
+    case "eth_signTypedData_v4": {
+      const wallet = requireSigner();
+      const raw = list[1];
+      if (typeof raw !== "string") throw new Error("Invalid typed-data sign request.");
+      let parsed: { domain?: Record<string, unknown>; types?: Record<string, unknown>; primaryType?: string; message?: Record<string, unknown> };
+      try {
+        parsed = JSON.parse(raw) as typeof parsed;
+      } catch {
+        throw new Error("Invalid typed-data sign request.");
+      }
+      if (!parsed.domain || !parsed.types || !parsed.message) throw new Error("Invalid typed-data sign request.");
+      const types = { ...parsed.types } as Record<string, Array<{ name: string; type: string }>>;
+      delete types.EIP712Domain;
+      return wallet.signTypedData(parsed.domain, types, parsed.message);
+    }
     case "eth_sendTransaction": {
       const wallet = requireSigner();
-      const tx = (list[0] ?? {}) as { to?: string; data?: string; value?: string; gas?: string };
-      if (!tx.to) throw new Error("Transaction is missing a recipient.");
+      const tx = (list[0] ?? {}) as { from?: string; to?: string; data?: string; value?: string; gas?: string };
+      if (tx.from && tx.from.toLowerCase() !== signerAddress?.toLowerCase()) {
+        throw new Error("This transaction is for a different wallet than the unlocked device wallet.");
+      }
+      if (!tx.to && !tx.data) throw new Error("Transaction is missing a recipient.");
       const response = await wallet.sendTransaction({
-        to: tx.to,
+        // No recipient means a contract deployment (e.g. launching a collection).
+        to: tx.to || undefined,
         data: tx.data,
         value: tx.value ? BigInt(tx.value) : undefined,
         gasLimit: tx.gas ? BigInt(tx.gas) : undefined,

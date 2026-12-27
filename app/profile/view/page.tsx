@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Loader2 } from "lucide-react";
 import { Suspense } from "react";
 import { ProfileView } from "@/components/market/profile-view";
 
@@ -9,7 +10,7 @@ export default function ProfilePage() {
     <main>
       <section className="px-5 py-8 sm:px-6">
         <div className="mx-auto max-w-[1180px]">
-          <Suspense fallback={<p className="text-[13px] text-faint">Loading profile…</p>}>
+          <Suspense fallback={<p className="flex items-center gap-2 text-[13px] text-faint" role="status"><Loader2 size={13} className="animate-spin" aria-hidden="true" /> Loading profile…</p>}>
             <ProfileView />
           </Suspense>
         </div>

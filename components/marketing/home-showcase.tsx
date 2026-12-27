@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Loader2 } from "lucide-react";
+import { ArrowRight, ImageOff, LayoutGrid, Loader2, Plus, SearchX, TriangleAlert } from "lucide-react";
+import { categoryIcon, EmptyState } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { cn } from "@/lib/cn";
 import { ItemCard } from "../market/item-card";
@@ -42,29 +43,33 @@ export function HomeShowcase({
           <h2 className="mt-3 text-balance text-[26px] leading-[1.1] sm:text-[34px]">{title}</h2>
           <p className="mt-3 max-w-[480px] text-[13px] leading-6 text-mute">{body}</p>
         <Link href="/explore" className="mt-4 inline-flex items-center gap-1.5 text-[13px] font-semibold text-paper hover:underline">
-          View all items <ArrowRight size={14} />
+          View all items <ArrowRight size={14} aria-hidden="true" />
         </Link>
       </div>
 
       {loading ? (
         <div className="mt-8 flex items-center justify-center gap-3 py-10 text-[13px] text-faint">
-          <Loader2 size={14} className="animate-spin" /> Loading artwork…
+          <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Loading artwork…
         </div>
       ) : error && items.length === 0 ? (
-        <p className="mt-8 py-8 text-[13px] text-mute">The marketplace is temporarily unavailable. Please try again shortly.</p>
+        <EmptyState icon={TriangleAlert} className="mt-8 py-8">
+          <p className="mt-3 text-[13px] text-mute">The marketplace is temporarily unavailable. Please try again shortly.</p>
+        </EmptyState>
       ) : items.length === 0 ? (
-        <div className="mt-8 flex flex-col items-center py-10">
-          <h3 className="text-[19px]">The next piece could be yours.</h3>
+        <EmptyState icon={ImageOff} className="mt-8 py-10">
+          <h3 className="mt-4 text-[19px]">The next piece could be yours.</h3>
           <p className="mt-2 max-w-[420px] text-[13px] leading-6 text-mute">Explore collections or create something to share with the community.</p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
-            <Link href="/collections" className="btn-secondary">Browse collections</Link>
-            <Link href="/mint" className="btn">Create a piece</Link>
+            <Link href="/collections" className="btn-secondary"><LayoutGrid size={14} aria-hidden="true" />Browse collections</Link>
+            <Link href="/mint" className="btn"><Plus size={14} aria-hidden="true" />Create a piece</Link>
           </div>
-        </div>
+        </EmptyState>
       ) : (
         <>
           <div className="mt-7 flex flex-wrap justify-center gap-2">
-            {categories.map((option) => (
+            {categories.map((option) => {
+              const CategoryIcon = categoryIcon(option.key);
+              return (
               <button
                 key={option.key}
                 type="button"
@@ -77,14 +82,18 @@ export function HomeShowcase({
                     : "border-line bg-surface text-body hover:border-line-strong hover:text-paper"
                 )}
               >
+                <CategoryIcon size={14} aria-hidden="true" />
                 {option.key}
                 <span className="num text-[11px] opacity-70">{option.count}</span>
               </button>
-            ))}
+              );
+            })}
           </div>
           <div className="mt-7">
             {visible.length === 0 ? (
-              <p className="py-8 text-[13px] text-mute">No artwork in this category right now.</p>
+              <EmptyState icon={SearchX} className="py-8">
+                <p className="mt-3 text-[13px] text-mute">No artwork in this category right now.</p>
+              </EmptyState>
             ) : (
               <div className="grid gap-4 text-left sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {visible.map((item) => <ItemCard key={item.id} item={item} />)}

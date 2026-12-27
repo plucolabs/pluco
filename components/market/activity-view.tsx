@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { ChevronDown, History, LayoutGrid, Loader2, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ACTIVITY_KIND_ICONS } from "@/components/ui/market-icons";
 import { ActivityTable } from "@/components/market/activity-table";
 import { Segmented } from "@/components/market/toolbar";
 import { readMarketActivity, MarketActivityPage } from "@/lib/market/activity";
@@ -54,23 +55,23 @@ export function ActivityView() {
   }
 
   if (loading) {
-    return <div className="flex items-center gap-3 text-[13px] text-faint"><Loader2 size={14} className="animate-spin" /> Reading marketplace events from Base…</div>;
+    return <div className="flex items-center gap-3 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading marketplace events from Base…</div>;
   }
 
   return (
     <div>
-      {page ? <p className="mb-4 text-[11px] text-faint">Verified marketplace deployment · blocks {page.fromBlock.toLocaleString()}–{page.toBlock.toLocaleString()} · {events.length.toLocaleString()} events loaded</p> : null}
-      {error ? <p role="alert" className="mb-4 border border-line bg-surface px-4 py-3 text-[12.5px] text-body">{error}</p> : null}
+      {page ? <p className="mb-4 flex items-center gap-1.5 text-[11px] text-faint"><ShieldCheck size={14} aria-hidden="true" className="shrink-0" />Verified marketplace deployment · blocks {page.fromBlock.toLocaleString()}–{page.toBlock.toLocaleString()} · {events.length.toLocaleString()} events loaded</p> : null}
+      {error ? <p role="alert" className="mb-4 flex items-center gap-2.5 border border-line bg-surface px-4 py-3 text-[12.5px] text-body"><TriangleAlert size={16} aria-hidden="true" className="shrink-0" />{error}</p> : null}
       <Segmented<KindFilter>
         label="Event type"
         value={kind}
         onChange={setKind}
         options={[
-              { key: "all", label: "All", count: events.length },
-              { key: "list", label: "Listings", count: counts.list },
-              { key: "update", label: "Price updates", count: counts.update },
-              { key: "sale", label: "Sales", count: counts.sale },
-              { key: "cancel", label: "Delisted", count: counts.cancel },
+              { key: "all", label: "All", count: events.length, icon: LayoutGrid },
+              { key: "list", label: "Listings", count: counts.list, icon: ACTIVITY_KIND_ICONS.list },
+              { key: "update", label: "Price updates", count: counts.update, icon: ACTIVITY_KIND_ICONS.update },
+              { key: "sale", label: "Sales", count: counts.sale, icon: ACTIVITY_KIND_ICONS.sale },
+              { key: "cancel", label: "Delisted", count: counts.cancel, icon: ACTIVITY_KIND_ICONS.cancel },
         ]}
       />
       <div className="mt-4">
@@ -78,12 +79,12 @@ export function ActivityView() {
       </div>
       {visible < filtered.length ? (
         <div className="mt-6 flex justify-center">
-          <button type="button" onClick={() => setVisible((value) => value + 40)} className="btn btn-secondary text-[12px]">Load more</button>
+          <button type="button" onClick={() => setVisible((value) => value + 40)} className="btn btn-secondary text-[12px]"><ChevronDown size={14} aria-hidden="true" />Load more</button>
         </div>
       ) : null}
       {page && page.fromBlock > page.deploymentBlock ? (
         <div className="mt-6 flex justify-center">
-          <button type="button" disabled={olderLoading} onClick={() => void loadOlder()} className="btn btn-secondary text-[12px] disabled:opacity-50">{olderLoading ? "Reading older events…" : "Load older events"}</button>
+          <button type="button" disabled={olderLoading} onClick={() => void loadOlder()} className="btn btn-secondary text-[12px] disabled:opacity-50">{olderLoading ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Reading older events…</> : <><History size={14} aria-hidden="true" />Load older events</>}</button>
         </div>
       ) : null}
       <p className="mt-6 text-[11px] leading-5 text-faint">Events are decoded from the deployed V1 marketplace contract on Base. Prices and timestamps come from event logs and their mined blocks. The feed does not synthesize sales or treat current listings as historical events.</p>

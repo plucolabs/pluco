@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { PageHero } from "@/components/layout/page-hero";
 import { Reveal } from "@/components/ui/reveal";
+import { Download } from "lucide-react";
 
 export const metadata: Metadata = { title: "Brand" };
 
@@ -58,7 +59,7 @@ export default function BrandPage() {
               Official wordmark: /public/brand/pluco-wordmark-white.png (white on transparent) and /public/brand/pluco-wordmark-black.png (black on transparent). Replace the file in place to swap artwork while keeping the filename.
             </p>
             <a href="/brand/pluco-wordmark-white.png" download className="focus-ring mt-8 inline-block rounded-full border border-paper/20 bg-paper/[.06] px-6 py-3 text-sm font-semibold hover:border-paper/40">
-              Download PNG
+              <span className="inline-flex items-center gap-2"><Download size={14} aria-hidden="true" /> Download PNG</span>
             </a>
           </div>
         </div>

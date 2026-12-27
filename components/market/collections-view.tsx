@@ -4,7 +4,8 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { BadgeCheck, Loader2, Search } from "lucide-react";
+import { ArrowUpDown, Layers, Loader2, Plus, Search, SearchX, TriangleAlert, Users } from "lucide-react";
+import { categoryIcon, CategoryIcon, EmptyState, STAT_ICONS, VerifiedBadge } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth } from "@/lib/market/format";
 import { EthIcon } from "@/components/ui/eth-icon";
@@ -62,7 +63,7 @@ export function CollectionsView() {
   if (loading) {
     return (
       <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
-        <Loader2 size={14} className="animate-spin" /> Reading collections from Base…
+        <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading collections from Base…
       </div>
     );
   }
@@ -71,7 +72,7 @@ export function CollectionsView() {
     <div className="market-enter">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <label className="relative flex-1">
-          <Search size={15} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
+          <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -81,6 +82,7 @@ export function CollectionsView() {
           />
         </label>
         <label className="flex items-center gap-2 text-[12.5px] text-mute">
+          <ArrowUpDown size={14} aria-hidden="true" className="text-faint" />
           Sort
           <select
             value={sort}
@@ -94,42 +96,48 @@ export function CollectionsView() {
       </div>
 
       <div className="scrollbar-hide -mx-1 mt-4 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Category">
-        {categories.map((c) => (
+        {categories.map((c) => {
+          const CategoryIcon = categoryIcon(c);
+          return (
           <button
             key={c}
             type="button"
             aria-pressed={category === c}
             onClick={() => setCategory(c)}
             className={cn(
-              "focus-ring shrink-0 rounded-full border px-4 py-2 text-[12.5px] font-medium transition",
+              "focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-full border px-4 py-2 text-[12.5px] font-medium transition",
               category === c
                 ? "border-paper bg-paper text-ink"
                 : "border-line bg-surface text-body hover:border-line-strong hover:text-paper"
             )}
           >
+            <CategoryIcon size={14} aria-hidden="true" />
             {c}
           </button>
-        ))}
+          );
+        })}
       </div>
 
-      <p className="num mt-4 text-[12px] text-faint" role="status">
+      <p className="num mt-4 flex items-center gap-1.5 text-[12px] text-faint" role="status">
+        <Layers size={14} aria-hidden="true" />
         {rows.length} of {collections.length} collections
       </p>
 
       {error && !collections.length ? (
-        <p role="alert" className="mt-4 rounded-2xl border border-line bg-surface px-5 py-6 text-[13px] leading-6 text-mute">
-          {error} Collections are unavailable until the Base read succeeds.
+        <p role="alert" className="mt-4 flex items-start gap-2.5 rounded-2xl border border-line bg-surface px-5 py-6 text-[13px] leading-6 text-mute">
+          <TriangleAlert size={16} aria-hidden="true" className="mt-1 shrink-0" />
+          <span>{error} Collections are unavailable until the Base read succeeds.</span>
         </p>
       ) : !rows.length ? (
-        <div className="mt-4 rounded-2xl border border-dashed border-line-strong p-10 text-center">
-          <h2 className="text-[20px]">{collections.length ? "No collections match." : "No collections registered yet."}</h2>
+        <EmptyState icon={SearchX} className="mt-4 rounded-2xl border border-dashed border-line-strong p-10">
+          <h2 className="mt-4 text-[20px]">{collections.length ? "No collections match." : "No collections registered yet."}</h2>
           <p className="mx-auto mt-2 max-w-[420px] text-[13px] leading-6 text-mute">
             {collections.length
               ? "Try a different search or category."
               : "The first collection registered on Base appears here automatically."}
           </p>
-          <Link href="/launch" className="btn btn-light mt-5 h-10 px-5 text-[13px]">Create a collection</Link>
-        </div>
+          <Link href="/launch" className="btn btn-light mt-5 h-10 px-5 text-[13px]"><Plus size={14} aria-hidden="true" />Create a collection</Link>
+        </EmptyState>
       ) : (
         <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {rows.map((row) => {
@@ -159,38 +167,39 @@ export function CollectionsView() {
                   </div>
                   <p className="flex items-center gap-1.5 text-[15px] font-semibold text-paper">
                     <span className="truncate">{row.name}</span>
-                    <BadgeCheck size={14} className="shrink-0 text-mute" aria-label="Registered" />
+                    <VerifiedBadge size={14} className="text-mute" />
                   </p>
-                  <p className="mt-0.5 truncate text-[12px] text-faint">
-                    {row.category}
-                    {row.itemCount !== null ? " · " + compact(row.itemCount) + " items" : ""}
-                    {row.ownerCount !== null ? " · " + compact(row.ownerCount) + " owners" : ""}
+                  <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-faint">
+                    <CategoryIcon category={row.category} size={14} className="shrink-0" />
+                    <span className="truncate">{row.category}</span>
+                    {row.itemCount !== null ? <span className="num inline-flex shrink-0 items-center gap-1">· <STAT_ICONS.items size={14} aria-hidden="true" />{compact(row.itemCount)} items</span> : null}
+                    {row.ownerCount !== null ? <span className="num inline-flex shrink-0 items-center gap-1">· <Users size={14} aria-hidden="true" />{compact(row.ownerCount)} owners</span> : null}
                   </p>
                   <dl className="mt-4 grid grid-cols-3 gap-x-2 gap-y-3 border-t border-line pt-3 text-center">
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Floor</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.floor size={14} aria-hidden="true" />Floor</dt>
                       <dd className="num mt-1 flex items-center justify-center gap-1 text-[12.5px] font-semibold text-paper">
                         {row.floorEth === null ? "—" : <><EthIcon size={8} />{formatEth(row.floorEth)}</>}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">7d change</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.change size={14} aria-hidden="true" />7d change</dt>
                       <dd className="mt-1"><ChangeBadge value={row.floorChange7d} /></dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Best offer</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.bestOffer size={14} aria-hidden="true" />Best offer</dt>
                       <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{row.topOfferEth == null ? "—" : formatEth(row.topOfferEth)}</dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Recent volume</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.volume size={14} aria-hidden="true" />Recent volume</dt>
                       <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{volume === null ? "—" : formatEth(volume)}</dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Sales</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.sales size={14} aria-hidden="true" />Sales</dt>
                       <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{stats === null ? "—" : compact(stats.sales)}</dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Listed</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.listed size={14} aria-hidden="true" />Listed</dt>
                       <dd className="num mt-1 text-[12.5px] font-semibold text-paper">
                         {compact(row.listedCount)}
                         {listedPct !== null ? <span className="text-faint"> · {listedPct.toFixed(0)}%</span> : null}

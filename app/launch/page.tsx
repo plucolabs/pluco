@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Interface, type InterfaceAbi } from "ethers";
 import Link from "next/link";
+import { ExternalLink, Loader2, Pause, Play, Plus, RefreshCw, Rocket } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
@@ -25,6 +26,8 @@ const REGISTRY_INTERFACE = new Interface(["function register(address collection,
 export default function LaunchPage() {
   const { account, provider, switchChain, error: walletError } = useWallet();
   const [artifact, setArtifact] = useState<Artifact | null>(null);
+  const [artifactError, setArtifactError] = useState("");
+  const [artifactNonce, setArtifactNonce] = useState(0);
   const chainId = BASE_MAINNET;
   const [name, setName] = useState("PLUCO Originals");
   const [symbol, setSymbol] = useState("PLUCO");
@@ -66,11 +69,30 @@ export default function LaunchPage() {
 
   useEffect(() => {
     void loadChainConfig().then((config) => setRegistryAddress(config.registry));
-    fetch((process.env.NEXT_PUBLIC_BASE_PATH || "") + "/contracts/VectolithOriginals.json")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => data && setArtifact(data))
-      .catch(() => setArtifact(null));
   }, []);
+
+  useEffect(() => {
+    let live = true;
+    fetch((process.env.NEXT_PUBLIC_BASE_PATH || "") + "/contracts/VectolithOriginals.json")
+      .then((r) => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json() as Promise<Artifact>;
+      })
+      .then((data) => {
+        if (!live) return;
+        if (!data || !Array.isArray(data.abi) || typeof data.bytecode !== "string") {
+          throw new Error("malformed artifact");
+        }
+        setArtifact(data);
+        setArtifactError("");
+      })
+      .catch(() => {
+        if (!live) return;
+        setArtifact(null);
+        setArtifactError("The collection contract could not be loaded, so deployment is unavailable right now.");
+      });
+    return () => { live = false; };
+  }, [artifactNonce]);
 
   // Derived rather than mirrored into state: an empty field means "use my own
   // wallet", which follows the connected account without a render loop.
@@ -104,7 +126,7 @@ export default function LaunchPage() {
     setRegistrationComplete(false);
     setAddress("");
     if (!artifact) {
-      setStatus("Contract artifact did not load. Reload the page.");
+      setStatus(artifactError || "The collection contract is still loading. Wait a moment, then try again.");
       return;
     }
     if (!account) {
@@ -201,7 +223,10 @@ export default function LaunchPage() {
   }
 
   async function toggleSale(open: boolean) {
-    if (!provider || !address) return;
+    if (!provider || !account || !address) {
+      setStatus("Reconnect the wallet that deployed this collection before changing the sale.");
+      return;
+    }
     setBusy(true);
     try {
       await switchChain(chainId);
@@ -248,6 +273,7 @@ export default function LaunchPage() {
                 <span className="text-xs text-body">Name</span>
                 <input
                   value={name}
+                  maxLength={100}
                   onChange={(e) => setName(e.target.value)}
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
                 />
@@ -256,6 +282,7 @@ export default function LaunchPage() {
                 <span className="text-xs text-body">Symbol</span>
                 <input
                   value={symbol}
+                  maxLength={12}
                   onChange={(e) => setSymbol(e.target.value)}
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
                 />
@@ -352,13 +379,30 @@ export default function LaunchPage() {
               above and can be changed later in Creator Studio.
             </p>
 
+            {artifactError ? (
+              <div className="mt-6">
+                <p role="alert" className="text-sm leading-6 text-gold">{artifactError}</p>
+                <button
+                  type="button"
+                  onClick={() => setArtifactNonce((value) => value + 1)}
+                  className="btn-secondary mt-3"
+                >
+                  <RefreshCw size={13} aria-hidden="true" /> Retry loading contract
+                </button>
+              </div>
+            ) : null}
             {account ? (
               <button
-                onClick={deploy}
-                disabled={busy}
-                className="focus-ring mt-6 w-full rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink disabled:opacity-50"
+                type="button"
+                onClick={() => void deploy()}
+                disabled={busy || !artifact}
+                className="focus-ring mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink disabled:opacity-50"
               >
-                {busy ? "Waiting for your wallet…" : "Deploy collection on " + net.name}
+                {busy
+                  ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" /> Waiting for your wallet…</>
+                  : !artifact
+                    ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" /> Loading contract…</>
+                    : <><Rocket size={15} aria-hidden="true" /> Deploy collection on {net.name}</>}
               </button>
             ) : (
               <div className="mt-6">
@@ -367,8 +411,8 @@ export default function LaunchPage() {
               </div>
             )}
 
-            {status ? <p className="mt-4 text-sm leading-6 text-paper">{status}</p> : null}
-            {walletError ? <p role="alert" className="mt-4 text-sm leading-6 text-gold">{walletError}</p> : null}
+            {status ? <p role="status" className="mt-4 text-sm leading-6 text-paper">{status}</p> : null}
+            {account && walletError ? <p role="alert" className="mt-4 text-sm leading-6 text-gold">{walletError}</p> : null}
             {txHash ? (
               <a
                 className="link-underline mt-3 inline-block text-[13px] text-body hover:text-paper"
@@ -376,7 +420,7 @@ export default function LaunchPage() {
                 target="_blank"
                 rel="noreferrer"
               >
-                View transaction
+                <span className="inline-flex items-center gap-1">View transaction <ExternalLink size={12} aria-hidden="true" /></span>
               </a>
             ) : null}
           </div>
@@ -431,22 +475,24 @@ export default function LaunchPage() {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    Explorer
+                    <span className="inline-flex items-center gap-1">Explorer <ExternalLink size={12} aria-hidden="true" /></span>
                   </a>
                   <button
-                    className="link-underline text-body hover:text-paper"
-                    onClick={() => toggleSale(!saleOpen)}
+                    type="button"
+                    className="link-underline inline-flex items-center gap-1 text-body hover:text-paper disabled:opacity-50"
+                    onClick={() => void toggleSale(!saleOpen)}
                     disabled={busy}
                   >
+                    {saleOpen ? <Pause size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
                     {saleOpen ? "Close the sale" : "Open the sale"}
                   </button>
-                  <Link className="link-underline text-paper hover:text-white" href={`/mint?collection=${address}`}>
-                    Create a piece in this collection
+                  <Link className="link-underline inline-flex items-center gap-1 text-paper hover:text-white" href={`/mint?collection=${address}`}>
+                    <Plus size={12} aria-hidden="true" /> Create a piece in this collection
                   </Link>
                 </div>
                 {registrationHash ? (
                   <a className="link-underline mt-3 inline-block text-[11px] text-body" href={net.explorer + "/tx/" + registrationHash} target="_blank" rel="noreferrer">
-                    View registry registration
+                    <span className="inline-flex items-center gap-1">View registry registration <ExternalLink size={11} aria-hidden="true" /></span>
                   </a>
                 ) : null}
                 <p className="mt-3 text-[11px] leading-5 text-faint">

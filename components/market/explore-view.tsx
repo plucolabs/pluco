@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Loader2, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Flame, Info, Landmark, Layers, LayoutGrid, ListChecks, Loader2, RotateCcw, SearchX, ShoppingBag, Sparkles, Store, Tag, TriangleAlert, Trophy } from "lucide-react";
+import { EmptyState } from "@/components/ui/market-icons";
 import { ActiveChips, FilterRail } from "@/components/market/filter-rail";
 import { CollectionCard } from "@/components/market/collection-card";
 import { ItemGrid } from "@/components/market/item-card";
@@ -19,7 +20,16 @@ const PAGE_SIZE = 36;
 export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
   const { loading, catalog, error } = useCatalog();
   const searchParams = useSearchParams();
-  const [filters, setFilters] = useState<FilterState>({ ...defaultFilters(), query: initialQuery || searchParams.get("q") || "" });
+  const urlQuery = searchParams.get("q") ?? "";
+  const [filters, setFilters] = useState<FilterState>({ ...defaultFilters(), query: initialQuery || urlQuery });
+  // Navbar search pushes /explore/?q=… without remounting this view when the
+  // user is already on /explore, so follow later ?q= changes. Typing in the
+  // toolbar does not touch the URL, so it is never overwritten by this sync.
+  const [syncedUrlQuery, setSyncedUrlQuery] = useState(urlQuery);
+  if (syncedUrlQuery !== urlQuery) {
+    setSyncedUrlQuery(urlQuery);
+    setFilters((current) => (current.query === urlQuery ? current : { ...current, query: urlQuery }));
+  }
   // The visible window is tied to the filter object it was opened for, so any
   // filter change starts a fresh page without an effect resetting state.
   const [visibleState, setVisibleState] = useState({ filters, count: PAGE_SIZE });
@@ -81,7 +91,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
   if (loading) {
     return (
       <div className="flex items-center gap-3 border border-line bg-surface px-5 py-4 text-[13px] text-faint">
-        <Loader2 size={14} className="animate-spin" /> Reading the market from Base…
+        <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading the market from Base…
       </div>
     );
   }
@@ -90,13 +100,13 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
     <div className="market-enter pb-20">
           <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {[
-              ["Listed now", compact(listedCount)],
-              ["Lowest ask", extent ? formatEth(extent.min) + " ETH" : "—"],
-              ["Collections", compact(collections.length)],
-              ["On Base", compact(chainCount) + " items"],
-            ].map(([label, value]) => (
+              { label: "Listed now", value: compact(listedCount), icon: ListChecks },
+              { label: "Lowest ask", value: extent ? formatEth(extent.min) + " ETH" : "—", icon: Tag },
+              { label: "Collections", value: compact(collections.length), icon: Layers },
+              { label: "On Base", value: compact(chainCount) + " items", icon: Landmark },
+            ].map(({ label, value, icon: Icon }) => (
               <div key={label} className="rounded-xl border border-line bg-surface px-3 py-2.5">
-                <p className="text-[11px] text-faint">{label}</p>
+                <p className="flex items-center gap-1.5 text-[11px] text-faint"><Icon size={14} aria-hidden="true" />{label}</p>
                 <p className="num mt-0.5 text-[18px] font-semibold text-paper">{value}</p>
               </div>
             ))}
@@ -106,9 +116,9 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
             <section className="mb-6">
               <div className="mb-2.5 flex items-end justify-between gap-4">
                     <div>
-                      <h2 className="text-[18px] sm:text-[20px]">Trending collections</h2>
+                      <h2 className="flex items-center gap-2 text-[18px] sm:text-[20px]"><Flame size={18} aria-hidden="true" className="text-mute" />Trending collections</h2>
                     </div>
-                    <Link href="/rankings" className="link-underline text-[12px] text-mute hover:text-paper">All rankings</Link>
+                    <Link href="/rankings" className="link-underline inline-flex items-center gap-1.5 text-[12px] text-mute hover:text-paper"><Trophy size={14} aria-hidden="true" />All rankings</Link>
                   </div>
                   <div className="grid gap-2">
                 {trending.map((collection) => (
@@ -119,8 +129,9 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
           ) : null}
 
           {error ? (
-                <p className="mb-5 rounded-2xl border border-line bg-surface px-4 py-3 text-[12.5px] text-gold">
-          {error} Live inventory is unavailable until the Base read succeeds. No sample inventory is substituted.
+                <p role="alert" className="mb-5 flex items-start gap-2.5 rounded-2xl border border-line bg-surface px-4 py-3 text-[12.5px] text-gold">
+          <TriangleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <span>{error} Live inventory is unavailable until the Base read succeeds. No sample inventory is substituted.</span>
         </p>
       ) : null}
 
@@ -130,8 +141,8 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
           value={filters.status}
           onChange={(status) => setFilters({ ...filters, status })}
           options={[
-            { key: "all", label: "All", count: items.length },
-            { key: "buy-now", label: "Buy now", count: items.filter((item) => item.priceEth !== null).length },
+            { key: "all", label: "All", count: items.length, icon: LayoutGrid },
+            { key: "buy-now", label: "Buy now", count: items.filter((item) => item.priceEth !== null).length, icon: ShoppingBag },
           ]}
         />
       </div>
@@ -165,19 +176,19 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
           </div>
 
           {items.length === 0 ? (
-                <div className="mt-6 rounded-2xl border border-line bg-surface p-10">
-                  <p className="eyebrow">Live marketplace</p>
+                <EmptyState icon={Store} className="mt-6 items-start rounded-2xl border border-line bg-surface p-10 text-left">
+                  <p className="eyebrow mt-4">Live marketplace</p>
               <h2 className="mt-3 text-[20px]">No active listings on Base yet.</h2>
               <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-mute">PLUCO only shows listings read from the deployed marketplace contract. No sample tokens, prices or seller wallets are substituted.</p>
-              <div className="mt-5 flex flex-wrap gap-3"><Link href="/collections" className="btn btn-secondary text-[12px]">Browse registered collections</Link><Link href="/mint" className="btn text-[12px]">Mint a piece</Link></div>
-            </div>
+              <div className="mt-5 flex flex-wrap gap-3"><Link href="/collections" className="btn btn-secondary text-[12px]"><LayoutGrid size={14} aria-hidden="true" />Browse registered collections</Link><Link href="/mint" className="btn text-[12px]"><Sparkles size={14} aria-hidden="true" />Mint a piece</Link></div>
+            </EmptyState>
           ) : filtered.length === 0 ? (
-                <div className="mt-6 rounded-2xl border border-line bg-surface p-10">
-                  <p className="eyebrow">Nothing matches</p>
+                <EmptyState icon={SearchX} className="mt-6 items-start rounded-2xl border border-line bg-surface p-10 text-left">
+                  <p className="eyebrow mt-4">Nothing matches</p>
               <h2 className="mt-3 text-[20px]">No items for this combination.</h2>
               <p className="mt-2 max-w-[420px] text-[13px] leading-6 text-mute">Loosen a filter or clear the search. Floors and listings update as sellers change them on Base.</p>
-              <button type="button" onClick={() => setFilters(defaultFilters())} className="btn btn-secondary mt-5 text-[12px]">Reset filters</button>
-            </div>
+              <button type="button" onClick={() => setFilters(defaultFilters())} className="btn btn-secondary mt-5 text-[12px]"><RotateCcw size={14} aria-hidden="true" />Reset filters</button>
+            </EmptyState>
           ) : (
             <>
               <div className="mt-4">
@@ -186,6 +197,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
               {visible < filtered.length ? (
                 <div className="mt-6 flex items-center justify-center">
                   <button type="button" onClick={() => setVisible(visible + PAGE_SIZE)} className="btn btn-secondary text-[12px]">
+                    <ChevronDown size={14} aria-hidden="true" />
                     Load {Math.min(PAGE_SIZE, filtered.length - visible)} more
                   </button>
                 </div>
@@ -194,9 +206,9 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
           )}
 
           <p className="mt-6 flex items-center gap-2 text-[11px] leading-5 text-faint">
-            <SlidersHorizontal size={11} />
+            <Info size={14} aria-hidden="true" className="shrink-0" />
             Only active listings and registered collections read from Base are shown. Historical sales and offers are not fabricated.
-            <Link href="/collections" className="link-underline text-mute">Collections</Link>
+            <Link href="/collections" className="link-underline inline-flex shrink-0 items-center gap-1 text-mute"><LayoutGrid size={14} aria-hidden="true" />Collections</Link>
           </p>
         </div>
       </div>

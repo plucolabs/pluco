@@ -91,7 +91,7 @@ export async function readCollectionMetadata(uri: string | null | undefined): Pr
       const url = ipfsToHttp(uri);
       if (!url.startsWith("https://")) return EMPTY;
   try {
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) return EMPTY;
     return parseCollectionMetadata(await response.json());
   } catch {

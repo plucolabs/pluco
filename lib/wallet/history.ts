@@ -13,13 +13,14 @@ export function loadHistory(): ValuePoint[] {
     const raw = localStorage.getItem(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as ValuePoint[];
-    return Array.isArray(parsed) ? parsed.filter((p) => typeof p?.t === "number" && typeof p?.usd === "number") : [];
+    return Array.isArray(parsed) ? parsed.filter((p) => Number.isFinite(p?.t) && Number.isFinite(p?.usd)) : [];
   } catch {
     return [];
   }
 }
 
 export function recordValue(usd: number, now = Date.now()): ValuePoint[] {
+  if (!Number.isFinite(usd) || usd < 0) return loadHistory();
   const points = loadHistory().filter((p) => now - p.t <= MAX_AGE_MS);
   const last = points[points.length - 1];
   // One point per minute at most.

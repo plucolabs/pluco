@@ -4,19 +4,24 @@
  * Wallet setup for a signed-in account with no wallet yet.
  * Creates a wallet on the device, shows the seed phrase once for backup, stores it
  * encrypted, or restores one from a seed phrase the user already has.
+ * If a wallet already exists on this device it is shown, not silently
+ * overwritten: replacing it needs an explicit, warned choice.
  */
 
-import { useState } from "react";
-import { Check, Copy, Loader2, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, Copy, KeyRound, Loader2, ShieldCheck, TriangleAlert, Wallet } from "lucide-react";
 import {
   addressForMnemonic,
   createWallet,
   encryptWallet,
   isValidMnemonic,
+  loadWallet,
   saveWallet,
 } from "@/lib/wallet/embedded-wallet";
 
 type Step = "intro" | "backup" | "passphrase" | "restore" | "done" | "restored";
+
+const inputClass = "focus-ring rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper";
 
 export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => void }) {
   const [step, setStep] = useState<Step>("intro");
@@ -28,7 +33,19 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [existing, setExisting] = useState<string | null>(null);
+  const [replacing, setReplacing] = useState(false);
+
+  useEffect(() => {
+    function sync() {
+      setExisting(loadWallet()?.address ?? null);
+    }
+    sync();
+    window.addEventListener("pluco-wallet-changed", sync);
+    return () => window.removeEventListener("pluco-wallet-changed", sync);
+  }, []);
 
   function start() {
     const wallet = createWallet();
@@ -36,7 +53,21 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     setAddress(wallet.address);
     setError(null);
     setSaved(false);
+    setCopied(false);
+    setCopyFailed(false);
     setStep("backup");
+  }
+
+  async function copyMnemonic() {
+    setCopyFailed(false);
+    try {
+      if (!navigator.clipboard) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(mnemonic);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+      setCopyFailed(true);
+    }
   }
 
   async function finish() {
@@ -53,8 +84,10 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     try {
       const stored = await encryptWallet(mnemonic, passphrase);
       saveWallet(stored);
+      setMnemonic("");
       setPassphrase("");
       setConfirm("");
+      setReplacing(false);
       setStep("done");
       onDone?.(stored.address);
     } catch {
@@ -66,8 +99,9 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
 
   async function restore() {
     const phrase = restorePhrase.trim().toLowerCase().replace(/\s+/g, " ");
-    if (phrase.split(" ").length !== 12) {
-      setError("Enter all 12 words of your seed phrase.");
+    const words = phrase ? phrase.split(" ").length : 0;
+    if (words !== 12 && words !== 24) {
+      setError("Enter all 12 or 24 words of your seed phrase.");
       return;
     }
     if (!isValidMnemonic(phrase)) {
@@ -91,6 +125,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
       setRestorePhrase("");
       setPassphrase("");
       setConfirm("");
+      setReplacing(false);
       setStep("restored");
       onDone?.(stored.address);
     } catch {
@@ -101,6 +136,28 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
   }
 
   if (step === "intro") {
+    if (existing && !replacing) {
+      return (
+        <div className="rounded-2xl border border-line bg-surface p-6">
+          <p className="eyebrow">Your wallet</p>
+          <h2 className="mt-3 flex items-center gap-2 text-[20px]"><Wallet size={18} aria-hidden="true" /> Wallet on this device</h2>
+          <p className="mt-2 break-all font-mono text-[13px] text-paper">{existing}</p>
+          <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-body">
+            This is the wallet stored on this device. Unlock it above to see balances and send.
+            Creating or restoring another wallet here would replace it.
+          </p>
+          <div className="mt-5">
+            <button
+              type="button"
+              onClick={() => { setError(null); setReplacing(true); }}
+              className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]"
+            >
+              <TriangleAlert size={13} aria-hidden="true" /> Replace this wallet…
+            </button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <p className="eyebrow">Your wallet</p>
@@ -109,11 +166,25 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
           pluco creates one for you, kept on this device and backed up with a seed phrase you write down. You can
           also connect an existing wallet at any time.
         </p>
+        {existing ? (
+          <p role="alert" className="mt-3 flex max-w-[460px] items-start gap-2 text-[12.5px] leading-6 text-gold">
+            <TriangleAlert size={14} className="mt-1 shrink-0" aria-hidden="true" />
+            Replacing the wallet on this device removes access to {existing} here. Only continue if you have its
+            seed phrase written down; any funds stay at that address, not in the new wallet.
+          </p>
+        ) : null}
         <div className="mt-5 flex flex-wrap gap-3">
-          <button type="button" onClick={start} className="btn text-[12px]">Create my wallet</button>
-          <button type="button" onClick={() => { setError(null); setStep("restore"); }} className="btn btn-secondary text-[12px]">
-            I already have a seed phrase
+          <button type="button" onClick={start} className="btn inline-flex items-center gap-1.5 text-[12px]">
+            <Wallet size={13} aria-hidden="true" /> Create my wallet
           </button>
+          <button type="button" onClick={() => { setError(null); setStep("restore"); }} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]">
+            <KeyRound size={13} aria-hidden="true" /> I already have a seed phrase
+          </button>
+          {existing ? (
+            <button type="button" onClick={() => setReplacing(false)} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]">
+              <ArrowLeft size={13} aria-hidden="true" /> Keep my current wallet
+            </button>
+          ) : null}
         </div>
       </div>
     );
@@ -128,32 +199,41 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
           This is the only way to recover the wallet if you lose this device. It is shown once and never sent
           anywhere. Anyone with these words controls the wallet.
         </p>
-        <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4">
+        <ol className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4" aria-label="Seed phrase words">
           {mnemonic.split(" ").map((word, index) => (
-            <div key={index} className="rounded-lg border border-line bg-ink px-2 py-1.5 text-[12px] text-paper">
+            <li key={index} className="rounded-lg border border-line bg-ink px-2 py-1.5 text-[12px] text-paper">
               <span className="mr-1.5 text-faint">{index + 1}.</span>{word}
-            </div>
+            </li>
           ))}
-        </div>
+        </ol>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(mnemonic).then(() => setCopied(true)).catch(() => setCopied(false));
-            }}
+            onClick={() => void copyMnemonic()}
+            aria-label="Copy seed phrase"
             className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]"
           >
-            {copied ? <Check size={13} /> : <Copy size={13} />} Copy
+            {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />} {copied ? "Copied" : "Copy"}
           </button>
-          <span className="font-mono text-[12px] text-mute">{address}</span>
+          <span className="break-all font-mono text-[12px] text-mute">{address}</span>
         </div>
+        {copyFailed ? (
+          <p role="alert" className="mt-2 text-[12.5px] text-gold">Copy is unavailable in this browser. Write the words down instead.</p>
+        ) : null}
         <label className="mt-4 flex items-center gap-2 text-[12.5px] text-body">
           <input type="checkbox" checked={saved} onChange={(event) => setSaved(event.target.checked)} />
           I have written down my seed phrase
         </label>
-        <div className="mt-4">
-          <button type="button" disabled={!saved} onClick={() => { setError(null); setStep("passphrase"); }} className="btn text-[12px] disabled:opacity-40">
-            Continue
+        <div className="mt-4 flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={() => { setMnemonic(""); setSaved(false); setStep("intro"); }}
+            className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]"
+          >
+            <ArrowLeft size={13} aria-hidden="true" /> Cancel
+          </button>
+          <button type="button" disabled={!saved} onClick={() => { setError(null); setStep("passphrase"); }} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-40">
+            Continue <ArrowRight size={13} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -169,28 +249,48 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
           It encrypts the wallet here. pluco does not know it and cannot reset it; your seed phrase still restores
           the wallet if you forget it.
         </p>
-        <div className="mt-4 grid max-w-[360px] gap-2">
-          <input
-            type="password"
-            value={passphrase}
-            onChange={(event) => setPassphrase(event.target.value)}
-            placeholder="Passphrase (8+ characters)"
-            className="rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper"
-          />
-          <input
-            type="password"
-            value={confirm}
-            onChange={(event) => setConfirm(event.target.value)}
-            placeholder="Repeat passphrase"
-            className="rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper"
-          />
-        </div>
-        {error ? <p className="mt-3 text-[12.5px] text-gold">{error}</p> : null}
-        <div className="mt-4">
-          <button type="button" onClick={finish} disabled={busy} className="btn inline-flex items-center gap-2 text-[12px]">
-            {busy ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />} Save wallet
-          </button>
-        </div>
+        <form
+          className="mt-4"
+          onSubmit={(event) => { event.preventDefault(); void finish(); }}
+        >
+          <div className="grid max-w-[360px] gap-2">
+            <label className="grid gap-1 text-[12px] text-mute">
+              Passphrase
+              <input
+                type="password"
+                value={passphrase}
+                onChange={(event) => setPassphrase(event.target.value)}
+                placeholder="Passphrase (8+ characters)"
+                autoComplete="new-password"
+                minLength={8}
+                required
+                className={inputClass}
+              />
+            </label>
+            <label className="grid gap-1 text-[12px] text-mute">
+              Repeat passphrase
+              <input
+                type="password"
+                value={confirm}
+                onChange={(event) => setConfirm(event.target.value)}
+                placeholder="Repeat passphrase"
+                autoComplete="new-password"
+                minLength={8}
+                required
+                className={inputClass}
+              />
+            </label>
+          </div>
+          {error ? <p role="alert" className="mt-3 text-[12.5px] text-gold">{error}</p> : null}
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button type="button" onClick={() => { setError(null); setStep("backup"); }} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]">
+              <ArrowLeft size={13} aria-hidden="true" /> Back
+            </button>
+            <button type="submit" disabled={busy} className="btn inline-flex items-center gap-2 text-[12px] disabled:opacity-50">
+              {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <ShieldCheck size={13} aria-hidden="true" />} Save wallet
+            </button>
+          </div>
+        </form>
       </div>
     );
   }
@@ -199,8 +299,11 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <p className="eyebrow">Restored</p>
-        <h2 className="mt-3 text-[20px]">Wallet restored on this device</h2>
+        <h2 className="mt-3 flex items-center gap-2 text-[20px]"><Check size={18} aria-hidden="true" /> Wallet restored on this device</h2>
         <p className="mt-2 break-all font-mono text-[13px] text-paper">{address}</p>
+        <p className="mt-3 max-w-[460px] text-[13px] leading-6 text-body">
+          Unlock it above with the passphrase you just chose to see balances and send.
+        </p>
       </div>
     );
   }
@@ -209,39 +312,63 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <p className="eyebrow">Restore</p>
-        <h2 className="mt-3 text-[20px]">Enter your 12-word seed phrase</h2>
-        <textarea
-          value={restorePhrase}
-          onChange={(event) => setRestorePhrase(event.target.value)}
-          rows={3}
-          placeholder="twelve words separated by spaces"
-          className="mt-4 w-full max-w-[480px] rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper"
-        />
-        <div className="mt-3 grid max-w-[360px] gap-2">
-          <input
-            type="password"
-            value={passphrase}
-            onChange={(event) => setPassphrase(event.target.value)}
-            placeholder="New passphrase for this device (8+ characters)"
-            className="rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper"
-          />
-          <input
-            type="password"
-            value={confirm}
-            onChange={(event) => setConfirm(event.target.value)}
-            placeholder="Repeat passphrase"
-            className="rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper"
-          />
-        </div>
-        {error ? <p className="mt-3 text-[12.5px] text-gold">{error}</p> : null}
-        <div className="mt-4 flex gap-3">
-          <button type="button" onClick={restore} disabled={busy} className="btn inline-flex items-center gap-2 text-[12px]">
-            {busy ? <Loader2 size={13} className="animate-spin" /> : null} Restore wallet
-          </button>
-          <button type="button" onClick={() => { setError(null); setStep("intro"); }} className="btn btn-secondary text-[12px]">
-            Back
-          </button>
-        </div>
+        <h2 className="mt-3 text-[20px]">Enter your seed phrase</h2>
+        <form
+          className="mt-4"
+          onSubmit={(event) => { event.preventDefault(); void restore(); }}
+        >
+          <label className="grid max-w-[480px] gap-1 text-[12px] text-mute">
+            Seed phrase (12 or 24 words)
+            <textarea
+              value={restorePhrase}
+              onChange={(event) => setRestorePhrase(event.target.value)}
+              rows={3}
+              placeholder="twelve words separated by spaces"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              className={inputClass}
+            />
+          </label>
+          <div className="mt-3 grid max-w-[360px] gap-2">
+            <label className="grid gap-1 text-[12px] text-mute">
+              New passphrase for this device
+              <input
+                type="password"
+                value={passphrase}
+                onChange={(event) => setPassphrase(event.target.value)}
+                placeholder="New passphrase for this device (8+ characters)"
+                autoComplete="new-password"
+                minLength={8}
+                required
+                className={inputClass}
+              />
+            </label>
+            <label className="grid gap-1 text-[12px] text-mute">
+              Repeat passphrase
+              <input
+                type="password"
+                value={confirm}
+                onChange={(event) => setConfirm(event.target.value)}
+                placeholder="Repeat passphrase"
+                autoComplete="new-password"
+                minLength={8}
+                required
+                className={inputClass}
+              />
+            </label>
+          </div>
+          {error ? <p role="alert" className="mt-3 text-[12.5px] text-gold">{error}</p> : null}
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button type="submit" disabled={busy} className="btn inline-flex items-center gap-2 text-[12px] disabled:opacity-50">
+              {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <KeyRound size={13} aria-hidden="true" />} Restore wallet
+            </button>
+            <button type="button" onClick={() => { setError(null); setStep("intro"); }} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]">
+              <ArrowLeft size={13} aria-hidden="true" /> Back
+            </button>
+          </div>
+        </form>
       </div>
     );
   }
@@ -249,11 +376,11 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
   return (
     <div className="rounded-2xl border border-line bg-surface p-6">
       <p className="eyebrow">Wallet ready</p>
-      <h2 className="mt-3 text-[20px]">Your wallet address</h2>
+      <h2 className="mt-3 flex items-center gap-2 text-[20px]"><Check size={18} aria-hidden="true" /> Your wallet address</h2>
       <p className="mt-2 break-all font-mono text-[13px] text-paper">{address}</p>
       <p className="mt-3 max-w-[460px] text-[13px] leading-6 text-body">
         Send ETH or any major stablecoin on Base to this address to start minting or buying. Your seed phrase
-        restores it on any device.
+        restores it on any device. Unlock it above with your passphrase to see balances and send.
       </p>
     </div>
   );

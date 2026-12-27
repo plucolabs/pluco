@@ -5,6 +5,7 @@
  */
 
 import { useState } from "react";
+import { ChartLine } from "lucide-react";
 import { pointsSince, type ValuePoint } from "@/lib/wallet/history";
 
 const RANGES = ["1D", "1W", "1M"] as const;
@@ -34,12 +35,13 @@ export function PortfolioChart({ points }: { points: ValuePoint[] }) {
     <div className="py-2">
       <div className="grid-noise relative h-[160px] w-full opacity-90">
         {path ? (
-          <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="relative h-full w-full">
+          <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={`Wallet value over the last ${range}`} className="relative h-full w-full">
             <path d={`${path} L${width},${height} L0,${height} Z`} fill="rgba(255,255,255,0.06)" stroke="none" />
             <path d={path} fill="none" stroke="currentColor" strokeWidth="1.5" className="text-paper" />
           </svg>
         ) : (
-          <p className="relative flex h-full items-center justify-center text-[12px] text-faint">
+          <p className="relative flex h-full flex-col items-center justify-center gap-2 text-[12px] text-faint">
+            <ChartLine size={18} aria-hidden="true" />
             Value history builds as you open the wallet.
           </p>
         )}
@@ -50,6 +52,8 @@ export function PortfolioChart({ points }: { points: ValuePoint[] }) {
             key={option}
             type="button"
             onClick={() => setRange(option)}
+            aria-pressed={range === option}
+            aria-label={`Show last ${option}`}
             className={
               range === option
                 ? "rounded-full border border-paper px-3 py-1 text-[12px] text-paper"

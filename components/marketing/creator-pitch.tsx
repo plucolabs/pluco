@@ -2,31 +2,40 @@ import Link from "next/link";
 import {
   ArrowRight,
   BadgeCheck,
+  CircleHelp,
+  CircleUserRound,
   Coins,
+  Compass,
   Gem,
   Layers,
+  Rocket,
   ShieldCheck,
+  Sparkles,
   Wallet,
 } from "lucide-react";
 
 const steps = [
   {
     n: "01",
+    icon: CircleUserRound,
     title: "Create your account",
     body: "Sign up with an email and password. A wallet is created for your device in seconds — or connect the wallet you already use.",
   },
   {
     n: "02",
+    icon: Rocket,
     title: "Launch your collection",
     body: "Name it, set your royalty and add your first piece. It deploys as your own ERC-721 contract with room for 200 works.",
   },
   {
     n: "03",
+    icon: Sparkles,
     title: "Mint and list",
     body: "Mint pieces as they are ready and list them on the marketplace at the price you choose.",
   },
   {
     n: "04",
+    icon: Coins,
     title: "Get paid on every resale",
     body: "Collectors pay in ETH on Base. Your royalty is paid to you automatically each time a piece changes hands.",
   },
@@ -113,7 +122,10 @@ export function CreatorSteps({ showMore = true }: { showMore?: boolean }) {
                   className="lift card float-soft flex flex-col p-6"
                   style={{ animationDelay: `-${i * 1.6}s` }}
                 >
-              <span className="step-num">{step.n}</span>
+              <span className="flex items-center justify-between">
+                <span className="step-num">{step.n}</span>
+                <step.icon size={18} aria-hidden="true" className="text-mute" />
+              </span>
               <h3 className="mt-4 text-[19px] leading-tight">{step.title}</h3>
               <p className="mt-2.5 text-[13px] leading-6 text-mute">{step.body}</p>
             </li>
@@ -123,7 +135,7 @@ export function CreatorSteps({ showMore = true }: { showMore?: boolean }) {
         {showMore ? (
           <div className="mt-9 flex justify-center">
             <Link href="/creators" className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-paper hover:underline">
-              More for creators <ArrowRight size={14} />
+              More for creators <ArrowRight size={14} aria-hidden="true" />
             </Link>
           </div>
         ) : null}
@@ -152,7 +164,7 @@ export function CreatorFeatures() {
             {features.map(({ icon: Icon, title, body }) => (
                   <div key={title} className="lift card p-5">
                     <span className="glass halo grid h-9 w-9 place-items-center rounded-full text-paper">
-                  <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
                 </span>
                 <h3 className="mt-4 text-[16px] leading-tight">{title}</h3>
                 <p className="mt-2 text-[13px] leading-6 text-mute">{body}</p>
@@ -179,7 +191,8 @@ export function CreatorFaq() {
           <div className="mt-10 grid gap-3">
             {faqs.map((faq) => (
               <details key={faq.q} className="faq-item card px-5 py-4 sm:px-6">
-                <summary className="flex items-center gap-4 text-[15px] font-medium text-paper">
+                <summary className="flex items-center gap-3 text-[15px] font-medium text-paper">
+                  <CircleHelp size={16} aria-hidden="true" className="shrink-0 text-faint" />
                   {faq.q}
                 </summary>
                 <p className="mt-3 max-w-[620px] text-[13px] leading-6 text-mute">{faq.a}</p>
@@ -207,9 +220,10 @@ export function CreatorCta() {
         </p>
         <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row">
           <Link href="/mint" className="btn btn-light h-12 px-6 text-[14px]">
-            Start a collection <ArrowRight size={15} />
+            Start a collection <Rocket size={16} aria-hidden="true" />
           </Link>
           <Link href="/explore" className="btn-secondary h-12 px-6 text-[14px]">
+            <Compass size={16} aria-hidden="true" />
             Explore the market
           </Link>
         </div>

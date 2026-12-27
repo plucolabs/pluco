@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Interface, type InterfaceAbi } from "ethers";
 import Link from "next/link";
+import { ExternalLink, Loader2, Plus, RefreshCw, Sparkles, TriangleAlert } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
 import { ArtworkUploader } from "@/components/ui/artwork-uploader";
 import { WalletButtons } from "@/components/account/wallet-buttons";
@@ -23,6 +24,9 @@ export default function MintPage() {
   const { account, provider, switchChain, switchToBase, onBase, error } = useWallet();
   const [config, setConfig] = useState<ChainConfig | null>(null);
   const [contractInterface, setContractInterface] = useState<Interface | null>(null);
+  const [artifactError, setArtifactError] = useState("");
+  const [artifactNonce, setArtifactNonce] = useState(0);
+  const [ownCollectionsError, setOwnCollectionsError] = useState("");
   const [selectedContract, setSelectedContract] = useState("");
   const [uri, setUri] = useState("");
   const [busy, setBusy] = useState(false);
@@ -48,7 +52,17 @@ export default function MintPage() {
   const isCollectionOwner = Boolean(account && current?.data?.owner && account.toLowerCase() === current.data.owner.toLowerCase());
 
   useEffect(() => {
-    loadChainConfig().then(setConfig);
+    void loadChainConfig().then(setConfig);
+    const requested = new URLSearchParams(window.location.search).get("collection");
+    if (requested && /^0x[0-9a-fA-F]{40}$/.test(requested)) {
+      queueMicrotask(() => setSelectedContract(requested));
+    } else if (requested) {
+      queueMicrotask(() => setStatus("That collection link is not a valid contract address, so the reference collection is shown instead."));
+    }
+  }, []);
+
+  useEffect(() => {
+    let live = true;
     const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
     void fetch(basePath + "/contracts/VectolithOriginals.json")
       .then((response) => {
@@ -56,15 +70,18 @@ export default function MintPage() {
         return response.json();
       })
       .then((artifact: { abi?: unknown }) => {
+        if (!live) return;
         if (!Array.isArray(artifact.abi)) throw new Error("The collection artifact does not contain an ABI.");
         setContractInterface(new Interface(artifact.abi as InterfaceAbi));
+        setArtifactError("");
       })
-      .catch(() => setContractInterface(null));
-    const requested = new URLSearchParams(window.location.search).get("collection");
-    if (requested && /^0x[0-9a-fA-F]{40}$/.test(requested)) {
-      queueMicrotask(() => setSelectedContract(requested));
-    }
-  }, []);
+      .catch(() => {
+        if (!live) return;
+        setContractInterface(null);
+        setArtifactError("The collection contract could not be loaded, so minting is unavailable right now.");
+      });
+    return () => { live = false; };
+  }, [artifactNonce]);
 
   // Creator's own collections, for the create-item picker.
   useEffect(() => {
@@ -88,9 +105,15 @@ export default function MintPage() {
             return { address, name: registered ? String(registered[2] || address) : address };
           })
         );
-        if (live) setOwnCollections(rows);
+        if (live) {
+          setOwnCollections(rows);
+          setOwnCollectionsError("");
+        }
       } catch {
-        if (live) setOwnCollections([]);
+        if (live) {
+          setOwnCollections([]);
+          setOwnCollectionsError("Your registered collections could not be read from Base, so the collection picker is unavailable. The selected collection below is still usable.");
+        }
       }
     })();
     return () => {
@@ -131,7 +154,10 @@ export default function MintPage() {
   }, [readContext, refresh, contractInterface]);
 
   async function mint() {
-    if (!provider || !account || !contract || !config || !contractInterface || !priceLoaded) return;
+    if (!provider || !account) { setStatus("Connect a wallet before minting."); return; }
+    if (!contract || !config) { setStatus("No collection is configured yet. Launch one first."); return; }
+    if (!contractInterface) { setStatus(artifactError || "The collection contract is still loading."); return; }
+    if (!priceLoaded) { setStatus("Mint details are still loading from Base."); return; }
     const target = uri.trim();
     if (!target) {
       setStatus("Add the metadata URI for this piece first.");
@@ -195,7 +221,11 @@ export default function MintPage() {
   }
 
   async function reserveMint() {
-    if (!provider || !account || !contract || !contractInterface || !uri.trim() || !isCollectionOwner || soldOut) return;
+    if (!provider || !account) { setStatus("Connect the collection owner wallet before creating a piece."); return; }
+    if (!contract || !contractInterface) { setStatus(artifactError || "The collection contract is still loading."); return; }
+    if (!uri.trim()) { setStatus("Add the metadata URI for this piece first."); return; }
+    if (!isCollectionOwner) { setStatus("Only the collection owner wallet can use the creator reserve mint."); return; }
+    if (soldOut) { setStatus("This collection is sold out."); return; }
     setBusy(true);
     setStatus("Checking public metadata and artwork…");
     try {
@@ -301,7 +331,7 @@ export default function MintPage() {
                   href="/launch"
                   className="focus-ring mt-5 inline-flex rounded-full bg-paper px-6 py-3 text-sm font-semibold text-ink"
                 >
-                  Launch a collection
+                  <Plus size={14} className="mr-1.5" aria-hidden="true" /> Launch a collection
                 </Link>
               </>
             ) : !account ? (
@@ -310,8 +340,12 @@ export default function MintPage() {
                 <WalletButtons />
               </div>
             ) : !onBase ? (
-              <button onClick={() => void switchToBase().catch(() => undefined)} className="focus-ring w-full rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink">
-                Switch to Base
+              <button
+                type="button"
+                onClick={() => void switchToBase().catch(() => setStatus("Your wallet did not switch to Base. Approve the network switch in your wallet, then try again."))}
+                className="focus-ring flex w-full items-center justify-center gap-2 rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink"
+              >
+                <TriangleAlert size={15} aria-hidden="true" /> Switch to Base
               </button>
             ) : soldOut && !isCollectionOwner ? (
               <p className="text-sm text-body">Sold out. Secondary listings live on OpenSea and Rarible.</p>
@@ -350,10 +384,14 @@ export default function MintPage() {
                   <span className="mt-2 block text-xs leading-5 text-faint">This must link to a public ERC-721 metadata JSON document containing the piece name and image URL. It is not an image upload field.</span>
                 </label>
                 <button
-                  onClick={mint}
+                  type="button"
+                  onClick={() => void mint()}
                   disabled={busy || !priceLoaded || open === false || !uri.trim()}
-                  className="focus-ring mt-4 w-full rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink disabled:opacity-50"
+                  className="focus-ring mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink disabled:opacity-50"
                 >
+                  {busy || !priceLoaded
+                    ? <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                    : <Sparkles size={15} aria-hidden="true" />}
                   {busy
                     ? "Waiting for wallet…"
                     : open === false
@@ -362,12 +400,19 @@ export default function MintPage() {
                         ? "Mint for " + formatEth(priceWei) + " ETH"
                         : "Loading mint price…"}
                 </button>
+                {!uri.trim() && open !== false ? (
+                  <p className="mt-2 text-xs leading-5 text-faint">Upload artwork or paste a metadata URI above to enable minting.</p>
+                ) : null}
                 {isCollectionOwner && !soldOut ? (
                   <button
-                    onClick={reserveMint}
+                    type="button"
+                    onClick={() => void reserveMint()}
                     disabled={busy || !uri.trim()}
-                    className="focus-ring mt-3 w-full rounded-full border border-line px-6 py-4 text-sm font-semibold text-paper disabled:opacity-50"
+                    className="focus-ring mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line px-6 py-4 text-sm font-semibold text-paper disabled:opacity-50"
                   >
+                    {busy
+                      ? <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                      : <Plus size={15} aria-hidden="true" />}
                     {busy ? "Waiting for wallet…" : "Create piece as collection owner"}
                   </button>
                 ) : null}
@@ -378,16 +423,29 @@ export default function MintPage() {
             <p className="mt-4 text-xs leading-5 text-faint">
               Connected wallet: {account ? short(account) : "none"}.
             </p>
-            {error ? <p className="mt-3 text-sm leading-6 text-body">{error}</p> : null}
+            {artifactError ? (
+              <div className="mt-3">
+                <p role="alert" className="text-sm leading-6 text-gold">{artifactError}</p>
+                <button
+                  type="button"
+                  onClick={() => setArtifactNonce((value) => value + 1)}
+                  className="btn-secondary mt-2"
+                >
+                  <RefreshCw size={13} aria-hidden="true" /> Retry loading contract
+                </button>
+              </div>
+            ) : null}
+            {ownCollectionsError ? <p role="status" className="mt-3 text-[12px] leading-5 text-faint">{ownCollectionsError}</p> : null}
+            {account && error ? <p role="alert" className="mt-3 text-sm leading-6 text-body">{error}</p> : null}
             {current?.error ? <div className="mt-3 text-sm leading-6 text-body">
               <p role="alert">{current.error}</p>
-              <button type="button" onClick={() => setRefresh((value) => value + 1)} className="focus-ring mt-2 underline">Retry loading mint details</button>
+              <button type="button" onClick={() => setRefresh((value) => value + 1)} className="focus-ring mt-2 inline-flex items-center gap-1.5 underline"><RefreshCw size={12} aria-hidden="true" /> Retry loading mint details</button>
             </div> : null}
-            {status ? <p className="mt-4 text-sm leading-6 text-paper">{status}</p> : null}
+            {status ? <p role="status" className="mt-4 text-sm leading-6 text-paper">{status}</p> : null}
             {txHash && net ? (
               <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-3 text-[13px]">
                 <a className="link-underline text-body hover:text-paper" href={net.explorer + "/tx/" + txHash} target="_blank" rel="noreferrer">
-                  View transaction
+                  <span className="inline-flex items-center gap-1">View transaction <ExternalLink size={12} aria-hidden="true" /></span>
                 </a>
                 <a
                   className="link-underline text-body hover:text-paper"
@@ -395,7 +453,7 @@ export default function MintPage() {
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Find on OpenSea
+                  <span className="inline-flex items-center gap-1">Find on OpenSea <ExternalLink size={12} aria-hidden="true" /></span>
                 </a>
               </div>
             ) : null}

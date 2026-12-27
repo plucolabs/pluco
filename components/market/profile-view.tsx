@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Activity, ArrowUpRight, Grid2X2, ListFilter, Loader2, Wallet } from "lucide-react";
+import { Activity, ArrowUpRight, Brush, Compass, ExternalLink, Grid2X2, Landmark, Loader2, PackageOpen, Palette, Settings, Smartphone, Tag, TriangleAlert, Wallet } from "lucide-react";
+import { EmptyState } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { useWallet } from "@/components/account/wallet-provider";
 import { ItemGrid } from "@/components/market/item-card";
@@ -120,19 +121,19 @@ export function ProfileView() {
   if (!address) {
     return (
       <div className="mx-auto max-w-[620px] py-16 text-center">
-        <div className="mx-auto grid h-14 w-14 place-items-center rounded-full border border-line bg-surface"><Wallet size={21} /></div>
+        <div className="mx-auto grid h-14 w-14 place-items-center rounded-full border border-line bg-surface"><Wallet size={18} aria-hidden="true" /></div>
         <p className="eyebrow mt-5">Your PLUCO portfolio</p>
         <h1 className="mt-3 text-[28px]">Your collection starts here.</h1>
 <p className="mx-auto mt-3 max-w-[430px] text-[13px] leading-6 text-mute">Connect a wallet or use your device wallet to see NFTs held by your address, current listings and marketplace activity.</p>
             <div className="mt-6 flex flex-wrap justify-center gap-2">
-              <Link href="/connect" className="btn">Connect wallet</Link>
-              <Link href="/wallet" className="btn btn-secondary">Use device wallet</Link>
+              <Link href="/connect" className="btn"><Wallet size={14} aria-hidden="true" />Connect wallet</Link>
+              <Link href="/wallet" className="btn btn-secondary"><Smartphone size={14} aria-hidden="true" />Use device wallet</Link>
             </div>
       </div>
     );
   }
 
-  if (!isAddress(address)) return <p role="alert" className="text-[13px] text-gold">That is not a valid wallet address.</p>;
+  if (!isAddress(address)) return <p role="alert" className="flex items-center gap-2 text-[13px] text-gold"><TriangleAlert size={16} aria-hidden="true" />That is not a valid wallet address.</p>;
 
   const collected: MarketItem[] = owned?.items ?? [];
   const activeTabItems = tab === "collected" ? collected : listed;
@@ -149,24 +150,24 @@ export function ProfileView() {
               <div className="grid h-12 w-12 place-items-center rounded-full border border-line bg-surface-2 font-mono text-[14px]">{address.slice(2, 4).toUpperCase()}</div>
               <div>
                 <h1 className="font-mono text-[18px]">{shortAddress(address)}</h1>
-                <p className="mt-1 text-[11px] text-mute">Base network · Public wallet profile</p>
+                <p className="mt-1 flex items-center gap-1.5 text-[11px] text-mute"><Landmark size={14} aria-hidden="true" />Base network · Public wallet profile</p>
               </div>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <a href={"https://basescan.org/address/" + address} target="_blank" rel="noreferrer" className="btn-secondary text-[11.5px]">View on BaseScan <ArrowUpRight size={12} /></a>
-            {ownProfile ? <Link href="/connect" className="btn-secondary text-[11.5px]">Wallet settings</Link> : null}
+            <a href={"https://basescan.org/address/" + address} target="_blank" rel="noreferrer" className="btn-secondary text-[11.5px]">View on BaseScan <ExternalLink size={14} aria-hidden="true" /></a>
+            {ownProfile ? <Link href="/connect" className="btn-secondary text-[11.5px]"><Settings size={14} aria-hidden="true" />Wallet settings</Link> : null}
           </div>
         </div>
         <div className="relative mt-7 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
           {[
-            { label: "Collected", value: ownedLoading ? "—" : String(collected.length) },
-            { label: "Listed", value: catalogLoading ? "—" : String(listed.length) },
-            { label: "Created", value: catalogLoading ? "—" : String(created.length) },
-            { label: "Activity", value: String(events.length) },
+            { label: "Collected", value: ownedLoading ? "—" : String(collected.length), icon: Grid2X2 },
+            { label: "Listed", value: catalogLoading ? "—" : String(listed.length), icon: Tag },
+            { label: "Created", value: catalogLoading ? "—" : String(created.length), icon: Palette },
+            { label: "Activity", value: String(events.length), icon: Activity },
           ].map((stat) => (
             <div key={stat.label} className="rounded-xl border border-line bg-surface/80 px-3 py-3 sm:px-4">
-              <p className="text-[10px] text-mute">{stat.label}</p>
+              <p className="flex items-center gap-1.5 text-[10px] text-mute"><stat.icon size={14} aria-hidden="true" />{stat.label}</p>
               <p className="num mt-1 text-[21px] font-semibold tracking-tight">{stat.value}</p>
             </div>
           ))}
@@ -178,28 +179,28 @@ export function ProfileView() {
           <div className="flex items-center gap-1 rounded-full border border-line bg-surface p-1" role="tablist" aria-label="Portfolio sections">
             {([
               ["collected", "Collected", Grid2X2],
-              ["listed", "Listed", ListFilter],
-              ["created", "Created", Grid2X2],
+              ["listed", "Listed", Tag],
+              ["created", "Created", Palette],
               ["activity", "Activity", Activity],
             ] as const).map(([value, label, Icon]) => (
               <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => setTab(value)}
                 className={"inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[11.5px] transition " + (tab === value ? "bg-paper text-ink" : "text-mute hover:text-paper")}>
-                <Icon size={13} /> {label}
+                <Icon size={14} aria-hidden="true" /> {label}
               </button>
             ))}
           </div>
-          {ownProfile ? <Link href="/connect" className="text-[11.5px] text-mute hover:text-paper">Manage wallet <ArrowUpRight size={12} className="inline" /></Link> : null}
+          {ownProfile ? <Link href="/connect" className="inline-flex items-center gap-1.5 text-[11.5px] text-mute hover:text-paper"><Settings size={14} aria-hidden="true" />Manage wallet</Link> : null}
         </div>
 
         {tab === "activity" ? (
           <div className="mt-4">
-            {activityError ? <p className="mb-3 text-xs text-mute">{activityError}</p> : null}
+            {activityError ? <p role="alert" className="mb-3 flex items-center gap-2 text-xs text-mute"><TriangleAlert size={14} aria-hidden="true" />{activityError}</p> : null}
             <ActivityTable events={events} empty="No recent onchain marketplace events involve this address." />
           </div>
         ) : tab === "created" ? (
           <div className="mt-4">
             {catalogLoading ? (
-              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} className="animate-spin" /> Reading created collections from Base…</div>
+              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading created collections from Base…</div>
             ) : created.length ? (
               <div className="grid gap-3 sm:grid-cols-2">
                 {created.map((row) => {
@@ -221,24 +222,24 @@ export function ProfileView() {
                           {row.floorEth !== null ? " · floor " + formatEth(row.floorEth) + " ETH" : ""}
                         </span>
                       </span>
-                      <ArrowUpRight size={15} className="shrink-0 text-faint group-hover:text-paper" />
+                      <ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-faint group-hover:text-paper" />
                     </Link>
                   );
                 })}
               </div>
             ) : (
-              <div className="rounded-2xl border border-line bg-surface px-5 py-12 text-center">
-                <p className="text-[14px] font-medium">No collections created by this address</p>
+              <EmptyState icon={Palette} className="rounded-2xl border border-line bg-surface px-5 py-12">
+                <p className="mt-4 text-[14px] font-medium">No collections created by this address</p>
                 <p className="mt-2 text-[12px] text-mute">Collections registered on Base by this wallet appear here.</p>
-                {ownProfile ? <Link href="/studio" className="btn-secondary mt-5">Open Creator Studio</Link> : null}
-              </div>
+                {ownProfile ? <Link href="/studio" className="btn-secondary mt-5"><Brush size={14} aria-hidden="true" />Open Creator Studio</Link> : null}
+              </EmptyState>
             )}
           </div>
         ) : (
           <>
           {tab === "collected" && shelves.length ? (
             <div className="mt-5">
-              <h2 className="text-[15px] font-semibold">Collections</h2>
+              <h2 className="flex items-center gap-2 text-[15px] font-semibold"><Grid2X2 size={16} aria-hidden="true" className="text-mute" />Collections</h2>
               <div className="scrollbar-hide -mx-1 mt-3 flex gap-3 overflow-x-auto px-1 pb-1">
                 {shelves.map((shelf) => (
                   <Link key={shelf.key} href={"/collections/" + shelf.key + "/"} className="lift group w-[220px] shrink-0 overflow-hidden rounded-2xl border border-line bg-surface focus-ring">
@@ -265,19 +266,19 @@ export function ProfileView() {
           ) : null}
           <div className="mt-4">
             {loadingItems ? (
-              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} className="animate-spin" /> Reading verified ownership from Base…</div>
+              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading verified ownership from Base…</div>
             ) : activeTabItems.length ? (
               <ItemGrid items={activeTabItems} />
             ) : (
-              <div className="rounded-2xl border border-line bg-surface px-5 py-12 text-center">
-                <p className="text-[14px] font-medium">{tab === "collected" ? "No collected NFTs found" : "No active listings"}</p>
-                <p className="mt-2 text-[12px] text-mute">{tab === "collected" ? "PLUCO checks registered collections on Base for tokens currently owned by this address." : "NFTs you list for sale on PLUCO will appear here."}</p>
-                <Link href="/explore" className="btn-secondary mt-5">Explore NFTs</Link>
-              </div>
+              <EmptyState icon={tab === "collected" ? PackageOpen : Tag} className="rounded-2xl border border-line bg-surface px-5 py-12">
+                <p className="mt-4 text-[14px] font-medium">{tab === "collected" ? "No collected NFTs found" : "No active listings"}</p>
+                <p className="mt-2 max-w-[440px] text-[12px] leading-5 text-mute">{tab === "collected" ? "PLUCO checks registered collections on Base for tokens currently owned by this address." : "NFTs you list for sale on PLUCO will appear here."}</p>
+                <Link href="/explore" className="btn-secondary mt-5"><Compass size={14} aria-hidden="true" />Explore NFTs</Link>
+              </EmptyState>
             )}
             {tab === "collected" && owned?.partial ? <p className="mt-3 text-[11px] leading-5 text-mute">Some registered collections exceed the current direct-scan limit. This view may not include every token in those collections.</p> : null}
             {tab === "collected" && owned?.unsupportedCollections ? <p className="mt-2 text-[11px] leading-5 text-mute">{owned.unsupportedCollections} registered collection(s) do not expose a supported minted-supply counter and could not be enumerated.</p> : null}
-            {ownedError ? <p role="alert" className="mt-3 text-[11px] text-gold">{ownedError}</p> : null}
+            {ownedError ? <p role="alert" className="mt-3 flex items-center gap-2 text-[11px] text-gold"><TriangleAlert size={14} aria-hidden="true" />{ownedError}</p> : null}
           </div>
           </>
         )}

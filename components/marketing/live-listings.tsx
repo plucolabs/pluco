@@ -4,7 +4,8 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { BrowserProvider, Contract, Interface, parseEther } from "ethers";
-import { ExternalLink, Loader2 } from "lucide-react";
+import { Ban, ExternalLink, LayoutGrid, Loader2, Pencil, ScrollText, SearchX, ShoppingBag, Sparkles, Store, Tag, TriangleAlert } from "lucide-react";
+import { categoryIcon, EmptyState } from "@/components/ui/market-icons";
 import { ChainListing, readListings, shortAddress } from "@/lib/onchain";
 import { useWallet } from "@/components/account/wallet-provider";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
@@ -68,30 +69,30 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
     } finally { setBusyId(null); }
   }
 
-  if (state.loading) return <div className="mt-10 flex items-center gap-3 border border-line bg-surface px-5 py-4 text-[13px] text-faint"><Loader2 size={14} className="animate-spin" /> Reading listings from Base…</div>;
-  if (!state.configured) return <div className="mt-14 border border-line bg-surface p-10"><p className="eyebrow">Not deployed</p><h2 className="mt-3 text-[22px]">The marketplace has no address yet.</h2><p className="mt-2 max-w-[440px] text-[13px] leading-6 text-mute">Once deployed and configured, active listings render here directly from chain.</p><div className="mt-6"><Link href="/protocol" className="btn btn-secondary">Protocol status</Link></div></div>;
-  if (state.error) return <div className="mt-10 border border-line bg-surface px-5 py-4 text-[13px] text-gold">{state.error}</div>;
-  if (!state.rows.length) return <div className="mt-14 border border-line bg-surface p-10"><p className="eyebrow">Live</p><h2 className="mt-3 text-[22px]">No listings right now.</h2><p className="mt-2 max-w-[440px] text-[13px] leading-6 text-mute">Listings appear here when they are active on Base.</p><div className="mt-6 flex flex-wrap gap-3"><Link href="/mint" className="btn">Mint a piece</Link><Link href="/collections" className="btn btn-secondary">Browse collections</Link></div></div>;
+  if (state.loading) return <div className="mt-10 flex items-center gap-3 border border-line bg-surface px-5 py-4 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading listings from Base…</div>;
+  if (!state.configured) return <div className="mt-14 border border-line bg-surface p-10"><EmptyState icon={TriangleAlert} className="items-start text-left [&>span]:mx-0"><p className="eyebrow mt-4">Not deployed</p><h2 className="mt-3 text-[22px]">The marketplace has no address yet.</h2><p className="mt-2 max-w-[440px] text-[13px] leading-6 text-mute">Once deployed and configured, active listings render here directly from chain.</p><div className="mt-6"><Link href="/protocol" className="btn btn-secondary"><ScrollText size={14} aria-hidden="true" />Protocol status</Link></div></EmptyState></div>;
+  if (state.error) return <div role="alert" className="mt-10 flex items-center gap-2.5 border border-line bg-surface px-5 py-4 text-[13px] text-gold"><TriangleAlert size={16} aria-hidden="true" className="shrink-0" />{state.error}</div>;
+  if (!state.rows.length) return <div className="mt-14 border border-line bg-surface p-10"><EmptyState icon={Store} className="items-start text-left [&>span]:mx-0"><p className="eyebrow mt-4">Live</p><h2 className="mt-3 text-[22px]">No listings right now.</h2><p className="mt-2 max-w-[440px] text-[13px] leading-6 text-mute">Listings appear here when they are active on Base.</p><div className="mt-6 flex flex-wrap gap-3"><Link href="/mint" className="btn"><Sparkles size={14} aria-hidden="true" />Mint a piece</Link><Link href="/collections" className="btn btn-secondary"><LayoutGrid size={14} aria-hidden="true" />Browse collections</Link></div></EmptyState></div>;
 
   return <>
     <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Filter listings by collection category">
-      {filters.map((f) => <button key={f} onClick={() => setLocalFilter(f)} className={"rounded-full border px-3.5 py-1.5 text-[12px] " + (localFilter === f ? "border-line-strong bg-paper/[.06] text-paper" : "border-line text-mute")} aria-pressed={localFilter === f}>{f}</button>)}
+      {filters.map((f) => { const CategoryIcon = categoryIcon(f); return <button key={f} type="button" onClick={() => setLocalFilter(f)} className={"inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] " + (localFilter === f ? "border-line-strong bg-paper/[.06] text-paper" : "border-line text-mute")} aria-pressed={localFilter === f}><CategoryIcon size={14} aria-hidden="true" />{f}</button>; })}
       <p className="ml-auto num text-[12px] text-faint">{visibleRows.length} shown · {state.rows.length} active</p>
     </div>
-    {notice ? <div role="status" className="mt-5 border border-line bg-surface px-4 py-3 text-sm break-all">{notice}{transactionHash ? <a className="link-underline ml-2" href={"https://basescan.org/tx/" + transactionHash} target="_blank" rel="noreferrer">View transaction</a> : null}</div> : null}
-    {visibleRows.length === 0 ? <p className="mt-8 border border-line px-5 py-6 text-sm text-mute">No listings in this category.</p> : <ul className="mt-8 divide-y divide-line border border-line">
+    {notice ? <div role="status" className="mt-5 border border-line bg-surface px-4 py-3 text-sm break-all">{notice}{transactionHash ? <a className="link-underline ml-2 inline-flex items-center gap-1" href={"https://basescan.org/tx/" + transactionHash} target="_blank" rel="noreferrer">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}</div> : null}
+    {visibleRows.length === 0 ? <EmptyState icon={SearchX} className="mt-8 border border-line px-5 py-8"><p className="mt-3 text-sm text-mute">No listings in this category.</p></EmptyState> : <ul className="mt-8 divide-y divide-line border border-line">
       {visibleRows.map((row) => <li key={row.listingId} className="flex flex-wrap items-center gap-4 px-5 py-4">
         <div className="min-w-[180px] flex-1"><Link href={"/items/" + encodeURIComponent(row.collection.toLowerCase() + ":" + row.tokenId) + "/"} className="text-[13px] font-medium text-paper hover:underline">{row.collectionName} · #{row.tokenId}</Link><p className="mt-1 font-mono text-[11px] text-faint">seller {shortAddress(row.seller)} · {row.category || "Uncategorized"}</p></div>
-        <p className="num text-[13px] text-paper">{row.priceEth} ETH</p>
+        <p className="num inline-flex items-center gap-1.5 text-[13px] text-paper"><Tag size={14} aria-hidden="true" className="text-faint" />{row.priceEth} ETH</p>
         <div className="flex flex-wrap items-center gap-3">
-          <button disabled={busyId !== null} onClick={() => void send("buy", row)} className="btn text-[12px] disabled:opacity-50">{busyId === row.listingId ? <Loader2 size={13} className="animate-spin" /> : "Buy"}</button>
+          <button type="button" disabled={busyId !== null} onClick={() => void send("buy", row)} className="btn text-[12px] disabled:opacity-50">{busyId === row.listingId ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : <><ShoppingBag size={14} aria-hidden="true" />Buy</>}</button>
           {account?.toLowerCase() === row.seller.toLowerCase() ? <div className="flex flex-wrap gap-2">
             <input aria-label="New listing price in ETH" placeholder="New price (ETH)" value={priceInputs[row.listingId] ?? ""} onChange={(e) => setPriceInputs((v) => ({ ...v, [row.listingId]: e.target.value }))} className="w-36 border border-line bg-surface px-2 py-1 text-xs" />
-            <button disabled={busyId !== null || !priceInputs[row.listingId]} onClick={() => void send("updatePrice", row, priceInputs[row.listingId])} className="btn-secondary text-xs">Reprice</button>
-            <button disabled={busyId !== null} onClick={() => void send("cancel", row)} className="btn-secondary text-xs">Cancel listing</button>
+            <button type="button" disabled={busyId !== null || !priceInputs[row.listingId]} onClick={() => void send("updatePrice", row, priceInputs[row.listingId])} className="btn-secondary text-xs"><Pencil size={14} aria-hidden="true" />Reprice</button>
+            <button type="button" disabled={busyId !== null} onClick={() => void send("cancel", row)} className="btn-secondary text-xs"><Ban size={14} aria-hidden="true" />Cancel listing</button>
           </div> : null}
-          <a href={`https://basescan.org/address/${row.collection}`} target="_blank" rel="noreferrer" className="focus-ring flex items-center gap-1.5 text-[12px] text-mute hover:text-paper">Contract <ExternalLink size={12}/></a>
-          {row.tokenURI ? <a href={row.tokenURI.replace(/^ipfs:\/\//, "https://ipfs.io/ipfs/")} target="_blank" rel="noreferrer" className="focus-ring flex items-center gap-1.5 text-[12px] text-mute hover:text-paper">Metadata <ExternalLink size={12}/></a> : null}
+          <a href={`https://basescan.org/address/${row.collection}`} target="_blank" rel="noreferrer" className="focus-ring flex items-center gap-1.5 text-[12px] text-mute hover:text-paper">Contract <ExternalLink size={14} aria-hidden="true" /></a>
+          {row.tokenURI ? <a href={row.tokenURI.replace(/^ipfs:\/\//, "https://ipfs.io/ipfs/")} target="_blank" rel="noreferrer" className="focus-ring flex items-center gap-1.5 text-[12px] text-mute hover:text-paper">Metadata <ExternalLink size={14} aria-hidden="true" /></a> : null}
         </div>
       </li>)}
     </ul>}

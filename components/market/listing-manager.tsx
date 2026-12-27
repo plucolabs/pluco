@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { BrowserProvider, Contract, parseEther } from "ethers";
-import { Loader2, Pencil, X } from "lucide-react";
+import { Ban, ExternalLink, Loader2, Pencil, Tag } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 
@@ -73,20 +73,20 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
 
   return (
     <section className="mt-4 rounded-2xl border border-line bg-surface p-4" aria-label="Manage your listing">
-      <p className="text-[11px] uppercase tracking-[.14em] text-faint">Your listing</p>
-      <label className="mt-3 block text-[11px] text-mute" htmlFor="pluco-listing-price">Price in ETH</label>
+      <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.14em] text-faint"><Tag size={14} aria-hidden="true" />Your listing</p>
+      <label className="mt-3 flex items-center gap-1.5 text-[11px] text-mute" htmlFor="pluco-listing-price"><Tag size={14} aria-hidden="true" />Price in ETH</label>
       <div className="mt-1 flex gap-2">
         <input id="pluco-listing-price" inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)}
           className="min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper outline-none focus:border-paper/40" />
         <button type="button" onClick={() => void submit("price")} disabled={busy} className="btn-secondary">
-          {busy ? <Loader2 size={13} className="animate-spin" /> : <Pencil size={13} />} Update
+          {busy ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Pencil size={14} aria-hidden="true" />} Update
         </button>
       </div>
       <button type="button" onClick={() => void submit("cancel")} disabled={busy}
         className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-mute transition hover:text-paper disabled:opacity-50">
-        <X size={13} /> Cancel listing
+        <Ban size={14} aria-hidden="true" /> Cancel listing
       </button>
-      {notice ? <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">{notice}{txHash ? <a className="ml-1 underline text-paper" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">View transaction</a> : null}</p> : null}
+      {notice ? <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">{notice}{txHash ? <a className="ml-1 inline-flex items-center gap-1 underline text-paper" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}</p> : null}
     </section>
   );
 }

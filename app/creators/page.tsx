@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Compass } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
 import {
   CreatorCta,
@@ -25,11 +25,11 @@ export default function CreatorsPage() {
       />
       <section className="border-b border-line">
         <div className="wrap flex flex-wrap items-center justify-center gap-3 py-6">
-          <Link href="/mint" className="btn btn-light h-11 px-5 text-[13px]">
+          <Link href="/launch" className="btn btn-light h-11 px-5 text-[13px]">
             Start a collection <ArrowRight size={14} />
           </Link>
           <Link href="/explore" className="btn-secondary h-11 px-5 text-[13px]">
-            See what collectors are buying
+            <Compass size={14} aria-hidden="true" /> See what collectors are buying
           </Link>
         </div>
       </section>

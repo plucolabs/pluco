@@ -67,7 +67,7 @@ export async function verifyPublicTokenMetadata(uri: string): Promise<PublicToke
   const metadataUrl = resolvePublicTokenUrl(uri);
   let response: Response;
   try {
-    response = await fetch(metadataUrl, { cache: "no-store" });
+    response = await fetch(metadataUrl, { cache: "no-store", signal: AbortSignal.timeout(15000) });
   } catch {
     throw new Error("The metadata URL could not be reached. Check that it is public and try again.");
   }
@@ -76,6 +76,10 @@ export async function verifyPublicTokenMetadata(uri: string): Promise<PublicToke
   }
   if (response.url && resolvePublicTokenUrl(response.url) !== response.url) {
     throw new Error("The metadata URL redirected to an unsupported address.");
+  }
+  const declaredLength = Number(response.headers.get("content-length") || "0");
+  if (declaredLength > 1_000_000) {
+    throw new Error("The metadata document is too large to verify.");
   }
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   if (!contentType.includes("json")) {
@@ -92,7 +96,7 @@ export async function verifyPublicTokenMetadata(uri: string): Promise<PublicToke
 
   let imageResponse: Response;
   try {
-    imageResponse = await fetch(resolvePublicTokenUrl(metadata.image), { method: "GET", cache: "no-store" });
+    imageResponse = await fetch(resolvePublicTokenUrl(metadata.image), { method: "GET", cache: "no-store", signal: AbortSignal.timeout(15000) });
   } catch {
     throw new Error("The artwork image URL could not be reached.");
   }

@@ -84,7 +84,7 @@ async function uploadProfileImage(
   userId: string,
   file: File,
   kind: "logo" | "banner"
-): Promise<string> {
+): Promise<{ url: string; path: string }> {
   const validation = validateArtworkFile(file);
   if (validation) throw new Error(validation);
   const extension = artworkExtension(file.type);
@@ -105,7 +105,7 @@ async function uploadProfileImage(
     }
     throw new Error("Image upload failed: " + result.error.message);
   }
-  return storage.getPublicUrl(path).data.publicUrl;
+  return { url: storage.getPublicUrl(path).data.publicUrl, path };
 }
 
 /**
@@ -119,22 +119,37 @@ export async function uploadCollectionProfile(
   input: CollectionProfileInput & { logoFile?: File | null; bannerFile?: File | null }
 ): Promise<string> {
   if (!userId || userId.includes("/")) throw new Error("Your PLUCO account session is invalid.");
-  const coverImage = input.logoFile
-    ? await uploadProfileImage(supabase, userId, input.logoFile, "logo")
-    : input.coverImage ?? null;
-  const bannerImage = input.bannerFile
-    ? await uploadProfileImage(supabase, userId, input.bannerFile, "banner")
-    : input.bannerImage ?? null;
-  const profile = buildCollectionProfile({ ...input, coverImage, bannerImage });
-  const storage = supabase.storage.from(ARTWORK_BUCKET);
-  const path = userId + "/collection-" + crypto.randomUUID() + ".json";
-  const result = await storage.upload(
-    path,
-    new Blob([JSON.stringify(profile, null, 2)], { type: "application/json" }),
-    { cacheControl: "31536000", contentType: "application/json", upsert: false }
-  );
-  if (result.error) {
-    throw new Error("The collection profile could not be saved: " + result.error.message);
+  // Validate the text fields before uploading anything, so a bad link does
+  // not leave orphaned images in storage.
+  buildCollectionProfile({ ...input, coverImage: input.coverImage ?? null, bannerImage: input.bannerImage ?? null });
+  if (input.logoFile) { const problem = validateArtworkFile(input.logoFile); if (problem) throw new Error(problem); }
+  if (input.bannerFile) { const problem = validateArtworkFile(input.bannerFile); if (problem) throw new Error(problem); }
+  const uploaded: string[] = [];
+  try {
+    const logo = input.logoFile ? await uploadProfileImage(supabase, userId, input.logoFile, "logo") : null;
+    if (logo) uploaded.push(logo.path);
+    const banner = input.bannerFile ? await uploadProfileImage(supabase, userId, input.bannerFile, "banner") : null;
+    if (banner) uploaded.push(banner.path);
+    const profile = buildCollectionProfile({
+      ...input,
+      coverImage: logo?.url ?? input.coverImage ?? null,
+      bannerImage: banner?.url ?? input.bannerImage ?? null,
+    });
+    const storage = supabase.storage.from(ARTWORK_BUCKET);
+    const path = userId + "/collection-" + crypto.randomUUID() + ".json";
+    const result = await storage.upload(
+      path,
+      new Blob([JSON.stringify(profile, null, 2)], { type: "application/json" }),
+      { cacheControl: "31536000", contentType: "application/json", upsert: false }
+    );
+    if (result.error) {
+      throw new Error("The collection profile could not be saved: " + result.error.message);
+    }
+    return storage.getPublicUrl(path).data.publicUrl;
+  } catch (error) {
+    if (uploaded.length) {
+      await supabase.storage.from(ARTWORK_BUCKET).remove(uploaded).catch(() => undefined);
+    }
+    throw error;
   }
-  return storage.getPublicUrl(path).data.publicUrl;
 }

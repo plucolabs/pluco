@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { Compass, Users, Wallet } from "lucide-react";
+import { ArrowRight, Compass, Images, Loader2, RefreshCw, TriangleAlert, Users, Wallet } from "lucide-react";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { formatEth } from "@/lib/market/format";
 import { EthIcon } from "@/components/ui/eth-icon";
 
 export default function AppHome() {
-  const { catalog } = useCatalog();
+  const { catalog, loading, error, reload } = useCatalog();
   const items = (catalog?.items ?? []).filter((item) => item.image).slice(0, 6);
 
   return (
@@ -30,7 +30,7 @@ export default function AppHome() {
       <section className="mt-10">
         <div className="flex items-end justify-between gap-3">
           <h2 className="text-[18px] font-semibold">New to collect</h2>
-          <Link href="/app/explore" className="text-[12px] text-mute transition hover:text-paper">View all</Link>
+          <Link href="/app/explore" className="inline-flex items-center gap-1 text-[12px] text-mute transition hover:text-paper">View all <ArrowRight size={12} aria-hidden="true" /></Link>
         </div>
 
         {items.length ? (
@@ -57,8 +57,21 @@ export default function AppHome() {
               </Link>
             ))}
           </div>
+        ) : loading ? (
+          <p className="mt-4 flex items-center gap-2 text-[13px] text-body" role="status">
+            <Loader2 size={13} className="animate-spin" aria-hidden="true" /> Reading listings from Base…
+          </p>
+        ) : error ? (
+          <div className="mt-4">
+            <p className="flex items-center gap-2 text-[13px] text-body" role="alert">
+              <TriangleAlert size={13} aria-hidden="true" /> Listings could not be read from Base right now.
+            </p>
+            <button type="button" onClick={reload} className="btn-secondary mt-3"><RefreshCw size={13} aria-hidden="true" /> Try again</button>
+          </div>
         ) : (
-          <p className="mt-4 text-[13px] text-body">Nothing listed right now. Check back soon.</p>
+          <p className="mt-4 flex items-center gap-2 text-[13px] text-body">
+            <Images size={14} aria-hidden="true" /> Nothing listed right now. Check back soon.
+          </p>
         )}
       </section>
     </main>

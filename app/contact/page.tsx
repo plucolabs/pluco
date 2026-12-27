@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
+import { ArrowUpRight, BookOpen, Users } from "lucide-react";
 
 export const metadata: Metadata = { title: "Contact" };
 
 const channels = [
-  ["Documentation", "PLUCO help and guides", "/docs"],
-  ["Community", "Join the PLUCO community", "/community"],
+  { label: "Documentation", detail: "PLUCO help and guides", href: "/docs", icon: BookOpen },
+  { label: "Community", detail: "Community status and updates", href: "/community", icon: Users },
 ];
 
 export default function ContactPage() {
@@ -33,16 +34,19 @@ export default function ContactPage() {
           </div>
         </div>
         <div className="border-t border-line">
-          {channels.map(([k, v, href]) => (
+          {channels.map(({ label, detail, href, icon: Icon }) => (
             <a
-              key={k}
+              key={label}
               href={href}
-              className="group grid grid-cols-[140px_1fr] items-center gap-4 border-b border-line py-6"
+              className="group grid grid-cols-[140px_1fr_auto] items-center gap-4 border-b border-line py-6"
             >
-              <span className="text-[13px] text-mute">{k}</span>
-              <span className="break-all font-mono text-[13px] text-paper group-hover:underline group-hover:decoration-white/30 group-hover:underline-offset-4">
-                {v}
+              <span className="flex items-center gap-2 text-[13px] text-mute">
+                <Icon size={14} aria-hidden="true" /> {label}
               </span>
+              <span className="text-[13px] text-paper group-hover:underline group-hover:decoration-white/30 group-hover:underline-offset-4">
+                {detail}
+              </span>
+              <ArrowUpRight size={14} className="text-faint" aria-hidden="true" />
             </a>
           ))}
         </div>

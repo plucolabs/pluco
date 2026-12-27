@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { BrowserProvider, Contract, isAddress, keccak256, toUtf8Bytes, ZeroHash } from "ethers";
-import { ExternalLink, Loader2 } from "lucide-react";
+import { ExternalLink, Loader2, PenLine } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
+import { WalletButtons } from "@/components/account/wallet-buttons";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 import { mismatchEvidence, resolveEvidenceUri, validateClaimDraft } from "@/lib/claim-validation";
 
@@ -75,7 +76,10 @@ export function CreatorClaimForm() {
       const wallet = new BrowserProvider(provider as never);
       const signer = await wallet.getSigner();
       const creator = await signer.getAddress();
-      const contract = new Contract(config.creatorAttestation, ABI, wallet);
+      if (creator.toLowerCase() !== account.toLowerCase()) {
+        throw new Error("The wallet account changed. Reconnect the wallet making this claim.");
+      }
+      const contract = new Contract(config.creatorAttestation, ABI, signer);
       const nonce = await contract.nonces(creator) as bigint;
       const now = Math.floor(Date.now() / 1000);
       const authorization = {
@@ -91,6 +95,7 @@ export function CreatorClaimForm() {
       };
       const domain = { ...DOMAIN, verifyingContract: config.creatorAttestation };
       const signature = await signer.signTypedData(domain, TYPES, authorization);
+      await contract.attest.staticCall(authorization, signature);
       const tx = await contract.attest(authorization, signature);
       setTxHash(String(tx.hash));
       setMessage("Claim transaction submitted. Waiting for Base confirmation…");
@@ -115,7 +120,17 @@ export function CreatorClaimForm() {
         </p>
       </div>
 
-      <div className="mt-8 grid gap-5 sm:grid-cols-2">
+      {!account ? (
+        <div className="mt-8 max-w-[420px]">
+          <p className="mb-3 text-sm text-body">Connect the wallet making this claim to sign and submit it.</p>
+          <WalletButtons />
+        </div>
+      ) : null}
+
+      <form
+        className="mt-8 grid gap-5 sm:grid-cols-2"
+        onSubmit={(event) => { event.preventDefault(); void submit(); }}
+      >
         <label className="grid gap-2 text-sm sm:col-span-2">
           <span>Collection contract</span>
           <input value={collection} onChange={(event) => setCollection(event.target.value)} placeholder="0x…" spellCheck={false} className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 font-mono text-xs outline-none focus:border-line-strong" />
@@ -144,16 +159,17 @@ export function CreatorClaimForm() {
           <span>Artwork content hash <span className="text-faint">(optional SHA-256 / bytes32)</span></span>
           <input value={contentHash} onChange={(event) => setContentHash(event.target.value)} placeholder="0x followed by 64 hex characters" spellCheck={false} className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 font-mono text-xs outline-none focus:border-line-strong" />
         </label>
-      </div>
+      </form>
 
       <div className="mt-6 border border-line bg-[#0b0b0b] p-4 text-xs leading-5 text-mute">
         Connected wallet: <span className="font-mono text-paper">{account ?? "Not connected"}</span>
         <br />Network: {chainId === BASE_MAINNET ? "Base mainnet" : chainId ? "Switch to Base before signing" : "Not connected"}
         <br />Claims are public and permanent transaction history. Do not put private information in the statement.
       </div>
-      <button type="button" disabled={busy} onClick={() => void submit()} className="mt-6 inline-flex min-h-11 items-center gap-2 border border-paper bg-paper px-5 py-3 text-sm font-medium text-black disabled:cursor-not-allowed disabled:opacity-50">
-        {busy ? <><Loader2 size={15} className="animate-spin" /> Processing…</> : "Sign and submit claim"}
+      <button type="button" disabled={busy || !account} onClick={() => void submit()} className="mt-6 inline-flex min-h-11 items-center gap-2 border border-paper bg-paper px-5 py-3 text-sm font-medium text-black disabled:cursor-not-allowed disabled:opacity-50">
+        {busy ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" /> Processing…</> : <><PenLine size={15} aria-hidden="true" /> Sign and submit claim</>}
       </button>
+      {!account ? <p className="mt-2 text-xs text-faint">Connect a wallet above before signing.</p> : null}
       {message ? <p role="status" className="mt-4 break-words text-sm leading-6 text-body">{message}</p> : null}
       {txHash ? <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 text-sm underline underline-offset-4">View transaction <ExternalLink size={13} /></a> : null}
     </section>

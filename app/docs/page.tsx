@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowUpRight, BookOpen, CircleHelp, Compass, Gem, ShieldCheck, Wallet } from "lucide-react";
+import { ArrowUpRight, BookOpen, CircleHelp, Compass, Gem, Plus, ShieldCheck, Wallet } from "lucide-react";
 
 const guides = [
   {
@@ -93,7 +93,7 @@ export default function DocsPage() {
               <details key={question} className="group py-5">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-5 text-left text-[14px] font-medium text-paper">
                   {question}
-                  <span className="text-[20px] font-normal text-mute transition group-open:rotate-45">+</span>
+                  <Plus size={16} className="shrink-0 text-mute transition group-open:rotate-45" aria-hidden="true" />
                 </summary>
                 <p className="max-w-[680px] pt-3 text-[13px] leading-7 text-mute">{answer}</p>
               </details>

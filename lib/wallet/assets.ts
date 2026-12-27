@@ -44,7 +44,7 @@ export type NftHolding = {
 };
 
 export function baseProvider(): JsonRpcProvider {
-  return new JsonRpcProvider(RPC_URL, 8453);
+  return new JsonRpcProvider(RPC_URL, 8453, { staticNetwork: true });
 }
 
 export async function readEthBalance(owner: string, provider = baseProvider()): Promise<bigint> {
@@ -87,15 +87,26 @@ export async function readNfts(collection: string, owner: string, provider = bas
   return { collection, name, symbol, count, tokenIds };
 }
 
+function checkedAmount(amount: string, decimals: number): bigint {
+  const value = parseUnits(amount.trim(), decimals);
+  if (value <= BigInt(0)) throw new Error("Enter an amount greater than zero.");
+  return value;
+}
+
+function checkedRecipient(to: string): string {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(to.trim())) throw new Error("Enter a valid recipient address.");
+  return to.trim();
+}
+
 /** Send any ERC-20 held by this wallet. */
 export async function sendToken(wallet: HDNodeWallet, tokenAddress: string, to: string, amount: string, decimals: number) {
   const token = new Contract(tokenAddress, ERC20_ABI, wallet);
-  return token.transfer(to, parseUnits(amount, decimals));
+  return token.transfer(checkedRecipient(to), checkedAmount(amount, decimals));
 }
 
 /** Send ETH. */
 export async function sendEth(wallet: HDNodeWallet, to: string, amount: string) {
-  return wallet.sendTransaction({ to, value: parseUnits(amount, 18) });
+  return wallet.sendTransaction({ to: checkedRecipient(to), value: checkedAmount(amount, 18) });
 }
 
 /** Send an ERC-721 token the wallet owns. */

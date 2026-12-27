@@ -117,10 +117,22 @@ export function loadWallet(): StoredWallet | null {
   // During SSR there is no localStorage; return null so the page renders a
   // neutral state and hydrates from storage on the client.
   if (typeof window === "undefined") return null;
-  const raw = window.localStorage.getItem(STORAGE_KEY);
+  let raw: string | null;
+  try {
+    raw = window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as StoredWallet;
+    const parsed = JSON.parse(raw) as Partial<StoredWallet>;
+    if (
+      typeof parsed.address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(parsed.address) ||
+      typeof parsed.salt !== "string" || !parsed.salt ||
+      typeof parsed.iv !== "string" || !parsed.iv ||
+      typeof parsed.ciphertext !== "string" || !parsed.ciphertext
+    ) return null;
+    return parsed as StoredWallet;
   } catch {
     return null;
   }

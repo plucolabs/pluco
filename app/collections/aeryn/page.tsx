@@ -4,6 +4,7 @@ import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
 import { Reveal } from "@/components/ui/reveal";
 import { asset } from "@/lib/asset";
+import { ExternalLink } from "lucide-react";
 
 export const metadata: Metadata = {
   title: "AERYN GEM MT",
@@ -82,7 +83,7 @@ export default function AerynPage() {
               rel="noreferrer"
               className="link-underline text-sm text-paper"
             >
-              View on OpenSea
+              <span className="inline-flex items-center gap-1.5">View on OpenSea <ExternalLink size={13} aria-hidden="true" /></span>
             </a>
           </div>
 

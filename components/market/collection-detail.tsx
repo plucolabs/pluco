@@ -14,16 +14,33 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  BadgeCheck,
+  Activity,
+  ArrowLeft,
+  ArrowUpDown,
+  Ban,
   Check,
+  Clock,
   Copy,
   ExternalLink,
   Globe,
+  Grid2X2,
+  HandCoins,
+  Landmark,
+  LayoutGrid,
   Loader2,
   MessageCircle,
   Search,
+  SearchX,
+  Share2,
+  ShoppingBag,
+  Smartphone,
+  TriangleAlert,
+  User,
+  Wallet,
   AtSign,
+  type LucideIcon,
 } from "lucide-react";
+import { CategoryIcon, EmptyState, STAT_ICONS, VerifiedBadge } from "@/components/ui/market-icons";
 import {
   basescanAddress,
   readCollectionDetail,
@@ -62,10 +79,13 @@ const SORTS: { key: ItemSort; label: string }[] = [
   { key: "rarity", label: "Rarity" },
 ];
 
-function Stat({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
+function Stat({ label, icon: Icon, children, hint }: { label: string; icon: LucideIcon; children: React.ReactNode; hint?: string }) {
   return (
     <div className="min-w-0 px-4 py-3.5 sm:px-5">
-      <dt className="truncate text-[11px] text-faint">{label}</dt>
+      <dt className="flex items-center gap-1.5 truncate text-[11px] text-faint">
+        <Icon size={14} aria-hidden="true" className="shrink-0" />
+        {label}
+      </dt>
       <dd className="num mt-1 flex items-center gap-1.5 truncate text-[16px] font-semibold text-paper sm:text-[18px]">
         {children}
       </dd>
@@ -92,6 +112,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   const [activityError, setActivityError] = useState("");
   const [chainOffers, setChainOffers] = useState<Offer[] | null | undefined>(undefined);
   const [copied, setCopied] = useState(false);
+  const [shared, setShared] = useState(false);
 
   const [tab, setTab] = useState<Tab>("items");
   const [query, setQuery] = useState("");
@@ -263,7 +284,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   if (invalid) {
     return (
       <main className="wrap py-16">
-        <p role="alert" className="text-sm leading-6 text-gold">That is not a valid contract address.</p>
+        <p role="alert" className="flex items-center gap-2 text-sm leading-6 text-gold"><TriangleAlert size={16} aria-hidden="true" />That is not a valid contract address.</p>
       </main>
     );
   }
@@ -272,7 +293,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
     return (
       <main className="wrap py-16">
         <div className="flex items-center gap-3 text-sm text-faint" role="status">
-          <Loader2 size={15} className="animate-spin" /> Reading this collection from Base…
+          <Loader2 size={16} aria-hidden="true" className="animate-spin" /> Reading this collection from Base…
         </div>
       </main>
     );
@@ -281,7 +302,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   if (detail.error) {
     return (
       <main className="wrap py-16">
-        <p role="alert" className="text-sm leading-6 text-gold">{detail.error}</p>
+        <p role="alert" className="flex items-center gap-2 text-sm leading-6 text-gold"><TriangleAlert size={16} aria-hidden="true" className="shrink-0" />{detail.error}</p>
       </main>
     );
   }
@@ -289,15 +310,17 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   if (!data) {
     return (
       <main className="wrap py-16">
-        <p className="eyebrow">Not found</p>
+        <EmptyState icon={SearchX} className="items-start text-left">
+        <p className="eyebrow mt-4">Not found</p>
         <h1 className="mt-4 text-3xl font-semibold">This collection isn&apos;t registered.</h1>
         <p className="mt-3 max-w-[480px] text-sm leading-6 text-body">
           Nothing at that address is registered in the PLUCO registry on Base. If you just deployed
           it, register it first and it will appear here.
         </p>
-        <Link href="/collections" className="link-underline mt-6 inline-block text-sm text-paper">
-          Back to collections
+        <Link href="/collections" className="link-underline mt-6 inline-flex items-center gap-1.5 text-sm text-paper">
+          <ArrowLeft size={14} aria-hidden="true" /> Back to collections
         </Link>
+        </EmptyState>
       </main>
     );
   }
@@ -359,9 +382,27 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                 title={label}
                 className="focus-ring grid size-10 place-items-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper"
               >
-                <Icon size={16} />
+                <Icon size={16} aria-hidden="true" />
               </a>
             ))}
+            <button
+              type="button"
+              aria-label="Share this collection"
+              title="Share this collection"
+              onClick={() => {
+                const url = window.location.href;
+                if (navigator.share) {
+                  void navigator.share({ title: name, url }).catch(() => undefined);
+                } else {
+                  void navigator.clipboard?.writeText(url);
+                  setShared(true);
+                  window.setTimeout(() => setShared(false), 1600);
+                }
+              }}
+              className="focus-ring grid size-10 place-items-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper"
+            >
+              {shared ? <Check size={16} aria-hidden="true" /> : <Share2 size={16} aria-hidden="true" />}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -373,7 +414,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               className="focus-ring inline-flex h-10 items-center gap-2 rounded-full border border-line bg-surface px-4 font-mono text-[12px] text-body transition hover:border-line-strong hover:text-paper"
               aria-label="Copy contract address"
             >
-              {copied ? <Check size={13} /> : <Copy size={13} />} {shortAddress(data.address)}
+              {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />} {shortAddress(data.address)}
             </button>
             <a
               href={basescanAddress(data.address)}
@@ -381,28 +422,36 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               rel="noreferrer"
               className="focus-ring inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-4 text-[12.5px] font-medium text-body transition hover:border-line-strong hover:text-paper"
             >
-              BaseScan <ExternalLink size={12} />
+              BaseScan <ExternalLink size={14} aria-hidden="true" />
             </a>
           </div>
         </div>
 
         <div className="mt-4">
-          <p className="text-[11px] uppercase tracking-[.28em] text-faint">{category}{data.symbol ? " · " + data.symbol : ""}</p>
+          <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.28em] text-faint">
+            <CategoryIcon category={category} size={14} />
+            {category}{data.symbol ? " · " + data.symbol : ""}
+          </p>
           <h1 className="mt-1.5 flex flex-wrap items-center gap-2 text-[32px] font-semibold leading-tight tracking-[-0.02em] sm:text-[40px]">
             {name}
             {data.active ? (
-              <BadgeCheck size={24} className="shrink-0 text-accent-2" aria-label="Registered in the PLUCO registry" />
+              <VerifiedBadge size={18} label="Registered in the PLUCO registry" className="text-accent-2" />
             ) : null}
           </h1>
-          <p className="mt-2 text-[13.5px] text-body">
+          <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13.5px] text-body">
+            <User size={14} aria-hidden="true" className="text-faint" />
             Created by{" "}
             <Link href={"/profile/view/?address=" + data.artist} className="font-mono text-[13px] text-paper hover:underline">
               {shortAddress(data.artist)}
             </Link>
-            {" · "}
-            {data.active ? "Listed in the registry" : "Delisted by the artist"}
-            {" · Registered "}
-            {new Date(data.registeredAt * 1000).toLocaleDateString()}
+            <span aria-hidden="true">·</span>
+            {data.active ? (
+              <span className="inline-flex items-center gap-1"><VerifiedBadge size={14} label="Listed in the registry" />Listed in the registry</span>
+            ) : (
+              <span className="inline-flex items-center gap-1"><Ban size={14} aria-hidden="true" />Delisted by the artist</span>
+            )}
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1"><Clock size={14} aria-hidden="true" className="text-faint" />Registered {new Date(data.registeredAt * 1000).toLocaleDateString()}</span>
           </p>
           {meta?.description ? (
             <p className="mt-3 max-w-[720px] text-[14px] leading-6 text-body">{meta.description}</p>
@@ -415,23 +464,24 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
 
         {/* Stats bar */}
         <dl className="mt-7 grid grid-cols-2 divide-x divide-line overflow-hidden rounded-2xl border border-line bg-surface sm:grid-cols-3 xl:grid-cols-6 [&>*:nth-child(n+3)]:border-t [&>*:nth-child(n+3)]:border-line sm:[&>*:nth-child(n+3)]:border-t-0 xl:[&>*]:border-t-0">
-          <Stat label="Items" hint={data.maxSupply ? "of " + compact(data.maxSupply) + " max" : undefined}>
+          <Stat label="Items" icon={STAT_ICONS.items} hint={data.maxSupply ? "of " + compact(data.maxSupply) + " max" : undefined}>
             {data.minted === null ? "—" : compact(data.minted)}
           </Stat>
-          <Stat label="Owners" hint={owners?.partial ? "partial scan" : undefined}>
+          <Stat label="Owners" icon={STAT_ICONS.owners} hint={owners?.partial ? "partial scan" : undefined}>
             {owners === null ? "…" : owners.owners === null ? "—" : compact(owners.owners)}
           </Stat>
-          <Stat label="Floor price">
+          <Stat label="Floor price" icon={STAT_ICONS.floor}>
             {floor === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(floor)} ETH</>}
           </Stat>
-          <Stat label="Listed" hint={listedPct === null ? undefined : listedPct.toFixed(1) + "% of items"}>
+          <Stat label="Listed" icon={STAT_ICONS.listed} hint={listedPct === null ? undefined : listedPct.toFixed(1) + "% of items"}>
             {compact(listedCount)}
           </Stat>
-          <Stat label="Best offer">
+          <Stat label="Best offer" icon={STAT_ICONS.bestOffer}>
             {bestOffer === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(bestOffer)} ETH</>}
           </Stat>
           <Stat
             label="Recent volume"
+            icon={STAT_ICONS.volume}
             hint={saleStats ? compact(saleStats.sales) + " sales in window" : "indexed window"}
           >
             {saleStats === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(saleStats.volumeEth)} ETH</>}
@@ -439,11 +489,12 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
         </dl>
 
         <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1.5 text-[12.5px] text-mute">
-          <span>Mint price <span className="num text-paper">{data.mintPriceEth ? data.mintPriceEth + " ETH" : "—"}</span></span>
-          <span>Sale <span className="text-paper">{data.saleOpen === null ? "—" : data.saleOpen ? "Open" : "Closed"}</span></span>
-          <span>Royalty <span className="num text-paper">{data.royaltyBps === null ? "—" : data.royaltyBps + "%"}</span></span>
+          <span className="inline-flex items-center gap-1.5"><STAT_ICONS.mint size={14} aria-hidden="true" className="text-faint" />Mint price <span className="num text-paper">{data.mintPriceEth ? data.mintPriceEth + " ETH" : "—"}</span></span>
+          <span className="inline-flex items-center gap-1.5"><ShoppingBag size={14} aria-hidden="true" className="text-faint" />Sale <span className="text-paper">{data.saleOpen === null ? "—" : data.saleOpen ? "Open" : "Closed"}</span></span>
+          <span className="inline-flex items-center gap-1.5"><STAT_ICONS.royalty size={14} aria-hidden="true" className="text-faint" />Royalty <span className="num text-paper">{data.royaltyBps === null ? "—" : data.royaltyBps + "%"}</span></span>
           {saleStats?.lastSaleEth != null ? (
-            <span>
+            <span className="inline-flex items-center gap-1.5">
+              <STAT_ICONS.sales size={14} aria-hidden="true" className="text-faint" />
               Last sale <span className="num text-paper">{formatEth(saleStats.lastSaleEth)} ETH</span>
               {saleStats.lastSaleAt ? <span className="text-faint"> · {timeAgo(saleStats.lastSaleAt)}</span> : null}
             </span>
@@ -455,7 +506,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               rel="noreferrer"
               className="link-underline inline-flex items-center gap-1 text-paper"
             >
-              Collection metadata <ExternalLink size={11} />
+              Collection metadata <ExternalLink size={14} aria-hidden="true" />
             </a>
           ) : null}
         </div>
@@ -463,10 +514,10 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
         {/* Tabs */}
         <div className="mt-8 flex gap-1 border-b border-line" role="tablist" aria-label="Collection sections">
           {([
-            ["items", "Items", items.length],
-            ["activity", "Activity", events?.length ?? null],
-            ["offers", "Offers", offers.length],
-          ] as const).map(([value, label, count]) => (
+            ["items", "Items", items.length, Grid2X2],
+            ["activity", "Activity", events?.length ?? null, Activity],
+            ["offers", "Offers", offers.length, HandCoins],
+          ] as const).map(([value, label, count, Icon]) => (
             <button
               key={value}
               type="button"
@@ -474,10 +525,11 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               aria-selected={tab === value}
               onClick={() => setTab(value)}
               className={cn(
-                "focus-ring -mb-px border-b-2 px-4 py-2.5 text-[13.5px] font-medium transition",
+                "focus-ring -mb-px inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-[13.5px] font-medium transition",
                 tab === value ? "border-paper text-paper" : "border-transparent text-mute hover:text-paper"
               )}
             >
+              <Icon size={14} aria-hidden="true" />
               {label}
               {count !== null ? <span className="num ml-1.5 text-[12px] text-faint">{compact(count)}</span> : null}
             </button>
@@ -488,7 +540,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <section aria-label="Collection items" className="mt-5">
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
               <label className="relative flex-1">
-                <Search size={15} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
+                <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
                 <input
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
@@ -500,24 +552,26 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex rounded-full border border-line bg-surface p-1" role="group" aria-label="Listing status">
                   {([
-                    ["all", "All"],
-                    ["buy-now", "Buy now"],
-                  ] as const).map(([value, label]) => (
+                    ["all", "All", LayoutGrid],
+                    ["buy-now", "Buy now", ShoppingBag],
+                  ] as const).map(([value, label, Icon]) => (
                     <button
                       key={value}
                       type="button"
                       aria-pressed={status === value}
                       onClick={() => setStatus(value)}
                       className={cn(
-                        "focus-ring rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition",
+                        "focus-ring inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition",
                         status === value ? "bg-paper text-ink" : "text-mute hover:text-paper"
                       )}
                     >
+                      <Icon size={14} aria-hidden="true" />
                       {label}
                     </button>
                   ))}
                 </div>
                 <label className="flex items-center gap-2 text-[12.5px] text-mute">
+                  <ArrowUpDown size={14} aria-hidden="true" className="text-faint" />
                   Sort
                   <select
                     value={sort}
@@ -547,12 +601,13 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                           aria-pressed={active}
                           onClick={() => toggleTrait(facet.type, value)}
                           className={cn(
-                            "focus-ring rounded-full border px-3 py-1.5 text-[12px] font-medium transition",
+                            "focus-ring inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-medium transition",
                             active
                               ? "border-paper bg-paper text-ink"
                               : "border-line bg-surface text-body hover:border-line-strong hover:text-paper"
                           )}
                         >
+                          {active ? <Check size={14} aria-hidden="true" /> : null}
                           {value} <span className="num opacity-60">{count}</span>
                         </button>
                       );
@@ -570,29 +625,29 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
 
             {!itemsResult ? (
               <div className="mt-4 flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
-                <Loader2 size={14} className="animate-spin" /> Reading items from Base…
+                <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading items from Base…
               </div>
             ) : visibleItems.length ? (
               <div className="mt-4">
                 <ItemGrid items={visibleItems} />
               </div>
             ) : (
-              <div className="mt-4 rounded-2xl border border-dashed border-line-strong p-10 text-center">
-                <h2 className="text-[18px]">{items.length ? "No items match." : "Nothing minted yet."}</h2>
+              <EmptyState icon={items.length ? SearchX : STAT_ICONS.mint} className="mt-4 rounded-2xl border border-dashed border-line-strong p-10">
+                <h2 className="mt-4 text-[18px]">{items.length ? "No items match." : "Nothing minted yet."}</h2>
                 <p className="mx-auto mt-2 max-w-[420px] text-[13px] leading-6 text-mute">
                   {items.length
                     ? "Try a different search, status or trait filter."
                     : "Items appear here automatically as they are minted on Base."}
                 </p>
-              </div>
+              </EmptyState>
             )}
           </section>
         ) : tab === "activity" ? (
           <section aria-label="Collection activity" className="mt-5">
-            {activityError ? <p className="mb-3 text-[12.5px] text-mute">{activityError}</p> : null}
+            {activityError ? <p role="alert" className="mb-3 flex items-center gap-2 text-[12.5px] text-mute"><TriangleAlert size={14} aria-hidden="true" />{activityError}</p> : null}
             {events === null ? (
               <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
-                <Loader2 size={14} className="animate-spin" /> Reading marketplace activity…
+                <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading marketplace activity…
               </div>
             ) : (
               <ActivityTable
@@ -605,18 +660,18 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <section aria-label="Collection offers" className="mt-5">
             {chainOffers === undefined ? (
               <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
-                <Loader2 size={14} className="animate-spin" /> Reading the offer book…
+                <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading the offer book…
               </div>
             ) : offers.length ? (
               <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
                 <table className="w-full min-w-[640px] border-collapse text-left">
                   <thead>
                     <tr className="border-b border-line text-[11px] text-faint">
-                      <th scope="col" className="px-4 py-3 font-medium">Offer</th>
-                      <th scope="col" className="px-4 py-3 font-medium">Item</th>
-                      <th scope="col" className="px-4 py-3 font-medium">From</th>
-                      <th scope="col" className="px-4 py-3 font-medium">Expires</th>
-                      <th scope="col" className="px-4 py-3 font-medium">Source</th>
+                      <th scope="col" className="px-4 py-3 font-medium"><span className="inline-flex items-center gap-1.5"><HandCoins size={14} aria-hidden="true" />Offer</span></th>
+                      <th scope="col" className="px-4 py-3 font-medium"><span className="inline-flex items-center gap-1.5"><Grid2X2 size={14} aria-hidden="true" />Item</span></th>
+                      <th scope="col" className="px-4 py-3 font-medium"><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />From</span></th>
+                      <th scope="col" className="px-4 py-3 font-medium"><span className="inline-flex items-center gap-1.5"><Clock size={14} aria-hidden="true" />Expires</span></th>
+                      <th scope="col" className="px-4 py-3 font-medium"><span className="inline-flex items-center gap-1.5"><Landmark size={14} aria-hidden="true" />Source</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -644,21 +699,26 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                         <td className="num px-4 py-3 text-[12.5px] text-mute">
                           {offer.expiresAt ? new Date(offer.expiresAt * 1000).toLocaleDateString() : "—"}
                         </td>
-                        <td className="px-4 py-3 text-[12px] text-mute">{offer.source === "local" ? "This browser" : "Onchain"}</td>
+                        <td className="px-4 py-3 text-[12px] text-mute">
+                          <span className="inline-flex items-center gap-1.5">
+                            {offer.source === "local" ? <Smartphone size={14} aria-hidden="true" /> : <Landmark size={14} aria-hidden="true" />}
+                            {offer.source === "local" ? "This browser" : "Onchain"}
+                          </span>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             ) : (
-              <div className="rounded-2xl border border-dashed border-line-strong p-10 text-center">
-                <h2 className="text-[18px]">No active offers.</h2>
+              <EmptyState icon={HandCoins} className="rounded-2xl border border-dashed border-line-strong p-10">
+                <h2 className="mt-4 text-[18px]">No active offers.</h2>
                 <p className="mx-auto mt-2 max-w-[440px] text-[13px] leading-6 text-mute">
                   {chainOffers === null
                     ? "The onchain offer book is not enabled for this deployment yet."
                     : "Offers placed on items in this collection appear here, best first."}
                 </p>
-              </div>
+              </EmptyState>
             )}
           </section>
         )}

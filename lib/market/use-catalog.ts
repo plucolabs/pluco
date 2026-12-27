@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Catalog, loadCatalog } from "./catalog";
 
 type CatalogState = {
   loading: boolean;
   catalog: Catalog | null;
   error: string | null;
+  /** Re-read the catalog (e.g. from a retry button after an error). */
+  reload: () => void;
 };
 
 /**
@@ -14,7 +16,13 @@ type CatalogState = {
  * because every surface that needs it is a whole route, not a widget.
  */
 export function useCatalog(limit = 220): CatalogState {
-  const [state, setState] = useState<CatalogState>({ loading: true, catalog: null, error: null });
+  const [state, setState] = useState<Omit<CatalogState, "reload">>({ loading: true, catalog: null, error: null });
+  const [nonce, setNonce] = useState(0);
+
+  const reload = useCallback(() => {
+    setState((current) => ({ ...current, loading: true, error: null }));
+    setNonce((value) => value + 1);
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -31,7 +39,7 @@ export function useCatalog(limit = 220): CatalogState {
     return () => {
       live = false;
     };
-  }, [limit]);
+  }, [limit, nonce]);
 
-  return state;
+  return { ...state, reload };
 }
