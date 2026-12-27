@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isTokenId, parseEth } from "../lib/chain-config.ts";
-import { accountList, announcedWallet, connectInjected, readChainId, subscribeInjected, switchToBase } from "../lib/injected-wallet.ts";
+import { accountList, adaptProvider, announcedWallet, connectInjected, readChainId, subscribeInjected, switchToBase } from "../lib/injected-wallet.ts";
 import { validateAuthority } from "../lib/auth-config.ts";
-import { currentHostedSession, requestHostedSession } from "../lib/hosted-session.ts";
 import { addOffer, asMarketOffer, bestOffer, loadOffers, MAX_LOCAL_OFFERS, offersBy, offersForItem, parseOffers } from "../lib/market/offers.ts";
 
 test("account authentication rejects unsafe or unconfigured identity authorities", () => {
@@ -80,77 +79,39 @@ test("wallet event listeners are removed when the session ends", () => {
   assert.equal(listeners.size, 0);
 });
 
-test("hosted wallet modal connects and removes listeners", async () => {
-  const provider = { request: async () => null };
-  const address = "0x" + "b".repeat(40);
-  let account = {};
-  let onAccount;
-  let onOpen;
-  let removed = 0;
-  const app = {
-    getAccount: () => account,
-    getProvider: () => provider,
-    subscribeAccount: (listener) => { onAccount = listener; return () => { removed++; }; },
-    subscribeOpen: (listener) => { onOpen = listener; return () => { removed++; }; },
-    open: async () => { onOpen(true); },
-  };
-  assert.equal(currentHostedSession(app), null);
-  const request = requestHostedSession(app);
-  account = { isConnected: true, address };
-  onAccount();
-  assert.deepEqual(await request, { address, provider });
-  assert.equal(removed, 2);
-});
-
-test("closing the hosted wallet modal rejects and cleans up", async () => {
-  let onOpen;
-  let removed = 0;
-  const app = {
-    getAccount: () => ({}),
-    getProvider: () => undefined,
-    subscribeAccount: () => () => { removed++; },
-    subscribeOpen: (listener) => { onOpen = listener; return () => { removed++; }; },
-    open: async () => { onOpen(true); },
-  };
-  const request = requestHostedSession(app);
-  onOpen(false);
-  await assert.rejects(request, (error) => error.code === 4001);
-  assert.equal(removed, 2);
-});
-
-test("a session restored during subscription does not open a second modal", async () => {
-  const provider = { request: async () => null };
-  const address = "0x" + "c".repeat(40);
-  let account = {};
-  let opened = false;
-  let removed = 0;
-  const app = {
-    getAccount: () => account,
-    getProvider: () => provider,
-    subscribeAccount: (listener) => {
-      account = { isConnected: true, address };
-      listener();
-      return () => { removed++; };
+test("SDK providers adapt to the EIP-1193 interface with receiver binding", async () => {
+  const listeners = new Map();
+  const raw = {
+    prefix: "sdk:",
+    async request({ method }) { return this.prefix + method; },
+    on(event, listener) { listeners.set(event, listener); return this; },
+    removeListener(event, listener) {
+      assert.equal(listeners.get(event), listener);
+      listeners.delete(event);
+      return this;
     },
-    subscribeOpen: () => () => { removed++; },
-    open: async () => { opened = true; },
   };
-  assert.deepEqual(await requestHostedSession(app), { address, provider });
-  assert.equal(opened, false);
-  assert.equal(removed, 2);
+  const provider = adaptProvider(raw);
+  assert.equal(await provider.request({ method: "eth_chainId" }), "sdk:eth_chainId");
+  const listener = () => {};
+  provider.on("accountsChanged", listener);
+  assert.equal(listeners.get("accountsChanged"), listener);
+  provider.removeListener("accountsChanged", listener);
+  assert.equal(listeners.size, 0);
 });
 
-test("hosted modal open errors are surfaced and listeners are removed", async () => {
-  let removed = 0;
-  const app = {
-    getAccount: () => ({}),
-    getProvider: () => undefined,
-    subscribeAccount: () => () => { removed++; },
-    subscribeOpen: () => () => { removed++; },
-    open: () => { throw new Error("Modal unavailable"); },
-  };
-  await assert.rejects(requestHostedSession(app), /Modal unavailable/);
-  assert.equal(removed, 2);
+test("SDK provider adaptation falls back to off() and tolerates no events", () => {
+  const removed = [];
+  const withOff = adaptProvider({
+    request: async () => null,
+    on: () => {},
+    off: (event) => removed.push(event),
+  });
+  withOff.removeListener("disconnect", () => {});
+  assert.deepEqual(removed, ["disconnect"]);
+  const bare = adaptProvider({ request: async () => null });
+  assert.equal(bare.on, undefined);
+  assert.equal(bare.removeListener, undefined);
 });
 
 test("switching to Base adds an unknown chain and verifies the actual network", async () => {

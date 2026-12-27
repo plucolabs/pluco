@@ -93,3 +93,23 @@ export async function switchToBase(provider: InjectedProvider): Promise<void> {
     throw new Error("The wallet did not switch to Base. No transaction was sent.");
   }
 }
+
+export type RawSdkProvider = {
+  request: (args: { method: string; params?: unknown[] | object }) => Promise<unknown>;
+  on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  removeListener?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  off?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+};
+
+/** Bind an SDK provider to the InjectedProvider shape (methods keep their receiver). */
+export function adaptProvider(raw: RawSdkProvider): InjectedProvider {
+  return {
+    request: (args) => raw.request(args),
+    on: raw.on ? (event, listener) => { raw.on?.(event, listener); } : undefined,
+    removeListener: raw.removeListener
+      ? (event, listener) => { raw.removeListener?.(event, listener); }
+      : raw.off
+        ? (event, listener) => { raw.off?.(event, listener); }
+        : undefined,
+  };
+}

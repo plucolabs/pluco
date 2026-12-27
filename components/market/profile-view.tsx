@@ -124,10 +124,10 @@ export function ProfileView() {
         <div className="mx-auto grid h-14 w-14 place-items-center rounded-full border border-line bg-surface"><Wallet size={18} aria-hidden="true" /></div>
         <p className="eyebrow mt-5">Your PLUCO portfolio</p>
         <h1 className="mt-3 text-[28px]">Your collection starts here.</h1>
-<p className="mx-auto mt-3 max-w-[430px] text-[13px] leading-6 text-mute">Connect a wallet or use your device wallet to see NFTs held by your address, current listings and marketplace activity.</p>
+<p className="mx-auto mt-3 max-w-[430px] text-[13px] leading-6 text-mute">Continue with email or connect a wallet to see NFTs held by your address, current listings and marketplace activity.</p>
             <div className="mt-6 flex flex-wrap justify-center gap-2">
               <Link href="/connect" className="btn"><Wallet size={14} aria-hidden="true" />Connect wallet</Link>
-              <Link href="/wallet" className="btn btn-secondary"><Smartphone size={14} aria-hidden="true" />Use device wallet</Link>
+              <Link href="/wallet" className="btn btn-secondary"><Smartphone size={14} aria-hidden="true" />Legacy device wallet</Link>
             </div>
       </div>
     );

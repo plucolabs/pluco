@@ -6,11 +6,11 @@ Both npm dependency trees are clean at the recorded revision.
 
 | Scope | Vulnerable dependency found | Remediation | Locked version |
 | --- | --- | --- | --- |
-| Application | `es-toolkit` through Reown / WalletConnect | Root package override | `1.53.1` |
-| Application | `semver` through Reown AppKit | Version-specific root override | `7.8.6` |
+| Application | `es-toolkit` through WalletConnect | Root package override | `1.53.1` |
+| Application | `semver` through wallet SDK dependencies | Version-specific root override | `7.8.6` |
 | Solidity tooling | `semver` in the contract toolchain | Contract package override | `5.7.3` |
 
-The fixes address the December 2026 advisories for code injection in `es-toolkit/compat` and regular-expression denial of service in `semver`. The overrides preserve the current Reown AppKit major version rather than forcing the breaking downgrade proposed by `npm audit fix --force`.
+The fixes address the December 2026 advisories for code injection in `es-toolkit/compat` and regular-expression denial of service in `semver`. The overrides avoid forcing breaking downgrades proposed by `npm audit fix --force`.
 
 The refreshed lockfiles are committed on `main`. The dependency refresh workflow regenerates both lockfiles from the declared overrides, installs from each lockfile, audits both trees, runs the application checks and compiles the Solidity artifacts, then commits any lockfile changes and dispatches the release verification workflows.
 

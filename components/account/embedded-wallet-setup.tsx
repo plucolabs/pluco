@@ -139,7 +139,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     if (existing && !replacing) {
       return (
         <div className="rounded-2xl border border-line bg-surface p-6">
-          <p className="eyebrow">Your wallet</p>
+          <p className="eyebrow">Legacy device wallet</p>
           <h2 className="mt-3 flex items-center gap-2 text-[20px]"><Wallet size={18} aria-hidden="true" /> Wallet on this device</h2>
           <p className="mt-2 break-all font-mono text-[13px] text-paper">{existing}</p>
           <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-body">
@@ -161,10 +161,10 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <p className="eyebrow">Your wallet</p>
-        <h2 className="mt-3 text-[20px]">Get an address without setting up a wallet app</h2>
+        <h2 className="mt-3 text-[20px]">Recover a legacy device wallet</h2>
         <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-body">
-          pluco creates one for you, kept on this device and backed up with a seed phrase you write down. You can
-          also connect an existing wallet at any time.
+          New wallets are created automatically when you continue with email from the Connect button. Only
+          restore here if you already have a legacy device wallet seed phrase to recover funds from.
         </p>
         {existing ? (
           <p role="alert" className="mt-3 flex max-w-[460px] items-start gap-2 text-[12.5px] leading-6 text-gold">
@@ -174,9 +174,11 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
           </p>
         ) : null}
         <div className="mt-5 flex flex-wrap gap-3">
-          <button type="button" onClick={start} className="btn inline-flex items-center gap-1.5 text-[12px]">
-            <Wallet size={13} aria-hidden="true" /> Create my wallet
-          </button>
+          {existing ? (
+            <button type="button" onClick={start} className="btn inline-flex items-center gap-1.5 text-[12px]">
+              <Wallet size={13} aria-hidden="true" /> Create replacement wallet
+            </button>
+          ) : null}
           <button type="button" onClick={() => { setError(null); setStep("restore"); }} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]">
             <KeyRound size={13} aria-hidden="true" /> I already have a seed phrase
           </button>

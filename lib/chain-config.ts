@@ -1,6 +1,8 @@
 export type ChainConfig = {
   chainId: number;
-  reownProjectId: string;
+  walletConnectProjectId: string;
+  /** Public Privy App ID for the email embedded wallet. Empty until configured. */
+  privyAppId: string;
   originals: string;
   originalsDeploymentTx?: string;
   registry: string;
@@ -37,7 +39,8 @@ export function networkFor(_chainId?: number): Network {
 
 const FALLBACK: ChainConfig = {
   chainId: Number(process.env.NEXT_PUBLIC_VECTOLITH_CHAIN_ID || BASE_MAINNET),
-  reownProjectId: process.env.NEXT_PUBLIC_REOWN_PROJECT_ID || "399fb0ee03b4e2afa8d1682f56a11788",
+  walletConnectProjectId: process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || "399fb0ee03b4e2afa8d1682f56a11788",
+  privyAppId: process.env.NEXT_PUBLIC_PRIVY_APP_ID || "",
   originals: process.env.NEXT_PUBLIC_VECTOLITH_ART_CONTRACT || "0x1f49c091da217f73493a5b517f490865dbabe15d",
   originalsDeploymentTx: process.env.NEXT_PUBLIC_VECTOLITH_ORIGINALS_DEPLOYMENT_TX || undefined,
   registry: process.env.NEXT_PUBLIC_VECTOLITH_REGISTRY || "0x9218b355bb2e69a0f53e072c697e74e1ad63f9ff",
@@ -59,8 +62,9 @@ export function loadChainConfig(): Promise<ChainConfig> {
       const file = (await res.json()) as Partial<ChainConfig>;
       return {
         chainId: file.chainId === BASE_MAINNET ? BASE_MAINNET : FALLBACK.chainId,
-        reownProjectId: typeof file.reownProjectId === "string" && file.reownProjectId.trim()
-          ? file.reownProjectId : FALLBACK.reownProjectId,
+        walletConnectProjectId: typeof file.walletConnectProjectId === "string" && file.walletConnectProjectId.trim()
+          ? file.walletConnectProjectId : FALLBACK.walletConnectProjectId,
+        privyAppId: typeof file.privyAppId === "string" && file.privyAppId.trim() ? file.privyAppId : FALLBACK.privyAppId,
         originals: isAddress(file.originals) ? file.originals! : FALLBACK.originals,
         originalsDeploymentTx: typeof file.originalsDeploymentTx === "string" && /^0x[0-9a-fA-F]{64}$/.test(file.originalsDeploymentTx) ? file.originalsDeploymentTx : FALLBACK.originalsDeploymentTx,
         registry: isAddress(file.registry) ? file.registry! : FALLBACK.registry,

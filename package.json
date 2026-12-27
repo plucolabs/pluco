@@ -15,17 +15,20 @@
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy"
   },
   "dependencies": {
+    "@coinbase/wallet-sdk": "^4.4.0",
     "@fontsource-variable/inter": "^6.0.1",
     "@fontsource-variable/space-grotesk": "^6.0.1",
-    "@reown/appkit": "^2.0.0",
-    "@reown/appkit-adapter-ethers": "^2.0.0",
+    "@metamask/connect-evm": "^2.1.1",
+    "@privy-io/react-auth": "^3.54.0",
     "@supabase/supabase-js": "^2.121.0",
     "@tailwindcss/postcss": "^4.3.5",
+    "@walletconnect/universal-provider": "^2.26.2",
     "clsx": "^2.1.1",
     "ethers": "^6.17.0",
     "framer-motion": "^15.0.3",
     "lucide-react": "^1.96.0",
     "next": "^16.5.3",
+    "qr": "^0.6.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwind-merge": "^3.7.1"

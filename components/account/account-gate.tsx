@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
 import { ArrowLeft, Eye, EyeOff, KeyRound, Loader2, LogIn, UserPlus, Wallet } from "lucide-react";
 import { Logo } from "../layout/logo";
+import { Circuitry } from "@/components/ui/circuitry";
 import { supabaseBrowser } from "@/lib/supabase";
 
 type Mode = "signin" | "signup" | "reset";
@@ -180,8 +181,8 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   if (recovery) {
     return (
       <main className="gate-shell relative grid min-h-screen place-items-center overflow-hidden bg-ink px-5 py-16 text-paper">
-        <div className="gate-glow pointer-events-none absolute inset-0" aria-hidden="true" />
-        <div className="relative w-full max-w-[420px]">
+        <Circuitry variant="gate" />
+        <div className="relative z-10 w-full max-w-[420px]">
           <div className="flex justify-center"><Logo /></div>
           <div className="glass mt-9 rounded-[1.5rem] p-7 sm:p-9">
             <p className="eyebrow">Your account</p>
@@ -322,14 +323,13 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
     mode === "signin"
       ? "Use your email and password to enter the marketplace."
       : mode === "signup"
-        ? "An email and a password is all it takes. Your device wallet is created right after."
+        ? "An email and a password is all it takes. Continue with email from Connect and your wallet is created for you."
         : "Enter your email and we'll send you a link to choose a new password.";
 
   return (
     <main className="gate-shell relative grid min-h-screen place-items-center overflow-hidden bg-ink px-5 py-16 text-paper">
-      <div className="gate-glow pointer-events-none absolute inset-0" aria-hidden="true" />
-      <div className="grid-noise pointer-events-none absolute inset-0 opacity-20" aria-hidden="true" />
-      <div className="relative w-full max-w-[420px]">
+      <Circuitry variant="gate" />
+      <div className="relative z-10 w-full max-w-[420px]">
         <div className="flex justify-center">
           <Logo />
         </div>

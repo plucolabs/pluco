@@ -91,7 +91,23 @@ main { display: block; padding-top: 64px; }
 @media (prefers-reduced-motion: reduce) { .market-enter, .live-indicator { animation: none !important; } *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
 @media (max-width: 640px) { .wrap { padding-inline: 18px; } }
 .eyebrow { font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--mute); }
-.hair { height: 1px; background: var(--line); width: 100%; }
+/* Straight trace tick before section eyebrows: a short line ending in a
+   square node, echoing the alien glyph circuitry. */
+.eyebrow::before {
+  content: "";
+  display: inline-block;
+  width: 18px; height: 5px;
+  margin-right: 9px;
+  vertical-align: 1px;
+  background:
+    linear-gradient(90deg, var(--line-strong), var(--line-strong)) left center / 12px 1px no-repeat,
+    linear-gradient(var(--paper), var(--paper)) right center / 5px 5px no-repeat;
+  opacity: .8;
+}
+.hair {
+  height: 1px; width: 100%;
+  background: linear-gradient(90deg, transparent, var(--line-strong) 18%, var(--line) 55%, transparent);
+}
 .num { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .focus-ring:focus-visible,
 :where(a, button, input, textarea, select, [tabindex]):focus-visible {
@@ -190,16 +206,63 @@ main { display: block; padding-top: 64px; }
 .rise-4 { animation-delay: .32s; }
 @media (prefers-reduced-motion: reduce) { .rise { animation: none !important; } }
 
-.hero-aurora {
+/* Alien glyph circuitry identity layer (see components/ui/circuitry.tsx).
+   Straight traces spread across the surface, opacity blended with straight
+   linear masks: faint behind text, stronger at the edges/right, melting
+   into black. No curves, no glow ovals — text stays fully readable. */
+.circuitry {
   z-index: 0;
-  background:
-    radial-gradient(42% 30% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 70%),
-    radial-gradient(30% 24% at 12% 10%, rgba(255, 255, 255, 0.035), transparent 70%),
-    radial-gradient(32% 26% at 88% 8%, rgba(255, 255, 255, 0.03), transparent 70%);
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: center right;
 }
-.gate-glow {
-  z-index: 0;
-  background: radial-gradient(38% 30% at 50% 12%, rgba(255, 255, 255, 0.05), transparent 72%);
+.circuitry-hero {
+  opacity: .6;
+  -webkit-mask-image:
+    linear-gradient(90deg, rgba(0,0,0,.16) 0%, rgba(0,0,0,.42) 42%, #000 78%),
+    linear-gradient(180deg, #000 0%, #000 72%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(90deg, rgba(0,0,0,.16) 0%, rgba(0,0,0,.42) 42%, #000 78%),
+    linear-gradient(180deg, #000 0%, #000 72%, transparent 100%);
+  mask-composite: intersect;
+}
+.circuitry-soft {
+  opacity: .42;
+  background-position: center;
+  -webkit-mask-image:
+    linear-gradient(90deg, #000 0%, rgba(0,0,0,.22) 30%, rgba(0,0,0,.22) 70%, #000 100%),
+    linear-gradient(180deg, transparent 0%, #000 22%, #000 78%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(90deg, #000 0%, rgba(0,0,0,.22) 30%, rgba(0,0,0,.22) 70%, #000 100%),
+    linear-gradient(180deg, transparent 0%, #000 22%, #000 78%, transparent 100%);
+  mask-composite: intersect;
+}
+.circuitry-footer {
+  opacity: .34;
+  background-position: center bottom;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, rgba(0,0,0,.45) 45%, #000 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, rgba(0,0,0,.45) 45%, #000 100%);
+}
+.circuitry-gate {
+  opacity: .48;
+  background-position: center;
+  -webkit-mask-image:
+    linear-gradient(90deg, #000 0%, rgba(0,0,0,.18) 32%, rgba(0,0,0,.18) 68%, #000 100%),
+    linear-gradient(180deg, #000 0%, rgba(0,0,0,.55) 55%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(90deg, #000 0%, rgba(0,0,0,.18) 32%, rgba(0,0,0,.18) 68%, #000 100%),
+    linear-gradient(180deg, #000 0%, rgba(0,0,0,.55) 55%, transparent 100%);
+  mask-composite: intersect;
+}
+@media (max-width: 640px) {
+  /* On a phone the text column is the whole width: keep traces present at
+     the edges but well under the headline and buttons. */
+  .circuitry-hero { opacity: .42; background-position: 72% center; }
+  .circuitry-soft { opacity: .3; }
+  .circuitry-gate { opacity: .34; }
 }
 
 .text-shine {
@@ -249,63 +312,12 @@ main { display: block; padding-top: 64px; }
 .section-pad { padding-block: clamp(3.5rem, 8vw, 6.5rem); }
 
 /* ---- Ambient motion loops: continuous, quiet, monochrome ---- */
-@keyframes pluco-aurora-a {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: .85; }
-  50% { transform: translate3d(7%, 5%, 0) scale(1.18); opacity: 1; }
-}
-@keyframes pluco-aurora-b {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1.05); opacity: .8; }
-  50% { transform: translate3d(-8%, 6%, 0) scale(.9); opacity: 1; }
-}
 @keyframes pluco-spin { to { transform: rotate(360deg); } }
 @keyframes pluco-marquee { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
 @keyframes pluco-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -5px; } }
 @keyframes pluco-drift { from { background-position: 0 0; } to { background-position: 24px 24px; } }
 @keyframes pluco-sheen { 0% { transform: translateX(-130%) skewX(-18deg); } 55%, 100% { transform: translateX(260%) skewX(-18deg); } }
 @keyframes pluco-halo { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, .22); } 50% { box-shadow: 0 0 0 7px rgba(255, 255, 255, 0); } }
-
-/* Drifting aurora: a faint top glow only. Fixed pixel heights (never a
-   percentage of the tall hero section) and low alpha so it can never form
-   a pale oval over the headline or buttons, on mobile or desktop. */
-.hero-aurora { background: none; }
-.hero-aurora::before,
-.hero-aurora::after {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-  will-change: transform, opacity;
-  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.07), transparent 72%);
-}
-.hero-aurora::before {
-  left: 8%; top: -300px; width: min(760px, 84%); height: 440px;
-  animation: pluco-aurora-a 18s ease-in-out infinite;
-}
-.hero-aurora::after {
-  right: 4%; top: -240px; width: min(520px, 64%); height: 360px;
-  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.045), transparent 72%);
-  animation: pluco-aurora-b 23s ease-in-out infinite;
-}
-@media (max-width: 640px) {
-  .hero-aurora::before { left: 0; top: -260px; width: 100%; height: 360px; opacity: .7; }
-  .hero-aurora::after { display: none; }
-}
-
-/* Slow orbit ring behind the hero headline. */
-.hero-ring {
-  position: absolute;
-  left: 50%;
-  top: 46%;
-  width: min(840px, 128vw);
-  aspect-ratio: 1;
-  translate: -50% -50%;
-  border-radius: 9999px;
-  opacity: .55;
-  background: conic-gradient(from 0deg, transparent 0deg, rgba(255, 255, 255, .42) 58deg, transparent 128deg, rgba(255, 255, 255, .20) 214deg, transparent 300deg);
-  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
-  mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
-  animation: pluco-spin 44s linear infinite;
-  pointer-events: none;
-}
 
 /* Dotted grid drifts diagonally. */
 .grid-drift { animation: pluco-drift 14s linear infinite; }
@@ -339,11 +351,11 @@ main { display: block; padding-top: 64px; }
 }
 .marquee-item::before {
   content: "";
-  width: 4px;
-  height: 4px;
-  border-radius: 9999px;
+  width: 5px;
+  height: 5px;
   background: var(--paper);
   opacity: .7;
+  rotate: 45deg;
   animation: pluco-live 2.4s ease-in-out infinite;
 }
 
@@ -364,9 +376,6 @@ main { display: block; padding-top: 64px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero-aurora::before,
-  .hero-aurora::after,
-  .hero-ring,
   .grid-drift,
   .marquee-track,
   .marquee-item::before,

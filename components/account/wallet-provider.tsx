@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   accountList,
@@ -13,13 +14,15 @@ import {
   type WalletOption,
 } from "@/lib/injected-wallet";
 import { loadChainConfig } from "@/lib/chain-config";
-import {
-  embeddedAddress,
-  embeddedProvider,
-  isEmbeddedDetached,
-  lockEmbedded,
-  setEmbeddedDetached,
-} from "@/lib/wallet/embedded-provider";
+import type { PrivyControls, PrivyLoginMethod, PrivySession } from "@/components/account/privy-bridge";
+import type { WalletAppId } from "@/lib/wallet-apps";
+import { WalletConnectModal } from "@/components/account/walletconnect-modal";
+
+// Privy loads only when a public App ID is configured; it renders no UI itself
+// here (the login modal is Privy's), so children stay outside and never remount.
+const PrivyBridge = dynamic(() => import("@/components/account/privy-bridge"), { ssr: false });
+
+export type EmailWalletStatus = "loading" | "setup" | "ready";
 
 type WalletState = {
   account: string | null;
@@ -30,15 +33,18 @@ type WalletState = {
   onBase: boolean;
   options: WalletOption[];
   activeName: string | null;
+  emailWallet: EmailWalletStatus;
   connect: (id?: string) => Promise<void>;
   disconnect: () => void;
   switchToBase: () => Promise<void>;
   switchChain: (chainId: number) => Promise<void>;
 };
 
+type SelectedWallet = WalletOption & { disconnectSdk?: () => Promise<void> };
+
 const WalletContext = createContext<WalletState | null>(null);
-const EMBEDDED_OPTION: WalletOption = { id: "embedded", name: "Device wallet", rdns: "pluco-embedded", provider: embeddedProvider };
 const STORAGE_KEY = "pluco.injected-wallet";
+const SDK_IDS: WalletAppId[] = ["coinbase", "metamask", "walletconnect"];
 
 function storedWallet(): string | null {
   try { return window.localStorage.getItem(STORAGE_KEY); } catch { return null; }
@@ -53,10 +59,6 @@ function storeWallet(rdns: string | null) {
   }
 }
 
-function legacyHostedSession(): boolean {
-  try { return window.localStorage.getItem("vectolith.wallet.name") === "WalletConnect / more wallets"; } catch { return false; }
-}
-
 function clearLegacySession() {
   try {
     window.localStorage.removeItem("vectolith.wallet");
@@ -66,76 +68,94 @@ function clearLegacySession() {
   }
 }
 
+function connectError(error: unknown, fallback: string): string {
+  const code = (error as { code?: number } | null)?.code;
+  if (code === 4001) return "Wallet connection cancelled.";
+  const message = error instanceof Error ? error.message : "";
+  if (/reject|denied|cancel/i.test(message)) return "Wallet connection cancelled.";
+  return message || fallback;
+}
+
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [options, setOptions] = useState<WalletOption[]>([]);
-  const [selected, setSelected] = useState<WalletOption | null>(null);
+  const [selected, setSelected] = useState<SelectedWallet | null>(null);
   const [account, setAccount] = useState<string | null>(null);
   const [chainId, setChainId] = useState<number | null>(null);
-      const [connecting, setConnecting] = useState(false);
-      const [embeddedAvailable, setEmbeddedAvailable] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [wcUri, setWcUri] = useState<string | null>(null);
+  const wcAbort = useRef<(() => void) | null>(null);
+  const [privyAppId, setPrivyAppId] = useState<string | null>(
+    process.env.NEXT_PUBLIC_PRIVY_APP_ID || null,
+  );
   const generation = useRef(0);
   const restoreAttempts = useRef(new Set<InjectedProvider>());
+  const walletConnectProjectId = useRef("");
+  const privyControls = useRef<PrivyControls | null>(null);
+  const privySession = useRef<PrivySession | null>(null);
+  const pendingPrivy = useRef(false);
+  const intentionalDisconnect = useRef(false);
+  const selectedRef = useRef<SelectedWallet | null>(null);
+  useEffect(() => { selectedRef.current = selected; }, [selected]);
 
+  // Public config: WalletConnect project id + Privy App ID (both public).
   useEffect(() => {
-    const saved = storedWallet();
-    if (saved !== "hosted" && (saved || !legacyHostedSession())) return;
-    const currentGeneration = generation.current;
     let live = true;
-    let unsubscribe: (() => void) | undefined;
-    void loadChainConfig().then(async ({ reownProjectId }) => {
-      if (!live || generation.current !== currentGeneration) return;
-      const { getHostedWallet, hostedSession } = await import("@/lib/reown");
-      const app = getHostedWallet(reownProjectId);
-      const restore = () => {
-        const session = hostedSession(app);
-        if (!session || !live || generation.current !== currentGeneration) return;
-        void readChainId(session.provider).then((chain) => {
-          if (!live || generation.current !== currentGeneration) return;
-          setSelected({ id: "hosted", name: "WalletConnect / hosted wallet", rdns: "hosted", provider: session.provider });
-          setAccount(session.address);
-          setChainId(chain);
-          storeWallet("hosted");
-          clearLegacySession();
-        }).catch((error: unknown) => {
-          if (live && generation.current === currentGeneration) setError(error instanceof Error ? error.message : "Could not restore the hosted wallet.");
-        });
-      };
-      unsubscribe = app.subscribeAccount(restore, "eip155");
-      restore();
-    }).catch((error: unknown) => {
-      if (live) setError(error instanceof Error ? error.message : "Could not restore the hosted wallet.");
+    void loadChainConfig().then((config) => {
+      if (!live) return;
+      walletConnectProjectId.current = config.walletConnectProjectId;
+      setPrivyAppId(config.privyAppId || "");
+    }).catch(() => {
+      if (live) setPrivyAppId((current) => current ?? "");
     });
-    return () => {
-      live = false;
-      unsubscribe?.();
-    };
+    return () => { live = false; };
   }, []);
 
-      // The device wallet (created in /wallet) connects like any other wallet.
-      useEffect(() => {
-        function syncEmbedded() {
-          const address = embeddedAddress();
-          setEmbeddedAvailable(Boolean(address));
-          if (!address) return;
-          if (storedWallet()) return;
-          if (isEmbeddedDetached()) return;
-          setSelected((current) => current ?? EMBEDDED_OPTION);
-          setAccount((current) => current ?? address);
-          setChainId((current) => current ?? BASE_CHAIN_ID);
-        }
-        syncEmbedded();
-        window.addEventListener("pluco-wallet-changed", syncEmbedded);
-        window.addEventListener("storage", syncEmbedded);
-        return () => {
-          window.removeEventListener("pluco-wallet-changed", syncEmbedded);
-          window.removeEventListener("storage", syncEmbedded);
-        };
-      }, []);
+  const selectSession = useCallback((wallet: SelectedWallet, address: string, chain: number) => {
+    setSelected(wallet);
+    setAccount(address);
+    setChainId(chain);
+    storeWallet(wallet.rdns);
+    clearLegacySession();
+    setConnecting(false);
+    setError(null);
+  }, []);
 
-      useEffect(() => {
-        const activeGeneration = generation;
-        function announce(event: Event) {
+  // Restore a direct SDK session (Coinbase / MetaMask / WalletConnect) without prompting.
+  useEffect(() => {
+    const saved = storedWallet();
+    if (saved === "hosted") {
+      // The old aggregator session cannot be restored; the user reconnects once.
+      storeWallet(null);
+      clearLegacySession();
+      return;
+    }
+    if (!saved || !SDK_IDS.includes(saved as WalletAppId)) return;
+    const currentGeneration = generation.current;
+    let live = true;
+    void (async () => {
+      try {
+        const config = await loadChainConfig();
+        const { connectWalletApp } = await import("@/lib/wallet-apps");
+        const session = await connectWalletApp(saved as WalletAppId, config.walletConnectProjectId, true);
+        if (!live || !session || generation.current !== currentGeneration || selectedRef.current) return;
+        selectSession(
+          { id: session.id, name: session.name, rdns: session.rdns, provider: session.provider, disconnectSdk: session.disconnect },
+          session.address,
+          session.chainId,
+        );
+      } catch {
+        // A stale SDK session simply stays disconnected; connecting again is one tap.
+      }
+    })();
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Injected EIP-6963 wallet discovery.
+  useEffect(() => {
+    const activeGeneration = generation;
+    function announce(event: Event) {
       const wallet = announcedWallet((event as CustomEvent<unknown>).detail);
       if (!wallet) return;
       setOptions((current) => {
@@ -159,6 +179,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  // Restore an injected wallet session without prompting.
   useEffect(() => {
     if (selected) return;
     const saved = storedWallet();
@@ -176,39 +197,37 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         const session = await connectInjected(wallet.provider, true);
         if (!session) return;
         if (generation.current !== currentGeneration) return;
-        setSelected(wallet);
-        setAccount(session.account);
-        setChainId(session.chainId);
-        storeWallet(wallet.rdns);
+        selectSession(wallet, session.account, session.chainId);
       } catch (error) {
         if (generation.current === currentGeneration) {
           setError(error instanceof Error ? error.message : "Could not restore the wallet connection.");
         }
       }
     })();
-  }, [options, selected]);
+  }, [options, selected, selectSession]);
 
-      const disconnect = useCallback(() => {
-        generation.current++;
-        storeWallet(null);
-        if (selected?.rdns === "pluco-embedded") {
-          setEmbeddedDetached(true);
-          lockEmbedded();
-        }
+  const disconnect = useCallback(() => {
+    generation.current++;
+    intentionalDisconnect.current = true;
+    pendingPrivy.current = false;
+    storeWallet(null);
     clearLegacySession();
-    if (selected?.rdns === "hosted") {
-      void loadChainConfig().then(async ({ reownProjectId }) => {
-        const { getHostedWallet } = await import("@/lib/reown");
-        await getHostedWallet(reownProjectId).disconnect("eip155");
-      }).catch((error: unknown) => setError(error instanceof Error ? error.message : "Could not disconnect the hosted wallet."));
+    const current = selectedRef.current;
+    if (current?.rdns === "privy") {
+      void privyControls.current?.logout().catch((error: unknown) =>
+        setError(error instanceof Error ? error.message : "Could not sign out of the email wallet."));
+    } else if (current?.disconnectSdk) {
+      void current.disconnectSdk().catch((error: unknown) =>
+        setError(error instanceof Error ? error.message : "Could not disconnect the wallet."));
     }
     setSelected(null);
     setAccount(null);
     setChainId(null);
     setConnecting(false);
     setError(null);
-  }, [selected]);
+  }, []);
 
+  // Provider events for the selected wallet, whichever SDK supplied it.
   useEffect(() => {
     if (!selected) return;
     const wallet = selected.provider;
@@ -231,55 +250,112 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       setChainId(Number(BigInt(value)));
     }
     function providerDisconnected() {
+      if (intentionalDisconnect.current) return;
       disconnect();
       setError("The wallet disconnected. Reconnect to continue.");
     }
+    intentionalDisconnect.current = false;
     return subscribeInjected(wallet, { accounts: accountsChanged, chain: chainChanged, disconnect: providerDisconnected });
   }, [selected, disconnect]);
 
-      const connect = useCallback(async (id?: string) => {
-        if (id === "embedded") {
-          setEmbeddedDetached(false);
-          const address = embeddedAddress();
-          if (!address) {
-            setError("No wallet on this device yet. Create one in Wallets first.");
-            return;
-          }
-          generation.current++;
-          setError(null);
-          setSelected(EMBEDDED_OPTION);
-          setAccount(address);
-          setChainId(BASE_CHAIN_ID);
-          return;
-        }
-        if (id === "hosted" || (!id && options.length === 0)) {
+  const onPrivyControls = useCallback((controls: PrivyControls | null) => {
+    privyControls.current = controls;
+  }, []);
+
+  const onPrivySession = useCallback((session: PrivySession | null) => {
+    privySession.current = session;
+    if (!session) {
+      if (selectedRef.current?.rdns === "privy") {
+        setSelected(null);
+        setAccount(null);
+        setChainId(null);
+        storeWallet(null);
+      }
+      return;
+    }
+    if (pendingPrivy.current || storedWallet() === "privy") {
+      pendingPrivy.current = false;
+      selectSession(
+        { id: "privy", name: "Email wallet", rdns: "privy", provider: session.provider },
+        session.address,
+        session.chainId,
+      );
+    }
+  }, [selectSession]);
+
+  const onPrivyLoginError = useCallback((message: string) => {
+    if (!pendingPrivy.current) return;
+    pendingPrivy.current = false;
+    setConnecting(false);
+    setError(message);
+  }, []);
+
+  const connect = useCallback(async (id?: string) => {
+    const target = id ?? (privyAppId ? "privy" : "walletconnect");
+
+    if (target === "privy" || target.startsWith("privy:")) {
+      const method = (target.split(":")[1] || "email") as PrivyLoginMethod;
+      if (!privyAppId) {
+        setError("Email wallet is not set up yet. Connect a wallet app below.");
+        return;
+      }
+      const session = privySession.current;
+      if (session) {
+        generation.current++;
+        selectSession(
+          { id: "privy", name: "Email wallet", rdns: "privy", provider: session.provider },
+          session.address,
+          session.chainId,
+        );
+        return;
+      }
+      if (!privyControls.current?.ready) {
+        setError("Email wallet is still loading. Try again in a moment.");
+        return;
+      }
+      pendingPrivy.current = true;
+      setConnecting(true);
+      setError(null);
+      privyControls.current.login(method);
+      return;
+    }
+
+    if (SDK_IDS.includes(target as WalletAppId)) {
       const currentGeneration = ++generation.current;
       setConnecting(true);
       setError(null);
       try {
-        const { reownProjectId } = await loadChainConfig();
-        const { connectHostedWallet } = await import("@/lib/reown");
-        const session = await connectHostedWallet(reownProjectId);
-        const chain = await readChainId(session.provider);
+        const config = await loadChainConfig();
+        walletConnectProjectId.current = config.walletConnectProjectId;
+        const { connectWalletApp } = await import("@/lib/wallet-apps");
+        const session = await connectWalletApp(
+          target as WalletAppId,
+          config.walletConnectProjectId,
+          false,
+          (uri, abort) => { wcAbort.current = abort; setWcUri(uri); },
+        );
+        if (!session) throw new Error("The wallet did not provide an account.");
         if (generation.current !== currentGeneration) return;
-        setSelected({ id: "hosted", name: "WalletConnect / hosted wallet", rdns: "hosted", provider: session.provider });
-        setAccount(session.address);
-        setChainId(chain);
-        storeWallet("hosted");
-        clearLegacySession();
+        selectSession(
+          { id: session.id, name: session.name, rdns: session.rdns, provider: session.provider, disconnectSdk: session.disconnect },
+          session.address,
+          session.chainId,
+        );
       } catch (error) {
         if (generation.current === currentGeneration) {
-          const code = (error as { code?: number } | null)?.code;
-          setError(code === 4001 ? "Wallet connection cancelled." : error instanceof Error ? error.message : "Could not connect the hosted wallet.");
+          setError(connectError(error, "Could not connect the wallet."));
         }
       } finally {
+        setWcUri(null);
+        wcAbort.current = null;
         if (generation.current === currentGeneration) setConnecting(false);
       }
       return;
     }
-    const wallet = id ? options.find((item) => item.id === id) : options.length === 1 ? options[0] : undefined;
+
+    const wallet = options.find((item) => item.id === target);
     if (!wallet) {
-      setError(options.length ? "Choose a wallet from the connect menu." : "No browser wallet found. Install one or open this site in your wallet's browser.");
+      setError("Choose a wallet from the connect menu.");
       return;
     }
     const currentGeneration = ++generation.current;
@@ -289,20 +365,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const session = await connectInjected(wallet.provider);
       if (!session) throw new Error("The wallet did not provide an account.");
       if (generation.current !== currentGeneration) return;
-      setSelected(wallet);
-      setAccount(session.account);
-      setChainId(session.chainId);
-      storeWallet(wallet.rdns);
-      clearLegacySession();
+      selectSession(wallet, session.account, session.chainId);
     } catch (error) {
       if (generation.current === currentGeneration) {
-        const code = (error as { code?: number } | null)?.code;
-        setError(code === 4001 ? "Wallet connection cancelled." : error instanceof Error ? error.message : "Could not connect the wallet.");
+        setError(connectError(error, "Could not connect the wallet."));
       }
     } finally {
       if (generation.current === currentGeneration) setConnecting(false);
     }
-  }, [options]);
+  }, [options, privyAppId, selectSession]);
 
   const switchChain = useCallback(async (target: number) => {
     if (target !== BASE_CHAIN_ID) throw new Error("Only Base mainnet is supported.");
@@ -322,15 +393,44 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, [selected]);
 
   const switchToBase = useCallback(() => switchChain(BASE_CHAIN_ID), [switchChain]);
+  const emailWallet: EmailWalletStatus = privyAppId === null ? "loading" : privyAppId ? "ready" : "setup";
   const value = useMemo<WalletState>(() => ({
-    account, provider: selected?.provider ?? null, chainId, connecting, error,
-        onBase: chainId === BASE_CHAIN_ID,
-        options: embeddedAvailable ? [EMBEDDED_OPTION, ...options] : options,
-        activeName: selected?.name ?? null,
-        connect, disconnect, switchToBase, switchChain,
-      }), [account, selected, chainId, connecting, error, options, embeddedAvailable, connect, disconnect, switchToBase, switchChain]);
+    account,
+    provider: selected?.provider ?? null,
+    chainId,
+    connecting,
+    error,
+    onBase: chainId === BASE_CHAIN_ID,
+    options,
+    activeName: selected?.name ?? null,
+    emailWallet,
+    connect,
+    disconnect,
+    switchToBase,
+    switchChain,
+  }), [account, selected, chainId, connecting, error, options, emailWallet, connect, disconnect, switchToBase, switchChain]);
 
-  return <WalletContext.Provider value={value}>{children}</WalletContext.Provider>;
+  return (
+    <WalletContext.Provider value={value}>
+      {privyAppId ? (
+        <PrivyBridge
+          appId={privyAppId}
+          onControls={onPrivyControls}
+          onSession={onPrivySession}
+          onLoginError={onPrivyLoginError}
+        >
+          {null}
+        </PrivyBridge>
+      ) : null}
+      {children}
+      {wcUri ? (
+        <WalletConnectModal
+          uri={wcUri}
+          onCancel={() => { wcAbort.current?.(); setWcUri(null); }}
+        />
+      ) : null}
+    </WalletContext.Provider>
+  );
 }
 
 export function useWallet() {

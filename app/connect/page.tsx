@@ -11,16 +11,17 @@ export default function ConnectPage() {
       <PageHero
         eyebrow="Wallet access"
         title="Your wallet. Your collection."
-        body="Connect an existing wallet, import it securely through its own wallet app, and fund it with ETH on Base to collect NFTs."
+        body="Continue with email and a self-custodial wallet is created for you, synced across devices — or connect Coinbase Wallet, MetaMask, or any wallet app."
       />
       <section className="wrap grid gap-12 py-12 lg:grid-cols-[1.15fr_0.85fr]">
         <WalletHub />
         <div>
           <div className="border-t border-line">
             {[
-              ["Connect an existing wallet", "Use an installed browser wallet or WalletConnect to pair a wallet already on your phone."],
+              ["Continue with email, Google, Apple or passkey", "Sign-up creates your wallet automatically. The same wallet syncs across your devices, like OpenSea."],
+              ["Or connect a wallet app", "Coinbase Wallet and MetaMask connect directly; WalletConnect pairs Bitget, Trust, Rainbow and other wallet apps."],
               ["Import safely", "If you have a recovery phrase or private key, import it inside your wallet app. PLUCO never receives or stores it."],
-              ["Fund with ETH", "Use the wallet panel's Buy/on-ramp option when available, or send ETH to your connected address on Base."],
+              ["Fund with ETH", "Send ETH on Base to your wallet address, or use the Buy feature inside your wallet app."],
               ["Collect on Base", "PLUCO purchases and seller payments settle on Base. Check the network and transaction details in your wallet before approving."],
             ].map(([title, body], index) => (
               <div key={title} className="grid grid-cols-[36px_1fr] gap-4 border-b border-line py-5">

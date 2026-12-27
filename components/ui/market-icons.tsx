@@ -40,6 +40,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { Circuitry } from "@/components/ui/circuitry";
 
 export type { LucideIcon };
 
@@ -148,12 +149,15 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-col items-center text-center", className)}>
-      <span className="grid h-11 w-11 place-items-center rounded-full border border-line bg-surface text-mute">
-        <Icon size={18} aria-hidden="true" />
-      </span>
-      {title ? <h2 className="mt-4 text-[18px]">{title}</h2> : null}
-      {children}
+    <div className={cn("relative overflow-hidden text-center", className)}>
+      <Circuitry variant="soft" />
+      <div className="relative z-10 flex flex-col items-center">
+        <span className="grid h-11 w-11 place-items-center rounded-full border border-line bg-surface text-mute">
+          <Icon size={18} aria-hidden="true" />
+        </span>
+        {title ? <h2 className="mt-4 text-[18px]">{title}</h2> : null}
+        {children}
+      </div>
     </div>
   );
 }

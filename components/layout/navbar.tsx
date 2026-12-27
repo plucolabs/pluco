@@ -27,7 +27,6 @@ import {
 import { Logo } from "@/components/layout/logo";
 import { WalletButton } from "../account/wallet-button";
 import { WalletAvatar } from "../account/wallet-avatar";
-import { loadWallet } from "@/lib/wallet/embedded-wallet";
 import { useWallet } from "../account/wallet-provider";
 
 const primary = [
@@ -59,23 +58,11 @@ export function Navbar() {
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [embedded, setEmbedded] = useState<string | null>(null);
   const { account } = useWallet();
   const router = useRouter();
   const pathname = usePathname();
 
-  useEffect(() => {
-    const read = () => setEmbedded(loadWallet()?.address ?? null);
-    read();
-    window.addEventListener("storage", read);
-    window.addEventListener("focus", read);
-    return () => {
-      window.removeEventListener("storage", read);
-      window.removeEventListener("focus", read);
-    };
-  }, [open]);
-
-  const address = account ?? embedded;
+  const address = account;
 
   function search(event: React.FormEvent) {
     event.preventDefault();

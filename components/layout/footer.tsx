@@ -7,6 +7,7 @@ import {
   Plus,
   Trophy,
 } from "lucide-react";
+import { Circuitry } from "@/components/ui/circuitry";
 
 const LINKS = [
   { label: "Explore", href: "/explore", icon: Compass },
@@ -19,8 +20,9 @@ const LINKS = [
 
 export function Footer() {
   return (
-    <footer className="mt-auto border-t border-line">
-      <div className="wrap flex flex-col items-center justify-center gap-3 py-5 text-center text-[11px] text-faint">
+    <footer className="relative mt-auto overflow-hidden border-t border-line">
+      <Circuitry variant="footer" />
+      <div className="wrap relative z-10 flex flex-col items-center justify-center gap-3 py-5 text-center text-[11px] text-faint">
         <nav aria-label="Footer" className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
           {LINKS.map(({ label, href, icon: Icon }) => (
             <Link

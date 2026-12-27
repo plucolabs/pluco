@@ -1,0 +1,98 @@
+"use client";
+
+/**
+ * pluco's own WalletConnect pairing modal: QR code for scanning with a wallet
+ * app on another device, a deeplink for wallet apps on this device, and a
+ * copyable pairing link. Rendered by WalletProvider while pairing.
+ */
+
+import { useEffect, useState } from "react";
+import { Copy, Check, X } from "lucide-react";
+import { WalletConnectIcon } from "@/components/ui/brand-icons";
+
+export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: () => void }) {
+  const [qrPath, setQrPath] = useState<string | null>(null);
+  const [qrSize, setQrSize] = useState(0);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void import("qr").then(({ default: encodeQR }) => {
+      if (!live) return;
+      const raw = encodeQR(uri, "raw") as boolean[][];
+      const quiet = 2;
+      let path = "";
+      raw.forEach((row, y) => {
+        row.forEach((cell, x) => {
+          if (cell) path += "M" + (x + quiet) + " " + (y + quiet) + "h1v1h-1z";
+        });
+      });
+      setQrSize(raw.length + quiet * 2);
+      setQrPath(path);
+    }).catch(() => {
+      if (live) setQrPath(null);
+    });
+    return () => { live = false; };
+  }, [uri]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(uri);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Connect with WalletConnect"
+      className="fixed inset-0 z-[80] grid place-items-center bg-black/70 p-4"
+      onClick={onCancel}
+    >
+      <div
+        className="w-full max-w-[340px] rounded-2xl border border-line-strong bg-ink p-5 text-center"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <span className="inline-flex items-center gap-2 text-[13px] font-medium text-paper">
+            <WalletConnectIcon size={18} /> WalletConnect
+          </span>
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label="Cancel WalletConnect pairing"
+            className="focus-ring grid h-8 w-8 place-items-center rounded-full text-mute hover:bg-paper/[.06] hover:text-paper"
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        </div>
+        <p className="mt-3 text-[12px] leading-5 text-mute">
+          Scan with Bitget, Trust, Rainbow or another wallet app, or open it on this device.
+        </p>
+        <div className="mx-auto mt-4 grid h-[220px] w-[220px] place-items-center bg-white p-2">
+          {qrPath ? (
+            <svg viewBox={"0 0 " + qrSize + " " + qrSize} className="h-full w-full" role="img" aria-label="WalletConnect pairing QR code">
+              <path d={qrPath} fill="#000" />
+            </svg>
+          ) : (
+            <p className="px-4 text-[12px] text-black">Preparing QR code…</p>
+          )}
+        </div>
+        <a href={uri} className="btn mt-4 flex h-11 w-full items-center justify-center text-[13px]">
+          Open in wallet app
+        </a>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className="btn-secondary mt-2 flex h-11 w-full items-center justify-center gap-2 text-[13px]"
+        >
+          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          {copied ? "Pairing link copied" : "Copy pairing link"}
+        </button>
+      </div>
+    </div>
+  );
+}

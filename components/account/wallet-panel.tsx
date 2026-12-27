@@ -344,7 +344,7 @@ export function WalletPanel() {
           <Wallet size={18} aria-hidden="true" />
         </span>
         <p className="mt-3 text-[13px] leading-6 text-body">
-          No wallet on this device yet. Create or restore one below to see balances, receive and send.
+          No legacy device wallet on this device. Continue with email from Connect for a new wallet, or restore a legacy seed phrase below to recover funds.
         </p>
       </div>
     );

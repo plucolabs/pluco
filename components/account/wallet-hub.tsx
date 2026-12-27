@@ -5,13 +5,12 @@ import { ArrowDownToLine, Copy, ExternalLink, Loader2, LogOut, RefreshCw, Triang
 import { BaseIcon } from "@/components/ui/brand-icons";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet } from "@/components/account/wallet-provider";
-import { formatEth, loadChainConfig } from "@/lib/chain-config";
+import { formatEth } from "@/lib/chain-config";
 
 export function WalletHub() {
   const { account, provider, onBase, connecting, options, error, connect, switchToBase, disconnect } = useWallet();
   const [balance, setBalance] = useState<string | null>(null);
   const [balanceError, setBalanceError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const refreshBalance = useCallback(async () => {
@@ -32,20 +31,14 @@ export function WalletHub() {
   useEffect(() => { queueMicrotask(() => void refreshBalance()); }, [refreshBalance]);
 
   async function openFunding() {
-    setBusy(true);
-    setNotice(null);
-    try {
-      const config = await loadChainConfig();
-      const { openWalletModal } = await import("@/lib/reown");
-      await openWalletModal(config.reownProjectId);
-      setNotice(account
-        ? "In the Reown wallet modal, connect this same wallet if prompted, then choose Buy Crypto and select ETH on Base (8453). Provider availability, payment methods, fees and limits depend on your region."
-        : "Connect your wallet in the Reown modal. Once connected, open its account view, choose Buy Crypto and select ETH on Base (8453).");
-    } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : "Wallet funding is currently unavailable.");
-    } finally {
-      setBusy(false);
+    // No hosted onramp: funding happens in the user's own wallet app or by
+    // sending ETH on Base to the connected address.
+    if (!account) {
+      await connect("privy");
+      return;
     }
+    await copyAddress();
+    setNotice("Address copied. Send ETH on Base to it, or use the Buy feature inside your wallet app. PLUCO does not sell crypto.");
   }
 
   async function copyAddress() {
@@ -107,20 +100,20 @@ export function WalletHub() {
             <div className="grid h-10 w-10 place-items-center rounded-full bg-surface-2"><Wallet size={18} /></div>
             <div>
               <p className="text-[14px] font-medium text-paper">Connect an existing wallet</p>
-              <p className="mt-1 text-[12px] text-mute">Use a browser wallet or pair a mobile wallet with WalletConnect.</p>
+              <p className="mt-1 text-[12px] text-mute">Continue with email and a wallet is created for you, or connect a wallet app you already use.</p>
             </div>
           </div>
           <div className="mt-4">
             <WalletButtons />
-            {options.length === 0 && !connecting && <p className="mt-3 text-[11px] leading-5 text-faint">If your wallet is not installed in this browser, choose WalletConnect to pair it from your phone.</p>}
+            {options.length === 0 && !connecting && <p className="mt-3 text-[11px] leading-5 text-faint">On your phone, Coinbase Wallet, MetaMask and WalletConnect open your wallet app to approve.</p>}
           </div>
         </div>
       )}
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
-        <button type="button" onClick={() => void openFunding()} disabled={busy} className="btn h-12 w-full">
-          {busy ? <Loader2 size={15} className="animate-spin" /> : <ArrowDownToLine size={15} />}
-          Fund wallet / Buy ETH
+        <button type="button" onClick={() => void openFunding()} disabled={connecting} className="btn h-12 w-full">
+          {connecting ? <Loader2 size={15} className="animate-spin" /> : <ArrowDownToLine size={15} />}
+          {account ? "Copy address to fund" : "Continue with email"}
         </button>
         {account && !onBase ? (
           <button type="button" onClick={() => void switchToBase().catch(() => undefined)} className="btn-secondary h-12 w-full">
@@ -129,9 +122,9 @@ export function WalletHub() {
         ) : account ? (
           <button type="button" onClick={disconnect} className="btn-secondary h-12 w-full"><LogOut size={15} aria-hidden="true" /> Disconnect wallet</button>
         ) : (
-          <button type="button" onClick={() => void connect("hosted")} disabled={connecting} className="btn-secondary h-12 w-full">
+          <button type="button" onClick={() => void connect("walletconnect")} disabled={connecting} className="btn-secondary h-12 w-full">
             {connecting ? <Loader2 size={15} className="animate-spin" /> : <Wallet size={15} />}
-            WalletConnect / email wallet
+            WalletConnect — other wallet apps
           </button>
         )}
       </div>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Circuitry } from "@/components/ui/circuitry";
 import {
   ArrowRight,
   BadgeCheck,
@@ -19,7 +20,7 @@ const steps = [
     n: "01",
     icon: CircleUserRound,
     title: "Create your account",
-    body: "Sign up with an email and password. A wallet is created for your device in seconds — or connect the wallet you already use.",
+    body: "Continue with email and a wallet is created for you in seconds, synced across devices — or connect the wallet you already use.",
   },
   {
     n: "02",
@@ -70,7 +71,7 @@ const features = [
   {
     icon: Wallet,
     title: "A wallet included",
-    body: "No extension required. Email sign-up creates a device wallet you unlock with your passphrase — or bring MetaMask, Coinbase Wallet or any wallet.",
+    body: "No extension required. Continue with email and your wallet is created automatically — or bring MetaMask, Coinbase Wallet or any wallet app.",
   },
 ];
 
@@ -85,7 +86,7 @@ const faqs = [
   },
   {
     q: "Do I need a crypto wallet?",
-    a: "No. Signing up with an email creates a device wallet protected by a passphrase you choose. You can also connect MetaMask, Coinbase Wallet, Rabby or any browser wallet.",
+    a: "No. Continuing with email creates a self-custodial wallet for you, synced across devices. You can also connect MetaMask, Coinbase Wallet, Rabby or any wallet app.",
   },
   {
     q: "How many pieces can one collection hold?",
@@ -208,8 +209,7 @@ export function CreatorFaq() {
 export function CreatorCta() {
   return (
         <section className="relative overflow-hidden border-t border-line">
-          <div className="hero-aurora pointer-events-none absolute inset-0" aria-hidden="true" />
-          <div className="grid-noise grid-drift pointer-events-none absolute inset-0 opacity-20" aria-hidden="true" />
+        <Circuitry variant="soft" />
           <div className="wrap relative z-10 flex flex-col items-center py-20 text-center sm:py-28">
         <p className="eyebrow">Make it yours</p>
         <h2 className="mt-4 max-w-[680px] text-balance text-[34px] leading-[1.04] sm:text-[52px]">

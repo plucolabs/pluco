@@ -14,6 +14,7 @@ import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth } from "@/lib/market/format";
 import { CollectionSummary, MarketItem } from "@/lib/market/types";
 import { EthIcon } from "@/components/ui/eth-icon";
+import { Circuitry } from "@/components/ui/circuitry";
 import { ChangeBadge } from "@/components/market/collection-card";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
@@ -76,7 +77,7 @@ export function FeaturedHero() {
 
   return (
     <section className="relative overflow-hidden border-b border-line">
-      <div className="hero-aurora pointer-events-none absolute inset-0" aria-hidden="true" />
+      <Circuitry variant="hero" />
       <div className="wrap relative z-10 py-10 sm:py-14">
         <div className="max-w-[720px]">
           <p className="rise glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium text-body">
