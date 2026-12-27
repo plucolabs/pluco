@@ -1,0 +1,6 @@
+:HL["/pluco/_next/static/chunks/258vz7kqwv1u9.css","style"]
+:HL["/pluco/_next/static/media/inter_latin_wght_normal-s.p.2gjwc3b6smagq.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/pluco/_next/static/media/space_grotesk_latin_wght_normal-s.p.3xc0mhucnb1ob.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+2:[["children",{"s":"__PAGE__","h":160}]]
+1:[["children",{"s":"docs","h":96,"c":"$Q2"}]]
+0:{"b":"PdtScm2kLvEDu7hHjBw7T","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
