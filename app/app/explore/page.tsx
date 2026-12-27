@@ -43,7 +43,7 @@ export default function AppExplore() {
             return (
               <li key={item.id}>
                 <Link
-                  href={"/items/view/?id=" + encodeURIComponent(item.id)}
+                  href={"/items/" + encodeURIComponent(item.id) + "/"}
                   className="flex items-center gap-3 py-2.5 transition hover:opacity-90"
                 >
                   <span className="num w-6 shrink-0 text-right text-[12px] text-faint">{index + 1}</span>

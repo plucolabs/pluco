@@ -41,7 +41,7 @@ export function ActivityTable({ events, empty }: { events: ActivityEvent[]; empt
                 </span>
               </td>
               <td className="px-4 py-3">
-                <Link href={"/items/view/?id=" + encodeURIComponent(event.itemId)} className="focus-ring group inline-flex items-center gap-1.5 text-[12.5px] text-paper">
+                <Link href={"/items/" + encodeURIComponent(event.itemId) + "/"} className="focus-ring group inline-flex items-center gap-1.5 text-[12.5px] text-paper">
                   <span className="max-w-[220px] truncate">{event.collectionName}</span>
                   <span className="num text-faint">#{event.tokenId}</span>
                   <ArrowUpRight size={11} className="text-faint group-hover:text-paper" />

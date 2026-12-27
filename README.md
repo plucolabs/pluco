@@ -11,7 +11,7 @@ Digital art marketplace on Base. Creators launch collections and mint artwork; c
 
 ## Project layout
 
-- `app/`: Next.js App Router pages, one folder per route (static export to `out/`).
+- `app/`: Next.js App Router pages, one folder per route (server-rendered; deployed to Cloudflare Workers via OpenNext).
 - `components/layout/`: navbar, footer, logo, page hero, mobile bottom nav.
 - `components/marketing/`: landing page sections (hero, marquee, creator pitch, showcase, live listings, protocol stats).
 - `components/market/`: explore, item, collection, activity, profile and rankings views.

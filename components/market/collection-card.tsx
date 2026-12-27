@@ -22,7 +22,7 @@ export function ChangeBadge({ value }: { value: number | null | undefined }) {
 /** One collection as a list row: cover, name and floor on the left; volume and change on the right. */
 export function CollectionCard({ collection }: { collection: CollectionSummary }) {
   const href = collection.address
-    ? "/collections/view/?address=" + collection.address
+    ? "/collections/" + collection.address + "/"
     : "/explore/?q=" + encodeURIComponent(collection.name);
 
   return (

@@ -38,7 +38,7 @@ export default function AppHome() {
             {items.map((item) => (
               <Link
                 key={item.id}
-                href={"/items/view/?id=" + encodeURIComponent(item.id)}
+                href={"/items/" + encodeURIComponent(item.id) + "/"}
                 className="glass overflow-hidden rounded-2xl p-2 text-left transition hover:-translate-y-0.5"
               >
                 <div className="aspect-square overflow-hidden rounded-xl bg-surface-2">

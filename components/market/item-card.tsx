@@ -22,7 +22,7 @@ function accentFor(item: MarketItem): string {
 }
 
 export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selected?: boolean; onSelect?: (id: string) => void }) {
-  const href = "/items/view/?id=" + encodeURIComponent(item.id);
+  const href = "/items/" + encodeURIComponent(item.id) + "/";
 
   return (
     <article

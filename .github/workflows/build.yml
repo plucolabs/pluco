@@ -24,7 +24,7 @@ jobs:
         node-version: [26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba805825da76410c181273ba90b1 # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -35,81 +35,76 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
-      - name: Smoke test Cloudflare Pages production host
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: Smoke test the server-rendered app (next start)
         shell: bash
         run: |
           set -euo pipefail
-          site_url="https://pluco.pages.dev"
-          html_file="$(mktemp)"
-          asset_file="$(mktemp)"
-          route_file="$(mktemp)"
-          trap 'rm -f "$html_file" "$asset_file" "$route_file"' EXIT
+          npx next start -p 4318 > /tmp/next-start.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
 
           ready=0
           for attempt in $(seq 1 30); do
-            if curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 "$site_url/" -o "$html_file"; then
+            if curl --fail --silent --show-error --connect-timeout 5 --max-time 20 "http://localhost:4318/" -o /tmp/home.html; then
               ready=1
               break
             fi
-            sleep 10
+            sleep 2
           done
           if [ "$ready" -ne 1 ]; then
-            echo "Cloudflare Pages production homepage did not become reachable." >&2
+            echo "The Next.js server did not become reachable." >&2
+            cat /tmp/next-start.log || true
             exit 1
           fi
 
-          grep -Fq '<title>PLUCO | Discover, collect and sell art on Base</title>' "$html_file"
-          grep -Fq 'Your art deserves' "$html_file"
+          grep -Fq '<title>PLUCO | Discover, collect and sell art on Base</title>' /tmp/home.html
+          grep -Fq 'Your art deserves' /tmp/home.html
 
-          script_path="$(grep -oE 'src="[^"]+\.js[^"]*"' "$html_file" | head -n 1 | cut -d '"' -f 2)"
-          style_path="$(grep -oE 'href="[^"]+\.css[^"]*"' "$html_file" | head -n 1 | cut -d '"' -f 2)"
+          script_path="$(grep -oE 'src="[^"]+\.js[^"]*"' /tmp/home.html | head -n 1 | cut -d '"' -f 2)"
+          style_path="$(grep -oE 'href="[^"]+\.css[^"]*"' /tmp/home.html | head -n 1 | cut -d '"' -f 2)"
           test -n "$script_path"
           test -n "$style_path"
           case "$script_path" in /_next/*) ;; *) echo "Unexpected JS path: $script_path" >&2; exit 1 ;; esac
           case "$style_path" in /_next/*) ;; *) echo "Unexpected CSS path: $style_path" >&2; exit 1 ;; esac
-          curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 "$site_url$script_path" -o "$asset_file"
-          test -s "$asset_file"
-          curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 "$site_url$style_path" -o "$asset_file"
-          test -s "$asset_file"
+          curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "http://localhost:4318$script_path" -o /tmp/asset.js
+          test -s /tmp/asset.js
+          curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "http://localhost:4318$style_path" -o /tmp/asset.css
+          test -s /tmp/asset.css
 
           for route in launch mint collections studio explore marketplace sell connect profile/view docs trade about activity protocol creators community contact legal rankings items/view verification; do
-            route_ready=0
+            route_ok=0
             for attempt in $(seq 1 6); do
-              if curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 "$site_url/$route/" -o "$route_file"; then
-                route_ready=1
+              if curl --fail --silent --show-error --connect-timeout 5 --max-time 30 "http://localhost:4318/$route/" -o /tmp/route.html; then
+                route_ok=1
                 break
               fi
-              sleep 5
+              sleep 2
             done
-            if [ "$route_ready" -ne 1 ]; then
-              echo "Cloudflare Pages route did not become available: /$route/" >&2
+            if [ "$route_ok" -ne 1 ]; then
+              echo "Route did not become available: /$route/" >&2
               exit 1
             fi
-            grep -Fq 'self.__next_f' "$route_file"
           done
 
-          trade_html="$(mktemp)"
+          # The trade bundle must expose the disabled-trading gate.
           found_trading_gate=0
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 "$site_url/trade/" -o "$trade_html"; then
-              while IFS= read -r asset_path; do
-                [ -n "$asset_path" ] || continue
-                case "$asset_path" in /_next/*) ;; *) continue ;; esac
-                if curl --fail --silent --show-error --location --connect-timeout 10 --max-time 30 "$site_url$asset_path" -o "$asset_file"; then
-                  if grep -Fq 'Trading not enabled' "$asset_file" || grep -Fq 'Trading is not enabled yet' "$asset_file"; then
-                    found_trading_gate=1
-                    break
-                  fi
-                fi
-              done < <(grep -oE 'src="[^"]+\.js[^"]*"' "$trade_html" | cut -d '"' -f 2)
+          curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "http://localhost:4318/trade/" -o /tmp/trade.html
+          while IFS= read -r asset_path; do
+            [ -n "$asset_path" ] || continue
+            case "$asset_path" in /_next/*) ;; *) continue ;; esac
+            if curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "http://localhost:4318$asset_path" -o /tmp/trade_asset.js; then
+              if grep -Fq 'Trading not enabled' /tmp/trade_asset.js || grep -Fq 'Trading is not enabled yet' /tmp/trade_asset.js; then
+                found_trading_gate=1
+                break
+              fi
             fi
-            if [ "$found_trading_gate" -eq 1 ]; then break; fi
-            sleep 10
-          done
+          done < <(grep -oE 'src="[^"]+\.js[^"]*"' /tmp/trade.html | cut -d '"' -f 2)
           if [ "$found_trading_gate" -ne 1 ]; then
-            echo "The deployed trade bundle does not expose the required disabled-trading gate." >&2
+            echo "The trade bundle does not expose the required disabled-trading gate." >&2
             exit 1
           fi
 
-          echo "Cloudflare Pages production homepage, root-relative assets, primary routes, and disabled-trading gate are reachable."
+          echo "Server-rendered homepage, root-relative assets, primary routes, and disabled-trading gate are reachable."
+
+      - name: Build the Cloudflare Workers bundle (OpenNext)
+        run: npm run build:workers

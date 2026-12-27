@@ -6,10 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "build:workers": "opennextjs-cloudflare build",
+    "preview": "opennextjs-cloudflare preview",
+    "deploy:workers": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit --incremental false",
     "test": "node --test tests/*.test.mjs",
-    "deploy": "bash scripts/deploy.sh"
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.1",
@@ -28,6 +31,7 @@
     "tailwind-merge": "^3.7.1"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "^1.21.2",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.0.0",
@@ -35,7 +39,8 @@
     "eslint-config-next": "^16.5.3",
     "postcss": "^8.5.33",
     "tailwindcss": "^4.1.0",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "wrangler": "^4.177.0"
   },
   "overrides": {
     "zod": "^4.6.7",

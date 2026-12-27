@@ -114,7 +114,10 @@ export function saveWallet(stored: StoredWallet): void {
 }
 
 export function loadWallet(): StoredWallet | null {
-  const raw = localStorage.getItem(STORAGE_KEY);
+  // During SSR there is no localStorage; return null so the page renders a
+  // neutral state and hydrates from storage on the client.
+  if (typeof window === "undefined") return null;
+  const raw = window.localStorage.getItem(STORAGE_KEY);
   if (!raw) return null;
   try {
     return JSON.parse(raw) as StoredWallet;

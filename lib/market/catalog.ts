@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * Builds the marketplace catalog from Base mainnet.
  *

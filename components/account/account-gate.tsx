@@ -10,12 +10,22 @@ import { supabaseBrowser } from "@/lib/supabase";
 
 type Mode = "signin" | "signup" | "reset";
 
+type RouteRole = "browse" | "write";
+
 /**
- * Pages anyone can read without an account: the pitch, the creator page and the
- * public information pages. Everything else (the marketplace, minting, the
- * studio, wallets, profiles) requires an account.
+ * Write surfaces: routes that create, publish or manage assets. Only these
+ * require an account. "/profile" also matches /profile/view and
+ * /profile/<address> by prefix.
  */
-const PUBLIC_PATHS = [
+const WRITE_ROUTES = ["/mint", "/sell", "/studio", "/claims", "/wallet", "/profile"];
+
+/**
+ * Browse routes: the marketplace, marketing pages and every read surface.
+ * Prefixes cover their children — "/items" matches /items/view and /items/<id>,
+ * "/collections" matches /collections/aeryn and /collections/view, and "/app"
+ * matches the in-app pages.
+ */
+const BROWSE_ROUTES = [
   "/",
   "/about",
   "/brand",
@@ -26,13 +36,35 @@ const PUBLIC_PATHS = [
   "/legal",
   "/protocol",
   "/verification",
+  "/explore",
+  "/marketplace",
+  "/collections",
+  "/items",
+  "/activity",
+  "/rankings",
+  "/trade",
+  "/connect",
+  "/launch",
+  "/app",
 ];
 
-function isPublicPath(pathname: string | null): boolean {
-  if (!pathname) return false;
+/** Segment-aware match: "/items" matches "/items/<id>" but never "/itemsfoo". */
+function matchesRoute(path: string, route: string): boolean {
+  return path === route || path.startsWith(route + "/");
+}
+
+/**
+ * Role of a route for account gating. Browsing the market is public; only the
+ * write surfaces (mint, sell, studio, claims, wallet, profile) require a
+ * signed-in account. Anything unlisted defaults to browse so read pages stay
+ * public, while write routes must be added to WRITE_ROUTES explicitly.
+ */
+function routeRole(pathname: string | null): RouteRole {
+  if (!pathname) return "browse";
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (PUBLIC_PATHS.includes(path)) return true;
-  return path === "/collections/aeryn";
+  if (WRITE_ROUTES.some((route) => matchesRoute(path, route))) return "write";
+  if (BROWSE_ROUTES.some((route) => matchesRoute(path, route))) return "browse";
+  return "browse";
 }
 
 /** Supabase's raw "Invalid login credentials" is hostile; say something human instead. */
@@ -44,13 +76,15 @@ function friendlyAuthError(raw: string): string {
 }
 
 /**
- * Account gate: the marketplace is only usable with an account. Signed-out visitors
- * can still read the landing page and the public pages; anything behind the gate
- * shows a simple email + password screen. Sessions are handled by Supabase Auth.
+ * Account gate: browsing is public. Signed-out visitors can read the whole
+ * marketplace — listings, collections, items, activity, the app pages and the
+ * marketing pages; only the write surfaces (mint, sell, studio, claims,
+ * wallet, profile) show a simple email + password screen. Sessions are handled
+ * by Supabase Auth.
  */
 export function AccountGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const publicPage = isPublicPath(pathname);
+  const writeRoute = routeRole(pathname) === "write";
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
   const [mode, setMode] = useState<Mode>("signin");
@@ -105,7 +139,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   }, []);
 
   if (session) return <>{children}</>;
-  if (publicPage) return <>{children}</>;
+  if (!writeRoute) return <>{children}</>;
 
   if (!ready) {
     return (

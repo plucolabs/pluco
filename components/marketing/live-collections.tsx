@@ -77,7 +77,7 @@ export function LiveCollections({ limit = 12 }: { limit?: number }) {
           {state.rows.map((row) => (
             <Link
               key={row.address}
-              href={`/collections/view?address=${row.address}`}
+              href={`/collections/${row.address}/`}
               className="lift card group focus-ring flex flex-col p-5"
             >
           <div className="flex items-start justify-between gap-4">

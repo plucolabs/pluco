@@ -110,7 +110,7 @@ export function RankingsView() {
                       {row.name.slice(0, 1).toUpperCase()}
                     </span>
                     {row.address ? (
-                      <Link href={"/collections/view/?address=" + row.address} className="text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
+                      <Link href={"/collections/" + row.address + "/"} className="text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
                     ) : (
                       <Link href={"/collections/" + row.key} className="text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
                     )}
