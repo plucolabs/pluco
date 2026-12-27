@@ -105,16 +105,31 @@ export function WalletButton({ className = "" }: { className?: string }) {
 
     return (
       <div className="relative" ref={ref}>
-        <button type="button" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} className={cls}>
-          <Wallet size={14} strokeWidth={1.75} />
-          Connect
-          <ChevronDown size={13} strokeWidth={1.75} />
-        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} className={cls}>
+            Log in
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            className={cn(
+              "focus-ring inline-flex h-11 items-center gap-2 rounded-full bg-paper px-5 text-[13px] font-semibold text-ink transition hover:bg-paper/85",
+              className,
+            )}
+          >
+            Sign up
+          </button>
+        </div>
 
         {open && (
-          <div className="glass absolute right-0 top-[52px] z-50 w-[300px] rounded-2xl p-2">
-            <p className="px-2 pb-2 pt-1 text-[10px] uppercase tracking-[.2em] text-faint">
-              Connect a wallet
+          <div className="glass absolute right-0 top-[52px] z-50 w-[320px] max-w-[calc(100vw-24px)] rounded-2xl p-2">
+            <p className="px-2 pb-1 pt-1 text-[13px] font-semibold text-paper">
+              Log in or sign up
+            </p>
+            <p className="px-2 pb-2 text-[11px] leading-5 text-faint">
+              Email, Google or passkey — your wallet is created for you and synced across devices. Or connect a wallet app.
             </p>
             <WalletButtons />
             {embedded ? <p className="px-3 pt-2 font-mono text-[11px] text-mute">Legacy device wallet {shortAddress(embedded)}</p> : null}
