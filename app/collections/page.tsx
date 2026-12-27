@@ -1,33 +1,27 @@
 import type { Metadata } from "next";
-import { PageHero } from "@/components/layout/page-hero";
-import { LiveCollections } from "@/components/marketing/live-collections";
+import { CollectionsView } from "@/components/market/collections-view";
 
-export const metadata: Metadata = { title: "Collections" };
+export const metadata: Metadata = {
+  title: "Collections",
+  description: "Browse every collection registered on PLUCO — floor, volume, listed count and category, read live from Base.",
+  alternates: { canonical: "/collections/" },
+};
 
 export default function CollectionsPage() {
   return (
     <main>
-      <PageHero
-        eyebrow="Discover"
-        title="Collections, considered."
-        body="Explore collections currently registered on Base."
-      />
-      <section className="wrap py-12 sm:py-14">
-        <div className="mx-auto w-full max-w-[1180px]">
-          <div className="mb-6 text-center">
-            <p className="eyebrow">Registered on Base</p>
-            <h2 className="mt-2 text-[22px] sm:text-[26px]">Explore collections</h2>
-          </div>
-          <LiveCollections limit={12} />
-        </div>
-      </section>
-      <section className="wrap pb-20 pt-8">
-        <div className="mx-auto max-w-[820px] border-t border-line pt-7 text-center">
-          <p className="eyebrow">Editorial directory</p>
-          <p className="mt-3 text-sm leading-6 text-mute">
-            Creator-led collection profiles will appear here when their details are ready to publish.
+      <section className="border-b border-line">
+        <div className="wrap py-10 sm:py-12">
+          <p className="eyebrow">Discover</p>
+          <h1 className="mt-3 text-[34px] leading-[1.05] sm:text-[44px]">Collections</h1>
+          <p className="mt-3 max-w-[560px] text-[13.5px] leading-6 text-mute">
+            Every collection registered on Base, with live floor and listing stats. Metrics the
+            contracts do not expose are shown as unknown, never estimated.
           </p>
         </div>
+      </section>
+      <section className="wrap py-8 pb-20">
+        <CollectionsView />
       </section>
     </main>
   );

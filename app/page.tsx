@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Hero } from "@/components/marketing/hero";
 import { Marquee } from "@/components/marketing/marquee";
 import {
   CreatorCta,
@@ -8,12 +7,19 @@ import {
   CreatorSteps,
 } from "@/components/marketing/creator-pitch";
 import { ProtocolStats } from "@/components/marketing/protocol-stats";
-import { LiveCollections } from "@/components/marketing/live-collections";
 import { HomeShowcase } from "@/components/marketing/home-showcase";
+import {
+  CategoryStrip,
+  FeaturedHero,
+  NotableCollections,
+  TrendingTable,
+} from "@/components/marketing/market-home";
 
 export const metadata: Metadata = {
+  title: "PLUCO | Discover, collect and sell art on Base",
   description:
-    "PLUCO is where independent creators launch a collection, mint up to 200 pieces and earn royalties on every resale — onchain, on Base.",
+    "PLUCO is the marketplace where independent creators launch a collection, mint up to 200 pieces and earn royalties on every resale — onchain, on Base.",
+  alternates: { canonical: "/" },
 };
 
 const marqueeItems = [
@@ -29,7 +35,15 @@ const marqueeItems = [
 export default function HomePage() {
   return (
     <main>
-      <Hero />
+      <FeaturedHero />
+      <TrendingTable />
+      <CategoryStrip />
+      <NotableCollections />
+      <HomeShowcase
+        eyebrow="Fresh on the market"
+        title="Art you can collect right now."
+        body="Pieces currently listed on PLUCO, read live from Base."
+      />
       <Marquee items={marqueeItems} />
 
       <section className="border-b border-line">
@@ -48,27 +62,6 @@ export default function HomePage() {
 
       <CreatorSteps />
       <CreatorFeatures />
-
-      <section className="section-pad border-t border-line">
-        <div className="wrap">
-          <div className="mx-auto mb-8 max-w-[640px] text-center">
-            <p className="eyebrow">Collections</p>
-            <h2 className="mt-4 text-balance text-[32px] leading-[1.05] sm:text-[44px]">
-              Opened by creators, owned by creators.
-            </h2>
-            <p className="mt-4 text-[14px] leading-7 text-mute">
-              Every collection registered on Base shows up here straight from the chain.
-            </p>
-          </div>
-          <LiveCollections limit={6} />
-        </div>
-      </section>
-
-      <HomeShowcase
-        eyebrow="Fresh on the market"
-        title="Art you can collect right now."
-        body="Pieces currently listed on PLUCO, read live from Base."
-      />
       <CreatorFaq />
       <CreatorCta />
     </main>

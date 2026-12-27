@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   CircleUser,
@@ -22,9 +22,10 @@ import { useWallet } from "../account/wallet-provider";
 
 const primary = [
   ["Explore", "/explore"],
-  ["Trade", "/trade"],
   ["Collections", "/collections"],
+  ["Rankings", "/rankings"],
   ["Activity", "/activity"],
+  ["Create", "/mint"],
 ];
 
 const siteLinks = [
@@ -50,6 +51,7 @@ export function Navbar() {
   const [embedded, setEmbedded] = useState<string | null>(null);
   const { account } = useWallet();
   const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
     const read = () => setEmbedded(loadWallet()?.address ?? null);
@@ -97,41 +99,46 @@ export function Navbar() {
       return (
         <>
           <header className="fixed inset-x-0 top-0 z-50 border-b border-line bg-ink/95 backdrop-blur-xl">
-        <div className="wrap relative flex h-[58px] items-center justify-between gap-3">
+        <div className="wrap relative flex h-[64px] items-center gap-3 sm:gap-5">
           <div className="flex min-w-0 items-center">
             <Logo small />
           </div>
 
-          <nav className="absolute left-1/2 hidden -translate-x-1/2 items-center justify-center gap-1 md:flex" aria-label="Primary">
-            {primary.map(([label, href]) => (
-              <Link
-                key={href}
-                href={href}
-                className="focus-ring rounded-full px-3 py-2 text-[13px] font-medium text-body transition hover:bg-paper/[.06] hover:text-paper"
-              >
-                {label}
-              </Link>
-            ))}
+          <form onSubmit={search} className="relative hidden min-w-0 flex-1 md:block" role="search">
+            <Search size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
+            <input
+              data-bare
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search collections, items and creators"
+              aria-label="Search collections, items and creators"
+              className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none transition placeholder:text-faint hover:border-line-strong focus:border-line-strong"
+            />
+          </form>
+
+          <nav className="hidden shrink-0 items-center gap-0.5 lg:flex" aria-label="Primary">
+            {primary.map(([label, href]) => {
+              const active = pathname === href || pathname.startsWith(href + "/");
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  aria-current={active ? "page" : undefined}
+                  className={`focus-ring rounded-full px-3 py-2 text-[13.5px] font-semibold transition hover:bg-paper/[.06] hover:text-paper ${active ? "text-paper" : "text-body"}`}
+                >
+                  {label}
+                </Link>
+              );
+            })}
           </nav>
 
           <div className="ml-auto flex min-w-0 items-center justify-end gap-2">
-            <form onSubmit={search} className="relative hidden min-w-0 max-w-[300px] flex-1 lg:block" role="search">
-              <Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-faint" />
-              <input
-                data-bare
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search PLUCO"
-                aria-label="Search PLUCO"
-                className="h-9 w-full rounded-full border border-line pl-9 pr-4 text-[12px] text-paper outline-none placeholder:text-faint"
-              />
-            </form>
                 <button
                   type="button"
                   aria-label={menuOpen ? "Close menu" : "Open menu"}
                   aria-expanded={menuOpen}
                   onClick={() => setMenuOpen((value) => !value)}
-                  className="glass focus-ring inline-flex h-9 w-9 items-center justify-center rounded-full text-paper md:hidden"
+                  className="glass focus-ring inline-flex h-9 w-9 items-center justify-center rounded-full text-paper lg:hidden"
                 >
                   {menuOpen ? <X size={16} /> : <Menu size={16} />}
                 </button>
@@ -159,7 +166,11 @@ export function Navbar() {
       </header>
 
           {menuOpen && (
-            <div className="fixed inset-x-0 top-[58px] z-40 border-b border-line bg-ink/95 px-6 pb-5 pt-2 backdrop-blur-xl md:hidden">
+            <div className="fixed inset-x-0 top-[64px] z-40 border-b border-line bg-ink/95 px-6 pb-5 pt-2 backdrop-blur-xl lg:hidden">
+              <form onSubmit={search} className="relative mb-3 md:hidden" role="search">
+                <Search size={15} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
+                <input data-bare value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search collections, items and creators" aria-label="Search collections, items and creators" className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-faint" />
+              </form>
               <nav className="grid gap-0.5" aria-label="Menu">
                 {primary.map(([label, href]) => (
                   <Link

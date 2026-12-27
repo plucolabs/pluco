@@ -370,3 +370,15 @@ main { display: block; padding-top: 64px; }
   .btn-light::after { display: none; }
   .grid-drift { background-position: 0 0; }
 }
+
+/* ---- Marketplace structure (OpenSea-style layout, PLUCO brand) ---- */
+.scrollbar-hide { scrollbar-width: none; -ms-overflow-style: none; }
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+.skip-link {
+  position: fixed; left: 16px; top: -64px; z-index: 100;
+  border-radius: 9999px; background: var(--paper); color: var(--ink);
+  padding: 10px 18px; font-size: 13px; font-weight: 650;
+  transition: top .2s;
+}
+.skip-link:focus-visible { top: 14px; }
+table th { letter-spacing: .01em; }

@@ -1,0 +1,317 @@
+"use client";
+
+/**
+ * Marketplace home structure: featured listings hero, trending collections
+ * table, category strip and notable collection cards — all read live from
+ * Base through the shared catalog. Empty states stay honest.
+ */
+
+import { useMemo } from "react";
+import Link from "next/link";
+import { ArrowRight, BadgeCheck, Flame, LayoutGrid, Loader2, TrendingUp } from "lucide-react";
+import { useCatalog } from "@/lib/market/use-catalog";
+import { compact, formatEth } from "@/lib/market/format";
+import { CollectionSummary, MarketItem } from "@/lib/market/types";
+import { EthIcon } from "@/components/ui/eth-icon";
+import { ChangeBadge } from "@/components/market/collection-card";
+import { ArtworkUnavailable } from "@/components/market/generative-tile";
+
+function collectionHref(c: CollectionSummary) {
+  return c.address ? "/collections/" + c.address + "/" : "/explore/?q=" + encodeURIComponent(c.name);
+}
+
+function FeaturedCard({ item, large }: { item: MarketItem; large?: boolean }) {
+  return (
+    <Link
+      href={"/items/" + encodeURIComponent(item.id) + "/"}
+      className="group relative block overflow-hidden rounded-2xl border border-line bg-surface focus-ring"
+    >
+      <div className={large ? "aspect-[4/3] sm:aspect-auto sm:h-full sm:min-h-[420px]" : "aspect-[4/3]"}>
+        {item.image ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={item.image} alt={item.name} loading={large ? "eager" : "lazy"} decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
+        ) : (
+          <ArtworkUnavailable label={item.name} />
+        )}
+      </div>
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-4 pt-14 text-white">
+        <p className="flex items-center gap-1 text-[12px] font-medium text-white/80">
+          <span className="truncate">{item.collectionName}</span>
+          <BadgeCheck size={13} className="shrink-0" aria-label="Registered collection" />
+        </p>
+        <div className="mt-1 flex items-end justify-between gap-3">
+          <h3 className={large ? "truncate text-[22px] sm:text-[28px]" : "truncate text-[16px]"}>{item.name}</h3>
+          {item.priceEth !== null ? (
+            <p className="num flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[13px] font-semibold backdrop-blur">
+              <EthIcon size={10} /> {formatEth(item.priceEth)} ETH
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+export function FeaturedHero() {
+  const { loading, catalog } = useCatalog();
+  const items = useMemo(
+    () => (catalog?.items ?? []).filter((i) => i.priceEth !== null).slice(0, 5),
+    [catalog]
+  );
+
+  return (
+    <section className="relative overflow-hidden border-b border-line">
+      <div className="hero-aurora pointer-events-none absolute inset-0" aria-hidden="true" />
+      <div className="wrap relative py-10 sm:py-14">
+        <div className="max-w-[720px]">
+          <p className="rise glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium text-body">
+            <span className="live-dot" aria-hidden="true" /> Live on Base mainnet
+          </p>
+          <h1 className="rise rise-1 mt-5 text-balance text-[38px] font-semibold leading-[1.02] tracking-[-0.04em] sm:text-[56px]">
+            Discover, collect and sell <span className="text-shine">art on Base</span>.
+          </h1>
+          <p className="rise rise-2 mt-4 max-w-[560px] text-[15px] leading-7 text-body">
+            Independent creators launch collections, mint up to 200 pieces and earn royalties on
+            every resale — onchain, without asking anyone for permission.
+          </p>
+          <div className="rise rise-3 mt-7 flex flex-wrap gap-3">
+            <Link href="/explore" className="btn btn-light h-11 px-5 text-[13.5px]">
+              Explore <ArrowRight size={15} />
+            </Link>
+            <Link href="/mint" className="btn-secondary h-11 px-5 text-[13.5px]">
+              Create a collection
+            </Link>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="mt-10 flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-10 text-[13px] text-faint" role="status">
+            <Loader2 size={15} className="animate-spin" /> Reading featured listings from Base…
+          </div>
+        ) : items.length ? (
+          <div className="mt-10 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
+            <FeaturedCard item={items[0]} large />
+            <div className="grid grid-cols-2 gap-4">
+              {items.slice(1, 5).map((item) => (
+                <FeaturedCard key={item.id} item={item} />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="mt-10 rounded-2xl border border-dashed border-line-strong p-8 text-center">
+            <h2 className="text-[20px]">The market opens with its first listing.</h2>
+            <p className="mx-auto mt-2 max-w-[440px] text-[13px] leading-6 text-mute">
+              No active listings are on Base yet. Featured pieces appear here automatically as
+              sellers list them.
+            </p>
+            <Link href="/mint" className="btn btn-light mt-5 h-10 px-5 text-[13px]">Mint the first piece</Link>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function TrendingTable() {
+  const { loading, catalog } = useCatalog();
+  const rows = useMemo(
+    () =>
+      [...(catalog?.collections ?? [])]
+        .sort((a, b) => (b.volumeEth ?? 0) - (a.volumeEth ?? 0) || b.listedCount - a.listedCount || a.name.localeCompare(b.name))
+        .slice(0, 10),
+    [catalog]
+  );
+
+  return (
+    <section className="wrap py-12 sm:py-14" aria-labelledby="trending-heading">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="eyebrow flex items-center gap-1.5"><Flame size={12} /> Trending</p>
+          <h2 id="trending-heading" className="mt-2 text-[26px] sm:text-[32px]">Trending collections</h2>
+        </div>
+        <div className="flex gap-2" role="group" aria-label="Trending period">
+          <span className="rounded-full bg-paper px-3.5 py-1.5 text-[12px] font-semibold text-ink">Live</span>
+          <Link href="/rankings" className="rounded-full border border-line px-3.5 py-1.5 text-[12px] font-medium text-body transition hover:border-line-strong hover:text-paper">
+            All rankings
+          </Link>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="mt-6 flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
+          <Loader2 size={14} className="animate-spin" /> Ranking collections…
+        </div>
+      ) : !rows.length ? (
+        <p className="mt-6 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] leading-6 text-mute">
+          No registered collections yet. Trending fills in from real Base registry and listing data —
+          nothing is estimated.
+        </p>
+      ) : (
+        <div className="mt-6 grid gap-x-10 lg:grid-cols-2">
+          {[rows.slice(0, 5), rows.slice(5, 10)].map((half, halfIndex) => (
+            <div key={halfIndex} className="overflow-x-auto">
+              <table className="w-full border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-line text-[11px] text-faint">
+                    <th className="py-2.5 pr-2 font-medium">#</th>
+                    <th className="py-2.5 font-medium">Collection</th>
+                    <th className="py-2.5 text-right font-medium">Floor</th>
+                    <th className="py-2.5 text-right font-medium">7d</th>
+                    <th className="py-2.5 pl-3 text-right font-medium">Volume</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {half.map((row, i) => (
+                    <tr key={row.key} className="border-b border-line/60 transition last:border-0 hover:bg-paper/[.03]">
+                      <td className="num py-3 pr-2 text-[12px] text-faint">{halfIndex * 5 + i + 1}</td>
+                      <td className="max-w-[220px] py-3">
+                        <Link href={collectionHref(row)} className="flex items-center gap-2.5">
+                          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-[13px] font-semibold uppercase text-paper">
+                            {row.name.slice(0, 1)}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="flex items-center gap-1 text-[13.5px] font-semibold text-paper">
+                              <span className="truncate">{row.name}</span>
+                              <BadgeCheck size={13} className="shrink-0 text-mute" aria-label="Registered" />
+                            </span>
+                            <span className="block truncate text-[11.5px] text-faint">{row.category} · {compact(row.listedCount)} listed</span>
+                          </span>
+                        </Link>
+                      </td>
+                      <td className="num py-3 text-right text-[13px] font-medium text-paper">
+                        {row.floorEth === null ? <span className="text-faint">—</span> : (
+                          <span className="inline-flex items-center gap-1.5"><EthIcon size={9} />{formatEth(row.floorEth)}</span>
+                        )}
+                      </td>
+                      <td className="py-3 text-right"><ChangeBadge value={row.floorChange7d} /></td>
+                      <td className="num py-3 pl-3 text-right text-[13px] text-body">
+                        {row.volumeEth == null ? <span className="text-faint">—</span> : formatEth(row.volumeEth)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+const CATEGORIES = ["Art", "Photography", "Music", "Gaming", "PFPs", "Generative", "3D", "Animation"];
+
+export function CategoryStrip() {
+  const { catalog } = useCatalog();
+  const counts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of catalog?.items ?? []) map.set(item.category, (map.get(item.category) ?? 0) + 1);
+    return map;
+  }, [catalog]);
+  const live = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([key]) => key);
+  const categories = [...new Set([...live, ...CATEGORIES])].slice(0, 8);
+
+  return (
+    <section className="border-y border-line" aria-labelledby="categories-heading">
+      <div className="wrap py-10">
+        <div className="flex items-end justify-between gap-4">
+          <div>
+            <p className="eyebrow flex items-center gap-1.5"><LayoutGrid size={12} /> Categories</p>
+            <h2 id="categories-heading" className="mt-2 text-[24px] sm:text-[30px]">Browse by category</h2>
+          </div>
+          <Link href="/explore" className="link-underline shrink-0 text-[12.5px] text-mute hover:text-paper">Explore all</Link>
+        </div>
+        <div className="scrollbar-hide -mx-1 mt-6 flex gap-3 overflow-x-auto px-1 pb-1">
+          {categories.map((category) => (
+            <Link
+              key={category}
+              href={"/explore/?q=" + encodeURIComponent(category)}
+              className="lift group w-[168px] shrink-0 rounded-2xl border border-line bg-surface p-4 focus-ring"
+            >
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-surface-2 text-[15px] font-semibold uppercase text-paper">
+                {category.slice(0, 1)}
+              </span>
+              <span className="mt-3 block truncate text-[14px] font-semibold text-paper">{category}</span>
+              <span className="num mt-0.5 block text-[12px] text-faint">
+                {counts.get(category) ? compact(counts.get(category)!) + " listed" : "Explore"}
+              </span>
+            </Link>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function NotableCollections() {
+  const { loading, catalog } = useCatalog();
+  const rows = useMemo(
+    () =>
+      [...(catalog?.collections ?? [])]
+        .sort((a, b) => b.listedCount - a.listedCount || a.name.localeCompare(b.name))
+        .slice(0, 4),
+    [catalog]
+  );
+  const coverFor = (c: CollectionSummary) =>
+    (catalog?.items ?? []).find((i) => i.collectionKey === c.key && i.image)?.image ?? null;
+
+  if (!loading && !rows.length) return null;
+
+  return (
+    <section className="wrap py-12 sm:py-14" aria-labelledby="notable-heading">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="eyebrow flex items-center gap-1.5"><TrendingUp size={12} /> Notable</p>
+          <h2 id="notable-heading" className="mt-2 text-[26px] sm:text-[32px]">Notable collections</h2>
+        </div>
+        <Link href="/collections" className="link-underline text-[12.5px] text-mute hover:text-paper">All collections</Link>
+      </div>
+      {loading ? (
+        <div className="mt-6 flex items-center gap-3 text-[13px] text-faint" role="status">
+          <Loader2 size={14} className="animate-spin" /> Loading collections…
+        </div>
+      ) : (
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {rows.map((row) => {
+            const cover = coverFor(row);
+            return (
+              <Link key={row.key} href={collectionHref(row)} className="lift group overflow-hidden rounded-2xl border border-line bg-surface focus-ring">
+                <div className="aspect-[16/9] overflow-hidden bg-surface-2">
+                  {cover ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={cover} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]" />
+                  ) : (
+                    <ArtworkUnavailable label={row.name} />
+                  )}
+                </div>
+                <div className="p-4">
+                  <p className="flex items-center gap-1.5 text-[15px] font-semibold text-paper">
+                    <span className="truncate">{row.name}</span>
+                    <BadgeCheck size={14} className="shrink-0 text-mute" aria-label="Registered" />
+                  </p>
+                  <p className="mt-1 line-clamp-2 min-h-[36px] text-[12.5px] leading-[18px] text-mute">
+                    {row.description || row.category + " collection registered on Base."}
+                  </p>
+                  <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3 text-center">
+                    <div>
+                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Floor</dt>
+                      <dd className="num mt-1 text-[13px] font-semibold text-paper">{row.floorEth === null ? "—" : formatEth(row.floorEth)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Listed</dt>
+                      <dd className="num mt-1 text-[13px] font-semibold text-paper">{compact(row.listedCount)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Items</dt>
+                      <dd className="num mt-1 text-[13px] font-semibold text-paper">{row.itemCount === null ? "—" : compact(row.itemCount)}</dd>
+                    </div>
+                  </dl>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

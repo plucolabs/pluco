@@ -29,6 +29,11 @@ export const metadata: Metadata = {
   description:
     "Discover digital art, explore collections, and collect or sell artwork on Base.",
   applicationName: "PLUCO",
+  keywords: ["NFT marketplace", "Base", "digital art", "collectibles", "mint", "PLUCO"],
+  authors: [{ name: "Vectolith" }],
+  creator: "Vectolith",
+  category: "marketplace",
+  robots: { index: true, follow: true, googleBot: { index: true, follow: true, "max-image-preview": "large" } },
   openGraph: {
     type: "website",
     siteName: "PLUCO",
@@ -79,11 +84,12 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${body.variable} ${heading.variable}`}>
       <body className="flex min-h-screen flex-col">
+        <a href="#main-content" className="skip-link">Skip to content</a>
         <WalletProvider>
           <MotionProvider>
             <AccountGate>
               <Navbar />
-              <div className="flex w-full flex-1 flex-col">{children}</div>
+              <div id="main-content" className="flex w-full flex-1 flex-col">{children}</div>
               <SiteFooter />
             </AccountGate>
           </MotionProvider>
