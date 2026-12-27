@@ -43,7 +43,7 @@ export const metadata: Metadata = {
     url: "/",
     images: [
       {
-            url: asset("/og/pluco.png"),
+            url: asset("/og/pluco-v2.png"),
         width: 1200,
         height: 630,
         alt: "PLUCO — discover and collect art on Base",
@@ -55,7 +55,7 @@ export const metadata: Metadata = {
     title: "PLUCO | Mint, buy and sell art on Base",
     description:
       "Discover digital art, explore collections, and collect or sell artwork on Base.",
-        images: [asset("/og/pluco.png")],
+        images: [asset("/og/pluco-v2.png")],
   },
   alternates: { canonical: "/" },
       icons: {
