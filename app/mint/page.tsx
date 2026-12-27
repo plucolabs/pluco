@@ -58,7 +58,9 @@ export default function MintPage() {
       })
       .catch(() => setContractInterface(null));
     const requested = new URLSearchParams(window.location.search).get("collection");
-    if (requested && /^0x[0-9a-fA-F]{40}$/.test(requested)) setSelectedContract(requested);
+    if (requested && /^0x[0-9a-fA-F]{40}$/.test(requested)) {
+      queueMicrotask(() => setSelectedContract(requested));
+    }
   }, []);
 
   useEffect(() => {

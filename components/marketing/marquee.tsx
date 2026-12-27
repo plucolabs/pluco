@@ -20,7 +20,17 @@ export function Marquee({
   );
 
   return (
-    <div className={`marquee border-b border-line py-3.5 ${className}`.trim()}>
+    <div
+      className={`marquee border-b border-line py-3.5 ${className}`.trim()}
+      style={
+        {
+          maskImage:
+            "linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent)",
+          WebkitMaskImage:
+            "linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent)",
+        } as CSSProperties
+      }
+    >
       <div
         className="marquee-track"
         style={{ "--marquee-duration": `${duration}s` } as CSSProperties}

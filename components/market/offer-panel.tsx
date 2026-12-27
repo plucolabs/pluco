@@ -42,6 +42,16 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [txHash, setTxHash] = useState("");
+  const [clock, setClock] = useState(0);
+
+  useEffect(() => {
+    const sync = window.setTimeout(() => setClock(Date.now()), 0);
+    const timer = window.setInterval(() => setClock(Date.now()), 1_000);
+    return () => {
+      window.clearTimeout(sync);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
     const config = await loadChainConfig();
@@ -75,9 +85,9 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       .sort((a, b) => a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0));
   }, [collection, tokenId, account]);
 
-  useEffect(() => { void refresh().catch((error) => setStatus(error instanceof Error ? error.message : "Offers could not be loaded.")); }, [refresh]);
+  useEffect(() => { queueMicrotask(() => { void refresh().catch((error) => setStatus(error instanceof Error ? error.message : "Offers could not be loaded.")); }); }, [refresh]);
 
-  async function act(action: "make" | "cancel" | "expire" | "accept" | "withdraw", offerId?: bigint, settlementAddress?: string) {
+  const act = useCallback(async (action: "make" | "cancel" | "expire" | "accept" | "withdraw", offerId?: bigint, settlementAddress?: string) => {
     if (!provider || !account) { setStatus("Connect a wallet to continue."); return; }
     setBusy(true); setStatus(""); setTxHash("");
     try {
@@ -132,7 +142,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       const code = (error as { code?: number }).code;
       setStatus(code === 4001 ? "Transaction cancelled in wallet." : error instanceof Error ? error.message : "Offer action failed.");
     } finally { setBusy(false); }
-  }
+  }, [provider, account, amount, collection, tokenId, switchChain, refresh]);
 
   if (!enabled) return (
     <section className="mt-4 rounded-2xl border border-line bg-surface p-4">
@@ -175,7 +185,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
                 <p className="num text-[13px] text-paper">{formatEther(row.amount)} ETH</p>
                 <p className="truncate font-mono text-[10px] text-faint">{row.bidder.slice(0, 6)}…{row.bidder.slice(-4)} · expires {new Date(Number(row.expiresAt) * 1000).toLocaleDateString()}</p>
               </div>
-              {row.expiresAt < BigInt(Math.floor(Date.now() / 1000))
+              {row.expiresAt < BigInt(Math.floor(clock / 1000))
                 ? <button type="button" onClick={() => void act("expire", row.id)} disabled={busy} className="text-[11px] underline">Release expired escrow</button>
                 : mine ? <button type="button" onClick={() => void act("cancel", row.id)} disabled={busy} className="text-[11px] underline">Cancel</button>
                 : account ? <button type="button" onClick={() => void act("accept", row.id)} disabled={busy} className="text-[11px] underline">Accept</button> : null}

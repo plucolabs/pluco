@@ -38,8 +38,9 @@ function compact(value: number) {
 export function TokenMarketList() {
   const [markets, setMarkets] = useState<Record<string, Market>>({});
   const [selected, setSelected] = useState<string | null>(null);
-  const [series, setSeries] = useState<number[]>([]);
+  const [seriesState, setSeriesState] = useState<{ symbol: string | null; points: number[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const series = seriesState?.symbol === selected ? seriesState.points : [];
 
   useEffect(() => {
     const ids = TOKENS.map((t) => t.id).join(",");
@@ -61,16 +62,13 @@ export function TokenMarketList() {
   }, []);
 
   useEffect(() => {
-    if (!selected) {
-      setSeries([]);
-      return;
-    }
+    if (!selected) return;
     const token = TOKENS.find((t) => t.symbol === selected);
     if (!token) return;
     fetch("https://api.coingecko.com/api/v3/coins/" + token.id + "/market_chart?vs_currency=usd&days=1")
       .then((res) => res.json())
-      .then((data: { prices?: [number, number][] }) => setSeries((data.prices ?? []).map((p) => p[1])))
-      .catch(() => setSeries([]));
+      .then((data: { prices?: [number, number][] }) => setSeriesState({ symbol: selected, points: (data.prices ?? []).map((p) => p[1]) }))
+      .catch(() => setSeriesState({ symbol: selected, points: [] }));
   }, [selected]);
 
   const width = 320;

@@ -24,7 +24,7 @@ export function WalletButton({ className = "" }: { className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setEmbedded(loadWallet()?.address ?? null);
+    queueMicrotask(() => setEmbedded(loadWallet()?.address ?? null));
   }, [open]);
 
   useEffect(() => {

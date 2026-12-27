@@ -37,8 +37,11 @@ export function ProfileView() {
   useEffect(() => {
     if (!isAddress(address)) return;
     let live = true;
-    setOwnedLoading(true);
-    setOwnedError("");
+    queueMicrotask(() => {
+      if (!live) return;
+      setOwnedLoading(true);
+      setOwnedError("");
+    });
     void readOwnedItems(address).then((result) => {
       if (!live) return;
       setOwned(result);

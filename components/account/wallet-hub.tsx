@@ -28,7 +28,7 @@ export function WalletHub() {
     }
   }, [account, provider]);
 
-  useEffect(() => { void refreshBalance(); }, [refreshBalance]);
+  useEffect(() => { queueMicrotask(() => void refreshBalance()); }, [refreshBalance]);
 
   async function openFunding() {
     setBusy(true);

@@ -154,7 +154,7 @@ export function BaseTokenMarket() {
   }, []);
 
   useEffect(() => {
-    void loadTokens();
+    queueMicrotask(() => void loadTokens());
     const refresh = window.setInterval(() => void loadTokens(), 60_000);
     return () => window.clearInterval(refresh);
   }, [loadTokens]);
@@ -205,7 +205,7 @@ export function BaseTokenMarket() {
   }, [from, to, tokens]);
 
   useEffect(() => {
-    void loadMarketStats();
+    queueMicrotask(() => void loadMarketStats());
     const refresh = window.setInterval(() => void loadMarketStats(), 60_000);
     return () => window.clearInterval(refresh);
   }, [loadMarketStats]);
