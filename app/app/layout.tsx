@@ -6,7 +6,9 @@ import type { Metadata } from "next";
 // robots.ts). No canonical here — it would be inherited by every /app/*
 // sub-route and point them all at /app/.
 export const metadata: Metadata = {
-  title: "Home",
+  // Default for /app itself; feed/explore layouts set their own titles so
+  // every /app/* route does not read "Home". (Wallet sets its own too.)
+  title: { default: "Home", template: "%s | PLUCO" },
   description: "Your PLUCO home: feed, explore and wallet on Base.",
   robots: { index: false, follow: true },
 };

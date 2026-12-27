@@ -65,7 +65,9 @@ export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = 50)
     throw new Error("Get a fresh quote before swapping.");
   }
   const minOut = (quote.amountOut * BigInt(10_000 - slippageBps)) / 10_000n;
-  const router = new Contract(SWAP_ROUTER_02_BASE, ROUTER_ABI, wallet);
+  // A decrypted device wallet has no provider; ethers cannot send without one.
+  const signer = wallet.provider ? wallet : wallet.connect(baseProvider());
+  const router = new Contract(SWAP_ROUTER_02_BASE, ROUTER_ABI, signer);
   const owner = await wallet.getAddress();
   const params = {
     tokenIn: quote.tokenIn,
@@ -81,7 +83,7 @@ export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = 50)
     // router would try to pull WETH the wallet may not hold.
     return router.exactInputSingle(params, { value: quote.amountIn });
   }
-  const token = new Contract(quote.tokenIn, ERC20_SPEND_ABI, wallet);
+  const token = new Contract(quote.tokenIn, ERC20_SPEND_ABI, signer);
   const allowance = (await token.allowance(owner, SWAP_ROUTER_02_BASE)) as bigint;
   if (allowance < quote.amountIn) {
     const approval = await token.approve(SWAP_ROUTER_02_BASE, quote.amountIn);

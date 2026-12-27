@@ -22,7 +22,7 @@ import { WalletConnectModal } from "@/components/account/walletconnect-modal";
 // here (the login modal is Privy's), so children stay outside and never remount.
 const PrivyBridge = dynamic(() => import("@/components/account/privy-bridge"), { ssr: false });
 
-export type EmailWalletStatus = "loading" | "setup" | "ready";
+export type EmailWalletStatus = "loading" | "setup" | "ready" | "error";
 
 type WalletState = {
   account: string | null;
@@ -44,6 +44,13 @@ type SelectedWallet = WalletOption & { disconnectSdk?: () => Promise<void> };
 
 const WalletContext = createContext<WalletState | null>(null);
 const STORAGE_KEY = "pluco.injected-wallet";
+// A Privy login the user started but has not finished (email codes can take
+// minutes). Persisted so a login completing after any UI timeout — or even
+// a page reload mid-flow — is still auto-selected when the wallet arrives.
+const PRIVY_INTENT_KEY = "pluco.privy-intent";
+// Set when the user explicitly disconnects the email wallet, so a still-
+// authenticated Privy session is not silently re-selected on next load.
+const PRIVY_OPTOUT_KEY = "pluco.privy-optout";
 const SDK_IDS: WalletAppId[] = ["coinbase", "metamask", "walletconnect"];
 
 function storedWallet(): string | null {
@@ -57,6 +64,51 @@ function storeWallet(rdns: string | null) {
   } catch {
     // A wallet can still be connected when browser storage is unavailable.
   }
+}
+
+function privyIntent(): boolean {
+  try { return window.localStorage.getItem(PRIVY_INTENT_KEY) === "1"; } catch { return false; }
+}
+
+function setPrivyIntent(on: boolean) {
+  try {
+    if (on) window.localStorage.setItem(PRIVY_INTENT_KEY, "1");
+    else window.localStorage.removeItem(PRIVY_INTENT_KEY);
+  } catch {
+    // In-memory pending state still covers this page session.
+  }
+}
+
+function privyOptedOut(): boolean {
+  try { return window.localStorage.getItem(PRIVY_OPTOUT_KEY) === "1"; } catch { return false; }
+}
+
+function setPrivyOptedOut(on: boolean) {
+  try {
+    if (on) window.localStorage.setItem(PRIVY_OPTOUT_KEY, "1");
+    else window.localStorage.removeItem(PRIVY_OPTOUT_KEY);
+  } catch {
+    // Best effort only.
+  }
+}
+
+/**
+ * Generous ceiling so a hung SDK/injected approval cannot leave the UI on
+ * "Connecting…" forever. The underlying wallet prompt may still complete
+ * afterwards; its result is discarded here and tapping connect again picks
+ * up the now-authorized account.
+ */
+function withConnectTimeout<T>(promise: Promise<T>, ms = 180000): Promise<T> {
+  let timer = 0;
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      timer = window.setTimeout(
+        () => reject(new Error("The wallet took too long to respond. If you approved in the wallet, tap connect again; otherwise retry.")),
+        ms,
+      );
+    }),
+  ]).finally(() => window.clearTimeout(timer));
 }
 
 function clearLegacySession() {
@@ -92,10 +144,16 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const restoreAttempts = useRef(new Set<InjectedProvider>());
   const walletConnectProjectId = useRef("");
   const [privyReady, setPrivyReady] = useState(false);
+  const [privyFailed, setPrivyFailed] = useState(false);
+  const [privyBridgeKey, setPrivyBridgeKey] = useState(0);
+  const queuedPrivyMethod = useRef<PrivyLoginMethod | null>(null);
   const privyControls = useRef<PrivyControls | null>(null);
   const privyTimeout = useRef<number | null>(null);
   const privySession = useRef<PrivySession | null>(null);
   const pendingPrivy = useRef(false);
+  // In-memory twin of the persisted intent flag (storage may be blocked):
+  // survives the UI timeout so a late login still auto-selects.
+  const privyIntentRef = useRef(false);
   const intentionalDisconnect = useRef(false);
   const selectedRef = useRef<SelectedWallet | null>(null);
   useEffect(() => { selectedRef.current = selected; }, [selected]);
@@ -116,6 +174,34 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     return () => { live = false; };
   }, []);
 
+  // If the Privy SDK never reports ready (blocked script, bad App ID,
+  // network), the email/Google/passkey rows must not sit on "Loading
+  // sign-in…" forever: fail honestly and let a tap remount the bridge.
+  useEffect(() => {
+    if (!privyAppId || privyReady) return;
+    const timer = window.setTimeout(() => {
+      setPrivyFailed(true);
+      if (queuedPrivyMethod.current) {
+        queuedPrivyMethod.current = null;
+        pendingPrivy.current = false;
+        setConnecting(false);
+        setError("Sign-in did not load. Tap Continue to retry, or connect a wallet app below.");
+      }
+    }, 20000);
+    return () => window.clearTimeout(timer);
+  }, [privyAppId, privyReady, privyBridgeKey]);
+
+  // Same for the public config itself: if it never resolves, stop claiming
+  // sign-in is loading and fall back to the setup-pending state.
+  useEffect(() => {
+    if (privyAppId !== null) return;
+    const timer = window.setTimeout(
+      () => setPrivyAppId((current) => current ?? ""),
+      15000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [privyAppId]);
+
   const clearPrivyTimeout = useCallback(() => {
     if (privyTimeout.current !== null) {
       window.clearTimeout(privyTimeout.current);
@@ -123,9 +209,14 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const selectSession = useCallback((wallet: SelectedWallet, address: string, chain: number) => {
+  const selectSession = useCallback((wallet: SelectedWallet, address: string, chain: number | null) => {
     clearPrivyTimeout();
     pendingPrivy.current = false;
+    if (wallet.rdns === "privy") {
+      privyIntentRef.current = false;
+      setPrivyIntent(false);
+      setPrivyOptedOut(false);
+    }
     setSelected(wallet);
     setAccount(address);
     setChainId(chain);
@@ -151,15 +242,29 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       try {
         const config = await loadChainConfig();
         const { connectWalletApp } = await import("@/lib/wallet-apps");
-        const session = await connectWalletApp(saved as WalletAppId, config.walletConnectProjectId, true);
-        if (!live || !session || generation.current !== currentGeneration || selectedRef.current) return;
+        const session = await withConnectTimeout(
+          connectWalletApp(saved as WalletAppId, config.walletConnectProjectId, true),
+          30000,
+        );
+        if (!live || generation.current !== currentGeneration || selectedRef.current) return;
+        if (!session) {
+          // Stale marker with no live session behind it: clear it so the
+          // next load does not retry a dead restore.
+          if (storedWallet() === saved) storeWallet(null);
+          return;
+        }
         selectSession(
           { id: session.id, name: session.name, rdns: session.rdns, provider: session.provider, disconnectSdk: session.disconnect },
           session.address,
           session.chainId,
         );
       } catch {
-        // A stale SDK session simply stays disconnected; connecting again is one tap.
+        // Restore failed (stale WalletConnect session, revoked SDK login…):
+        // clear the marker instead of retrying it on every load. Connecting
+        // again is one tap and re-pairs from scratch.
+        if (live && generation.current === currentGeneration && !selectedRef.current && storedWallet() === saved) {
+          storeWallet(null);
+        }
       }
     })();
     return () => { live = false; };
@@ -173,7 +278,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const wallet = announcedWallet((event as CustomEvent<unknown>).detail);
       if (!wallet) return;
       setOptions((current) => {
-        if (current.some((item) => item.id === wallet.id || (item.id !== "legacy" && item.provider === wallet.provider))) return current;
+        if (current.some((item) =>
+          item.id === wallet.id ||
+          item.rdns.toLowerCase() === wallet.rdns.toLowerCase() ||
+          (item.id !== "legacy" && item.provider === wallet.provider))) return current;
         return [...current.filter((item) => item.id !== "legacy" || item.provider !== wallet.provider), wallet];
       });
     }
@@ -208,7 +316,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const currentGeneration = generation.current;
     void (async () => {
       try {
-        const session = await connectInjected(wallet.provider, true);
+        const session = await withConnectTimeout(connectInjected(wallet.provider, true), 30000);
         if (!session) return;
         if (generation.current !== currentGeneration) return;
         selectSession(wallet, session.account, session.chainId);
@@ -224,11 +332,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     generation.current++;
     intentionalDisconnect.current = true;
     pendingPrivy.current = false;
+    queuedPrivyMethod.current = null;
+    privyIntentRef.current = false;
+    setPrivyIntent(false);
     clearPrivyTimeout();
     storeWallet(null);
     clearLegacySession();
     const current = selectedRef.current;
     if (current?.rdns === "privy") {
+      setPrivyOptedOut(true);
       void privyControls.current?.logout().catch((error: unknown) =>
         setError(error instanceof Error ? error.message : "Could not sign out of the email wallet."));
     } else if (current?.disconnectSdk) {
@@ -276,6 +388,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const onPrivyControls = useCallback((controls: PrivyControls | null) => {
     privyControls.current = controls;
     setPrivyReady(Boolean(controls?.ready));
+    if (controls?.ready) {
+      setPrivyFailed(false);
+      const queued = queuedPrivyMethod.current;
+      if (queued) {
+        queuedPrivyMethod.current = null;
+        setError(null);
+        controls.login(queued);
+      }
+    }
   }, []);
 
   const onPrivySession = useCallback((session: PrivySession | null) => {
@@ -289,7 +410,17 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       }
       return;
     }
-    if (pendingPrivy.current || storedWallet() === "privy") {
+    // Auto-select when the user asked for this login: pending now, intent
+    // persisted across a timeout/reload, or it was the stored wallet. A
+    // login that completes late is therefore never stranded unselected,
+    // while a background Privy session never hijacks another wallet.
+    if (
+      !privyOptedOut() &&
+      (pendingPrivy.current ||
+        privyIntentRef.current ||
+        privyIntent() ||
+        storedWallet() === "privy")
+    ) {
       pendingPrivy.current = false;
       selectSession(
         { id: "privy", name: "Email wallet", rdns: "privy", provider: session.provider },
@@ -299,9 +430,21 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
   }, [selectSession]);
 
-  const onPrivyLoginError = useCallback((message: string) => {
-    if (!pendingPrivy.current) return;
+  const onPrivyLoginError = useCallback((message: string, kind: "login" | "wallet" = "login") => {
+    // Never swallow a bridge failure just because the UI timeout already
+    // fired: if a login was intended, or nothing else is connected, the
+    // user must see why no wallet arrived.
+    const relevant =
+      pendingPrivy.current || privyIntentRef.current || privyIntent() || storedWallet() === "privy";
+    if (!relevant) return;
     pendingPrivy.current = false;
+    queuedPrivyMethod.current = null;
+    // A wallet-creation/load failure keeps the intent so the wallet is
+    // auto-selected if creation later succeeds; a login failure ends it.
+    if (kind === "login") {
+      privyIntentRef.current = false;
+      setPrivyIntent(false);
+    }
     clearPrivyTimeout();
     setConnecting(false);
     setError(message);
@@ -311,7 +454,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const target = id ?? (privyAppId ? "privy" : "walletconnect");
 
     if (target === "privy" || target.startsWith("privy:")) {
-      const method = (target.split(":")[1] || "email") as PrivyLoginMethod;
+      const rawMethod = target.split(":")[1] || "email";
+      const method: PrivyLoginMethod =
+        rawMethod === "google" || rawMethod === "passkey" ? rawMethod : "email";
       if (!privyAppId) {
         setError("Email wallet is not set up yet. Connect a wallet app below.");
         return;
@@ -326,27 +471,39 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         );
         return;
       }
-      if (!privyControls.current?.ready) {
-        setError("Email wallet is still loading. Try again in a moment.");
-        return;
-      }
+      // Record intent before anything async: whenever this login completes
+      // — after the UI timeout, after a reload — it is auto-selected.
+      privyIntentRef.current = true;
+      setPrivyIntent(true);
+      setPrivyOptedOut(false);
       pendingPrivy.current = true;
       setConnecting(true);
       setError(null);
       clearPrivyTimeout();
-      // A login that produces no wallet within 20s must not leave the UI
-      // stuck on "Connecting…": clear the pending state so the user can
-      // retry. If they did finish signing in after this fires, tapping
-      // Continue again picks up the existing Privy session above.
+      // Email one-time codes take minutes (find the mail, type the code),
+      // so this is only a generous ceiling against a silently hung modal,
+      // not a deadline for the user. When it fires the intent stays: a
+      // login finishing afterwards still connects automatically.
       privyTimeout.current = window.setTimeout(() => {
         privyTimeout.current = null;
         if (!pendingPrivy.current) return;
         pendingPrivy.current = false;
         setConnecting(false);
         setError(
-          "Sign-in is taking too long and no wallet arrived. If you finished signing in, tap Continue again; otherwise retry or connect a wallet app below.",
+          "Sign-in is taking a while. If you finish signing in, your wallet will connect automatically; otherwise tap Continue to retry or connect a wallet app below.",
         );
-      }, 20000);
+      }, 300000);
+      if (!privyControls.current?.ready) {
+        // SDK not ready (or it failed to load): queue the login for when it
+        // is, remounting the bridge if it already timed out once.
+        queuedPrivyMethod.current = method;
+        if (privyFailed) {
+          setPrivyFailed(false);
+          setPrivyBridgeKey((key) => key + 1);
+          setError("Reloading sign-in… it will open as soon as it is ready.");
+        }
+        return;
+      }
       privyControls.current.login(method);
       return;
     }
@@ -359,12 +516,16 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         const config = await loadChainConfig();
         walletConnectProjectId.current = config.walletConnectProjectId;
         const { connectWalletApp } = await import("@/lib/wallet-apps");
-        const session = await connectWalletApp(
+        const session = await withConnectTimeout(connectWalletApp(
           target as WalletAppId,
           config.walletConnectProjectId,
           false,
           (uri, abort) => { wcAbort.current = abort; setWcUri(uri); },
-        );
+        )).catch((error: unknown) => {
+          // On timeout, tear down a dangling WalletConnect pairing too.
+          wcAbort.current?.();
+          throw error;
+        });
         if (!session) throw new Error("The wallet did not provide an account.");
         if (generation.current !== currentGeneration) return;
         selectSession(
@@ -393,7 +554,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setConnecting(true);
     setError(null);
     try {
-      const session = await connectInjected(wallet.provider);
+      const session = await withConnectTimeout(connectInjected(wallet.provider));
       if (!session) throw new Error("The wallet did not provide an account.");
       if (generation.current !== currentGeneration) return;
       selectSession(wallet, session.account, session.chainId);
@@ -404,7 +565,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     } finally {
       if (generation.current === currentGeneration) setConnecting(false);
     }
-  }, [options, privyAppId, selectSession, clearPrivyTimeout]);
+  }, [options, privyAppId, privyFailed, selectSession, clearPrivyTimeout]);
 
   const switchChain = useCallback(async (target: number) => {
     if (target !== BASE_CHAIN_ID) throw new Error("Only Base mainnet is supported.");
@@ -424,10 +585,19 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, [selected]);
 
   const switchToBase = useCallback(() => switchChain(BASE_CHAIN_ID), [switchChain]);
+  // Stable identity so the modal's focus trap does not re-fire on renders.
+  const cancelWalletConnect = useCallback(() => {
+    wcAbort.current?.();
+    setWcUri(null);
+  }, []);
   // "ready" only once Privy itself reports ready; before that the buttons
   // honestly say sign-in is still loading instead of failing on tap.
   const emailWallet: EmailWalletStatus =
-    privyAppId === null ? "loading" : !privyAppId ? "setup" : privyReady ? "ready" : "loading";
+    privyAppId === null ? "loading"
+      : !privyAppId ? "setup"
+        : privyReady ? "ready"
+          : privyFailed ? "error"
+            : "loading";
   const value = useMemo<WalletState>(() => ({
     account,
     provider: selected?.provider ?? null,
@@ -448,6 +618,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     <WalletContext.Provider value={value}>
       {privyAppId ? (
         <PrivyBridge
+          key={privyBridgeKey}
           appId={privyAppId}
           onControls={onPrivyControls}
           onSession={onPrivySession}
@@ -460,7 +631,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       {wcUri ? (
         <WalletConnectModal
           uri={wcUri}
-          onCancel={() => { wcAbort.current?.(); setWcUri(null); }}
+          onCancel={cancelWalletConnect}
         />
       ) : null}
     </WalletContext.Provider>

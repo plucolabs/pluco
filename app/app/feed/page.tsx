@@ -15,7 +15,7 @@ export default function AppFeed() {
       <p className="text-[11px] uppercase tracking-[.28em] text-faint">Feed</p>
       <h1 className="mt-4 text-3xl font-semibold sm:text-4xl">What is new</h1>
       <p className="mt-3 max-w-[520px] text-sm leading-6 text-body">
-        The latest pieces listed on PLUCO, read live from Base.
+        The latest active listings in the newest-220 scan per marketplace, read live from Base.
       </p>
 
       {loading && !items.length ? (
@@ -62,7 +62,7 @@ export default function AppFeed() {
           <span className="mx-auto grid h-11 w-11 place-items-center rounded-full border border-line bg-surface">
             <Rss size={18} aria-hidden="true" />
           </span>
-          <p className="mt-3 text-[13px] text-body">Nothing listed right now. New pieces appear here as they are listed.</p>
+          <p className="mt-3 text-[13px] text-body">Nothing in the current listing scan right now. New listings appear here as they are scanned.</p>
           <Link href="/app/explore" className="btn-secondary mt-4 inline-flex">
             <Compass size={14} aria-hidden="true" /> Explore collections
           </Link>

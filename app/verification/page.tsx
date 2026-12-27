@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Attribution & trust",
   description: "What PLUCO can and cannot establish about collection control and creator attribution.",
-};
+  path: "/verification/",
+});
 
 const signals = [
   {

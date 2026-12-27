@@ -381,8 +381,9 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
       <h2 className="mt-3 flex items-center gap-2 text-[20px]"><Check size={18} aria-hidden="true" /> Your wallet address</h2>
       <p className="mt-2 break-all font-mono text-[13px] text-paper">{address}</p>
       <p className="mt-3 max-w-[460px] text-[13px] leading-6 text-body">
-        Send ETH or any major stablecoin on Base to this address to start minting or buying. Your seed phrase
-        restores it on any device. Unlock it above with your passphrase to see balances and send.
+        This legacy device wallet is for recovery only — it is not connected to the marketplace, so it cannot
+        mint or buy. Use your email wallet or a wallet app for that. Your seed phrase restores this wallet on
+        any device; unlock it above with your passphrase to see balances, reveal the seed phrase, or withdraw.
       </p>
     </div>
   );

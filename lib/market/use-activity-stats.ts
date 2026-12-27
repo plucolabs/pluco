@@ -14,18 +14,22 @@ type ActivityStatsState = {
   byCollection: Map<string, CollectionActivityStats>;
 };
 
-let shared: Promise<Map<string, CollectionActivityStats>> | null = null;
+const FRESH_MS = 60_000;
+let shared: { at: number; promise: Promise<Map<string, CollectionActivityStats>> } | null = null;
 
 function loadStats(): Promise<Map<string, CollectionActivityStats>> {
-  if (!shared) {
-    shared = readMarketActivity()
+  // Expire the shared read so a later remount revalidates instead of
+  // serving the first activity window of the session forever.
+  if (!shared || Date.now() - shared.at >= FRESH_MS) {
+    const promise = readMarketActivity()
       .then((page) => activityStatsByCollection(page.events))
       .catch((error: unknown) => {
-        shared = null;
+        if (shared?.promise === promise) shared = null;
         throw error;
       });
+    shared = { at: Date.now(), promise };
   }
-  return shared;
+  return shared.promise;
 }
 
 /** Recent-window sale stats per collection, shared across market surfaces. */

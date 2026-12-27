@@ -1,18 +1,13 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { PageHero } from "@/components/layout/page-hero";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Legal, terms and privacy",
   description:
     "PLUCO terms, fees and privacy in plain language: what data sign-in providers process, what stays onchain, and what PLUCO does not do with your data.",
-  alternates: { canonical: "/legal/" },
-  openGraph: {
-    title: "Legal, terms and privacy | PLUCO",
-    description:
-      "PLUCO terms, fees and privacy in plain language: sign-in data, onchain data, and fees on Base.",
-    url: "/legal/",
-  },
-};
+  path: "/legal/",
+});
 
 const sections = [
   {

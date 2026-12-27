@@ -1,20 +1,16 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
 import { ArrowUpRight, BookOpen, Users } from "lucide-react";
 import { GitHubIcon } from "@/components/ui/brand-icons";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Contact",
   description:
     "Reach PLUCO through GitHub issues, read the docs, or check community status. No support email — these are the channels that are actually read.",
-  alternates: { canonical: "/contact/" },
-  openGraph: {
-    title: "Contact | PLUCO",
-    description: "Reach PLUCO through GitHub issues, the docs, or the community page.",
-    url: "/contact/",
-  },
-};
+  path: "/contact/",
+});
 
 const channels = [
   {

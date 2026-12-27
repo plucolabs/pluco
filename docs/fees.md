@@ -11,10 +11,10 @@ All amounts are native ETH on Base (chain ID 8453). The marketplace credits sale
 | Register a collection | Registrant pays Base gas | No PLUCO protocol fee | No protocol fee |
 | List a token | Seller pays Base gas | No PLUCO protocol fee | No protocol fee |
 | Mint from the deployed reference collection | Minter | 2.5% of mint price to treasury | 10% maximum |
-| Secondary sale on the deployed marketplace | Buyer | 2.5% of sale price to treasury | 5% maximum |
-| Resale royalty | Buyer, from sale proceeds | 7.5% default on the reference collection | Collection owner can change the royalty setting |
+| Secondary sale on the deployed marketplace | Deducted from sale proceeds (buyer pays the listed price) | 2.5% of sale price credited to treasury | 5% maximum |
+| Resale royalty (PLUCO marketplace) | Deducted from sale proceeds (buyer pays the listed price) | 7.5% default on the reference collection, credited to the royalty receiver to withdraw | Collection owner can change the royalty setting; other venues may not honour EIP-2981 |
 
-The reference collection's 2.5% mint fee and the marketplace's 2.5% secondary-sale fee are the settings recorded in the verified Base deployment manifest. Newly launched collections choose their own primary mint fee during deployment, up to the contract's 10% cap. The marketplace owner can change the secondary-sale fee up to its 5% cap. The reference collection owner can change its EIP-2981 royalty setting; 7.5% is the deployed default, not an immutable promise. Third-party marketplaces decide whether and how to honor EIP-2981 royalties.
+The reference collection's 2.5% mint fee and the marketplace's 2.5% secondary-sale fee are the settings recorded in the verified Base deployment manifest. Newly launched collections choose their own primary mint fee during deployment (2.5% by default in the launch UI), up to the contract's 10% cap. The marketplace owner can change the secondary-sale fee up to its 5% cap. The reference collection owner can change its EIP-2981 royalty setting; 7.5% is the deployed default, not an immutable promise. Third-party marketplaces decide whether and how to honor EIP-2981 royalties.
 
 ## Secondary-sale settlement
 

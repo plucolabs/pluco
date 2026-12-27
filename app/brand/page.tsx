@@ -1,21 +1,17 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { PageHero } from "@/components/layout/page-hero";
 import { Reveal } from "@/components/ui/reveal";
 import { Download } from "lucide-react";
 import { Circuitry } from "@/components/ui/circuitry";
 import { asset } from "@/lib/asset";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Brand",
   description:
     "The PLUCO identity: wordmark, alien glyph circuitry, black-and-white palette and type system, with downloadable assets.",
-  alternates: { canonical: "/brand/" },
-  openGraph: {
-    title: "Brand | PLUCO",
-    description: "The PLUCO wordmark, palette and type system.",
-    url: "/brand/",
-  },
-};
+  path: "/brand/",
+});
 
 // The actual design tokens from app/globals.css — keep these in step.
 const swatches = [
@@ -73,9 +69,14 @@ export default function BrandPage() {
             <p className="mt-3 text-sm leading-6 text-body">
               White on transparent for dark surfaces, black on transparent for light ones — download the PNG below. The alien glyph circuitry identity layer runs behind it: straight traces, spread with blended opacity, black and white only.
             </p>
-            <a href={asset("/brand/pluco-wordmark-white.png")} download className="focus-ring mt-8 inline-block rounded-full border border-paper/20 bg-paper/[.06] px-6 py-3 text-sm font-semibold hover:border-paper/40">
-              <span className="inline-flex items-center gap-2"><Download size={14} aria-hidden="true" /> Download PNG</span>
-            </a>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <a href={asset("/brand/pluco-wordmark-white.png")} download className="focus-ring inline-block rounded-full border border-paper/20 bg-paper/[.06] px-6 py-3 text-sm font-semibold hover:border-paper/40">
+                <span className="inline-flex items-center gap-2"><Download size={14} aria-hidden="true" /> White PNG</span>
+              </a>
+              <a href={asset("/brand/pluco-wordmark-black.png")} download className="focus-ring inline-block rounded-full border border-paper/20 bg-paper/[.06] px-6 py-3 text-sm font-semibold hover:border-paper/40">
+                <span className="inline-flex items-center gap-2"><Download size={14} aria-hidden="true" /> Black PNG</span>
+              </a>
+            </div>
           </div>
         </div>
       </section>

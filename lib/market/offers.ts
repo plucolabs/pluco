@@ -13,9 +13,13 @@ export type LocalOffer = {
   collectionName: string;
   tokenId: number | null;
   priceEth: number;
+  /** Exact offer amount in wei (decimal string); priceEth is display only. */
+  priceWei: string;
   from: string;
   /** Unix seconds. */
   at: number;
+  /** Unix seconds; null = no expiry recorded (legacy rows). */
+  expiresAt: number | null;
 };
 
 /** Storage key. The v2 name leaves the old un-attributed list alone. */
@@ -30,10 +34,29 @@ export type OfferStorage = {
   setItem(key: string, value: string): void;
 };
 
+const WEI_PER_ETH = 10n ** 18n;
+
 function cleanEth(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   if (value <= 0 || value > MAX_OFFER_ETH) return null;
-  return Number(value.toFixed(4));
+  // Never round to 4dp: a small real offer must not collapse to 0.
+  return value;
+}
+
+/** Exact wei for a stored row: prefer priceWei, else derive from priceEth. */
+function cleanWei(value: unknown, priceEth: number): string | null {
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    const wei = BigInt(value);
+    if (wei > 0n && wei <= BigInt(MAX_OFFER_ETH) * WEI_PER_ETH) return wei.toString();
+    return null;
+  }
+  // Legacy rows only had a float; convert via its decimal string so
+  // 0.00001 ETH stays 10000000000000 wei instead of rounding to zero.
+  const text = String(priceEth);
+  if (!/^\d+(\.\d+)?$/.test(text)) return null;
+  const [whole, frac = ""] = text.split(".");
+  const wei = BigInt(whole) * WEI_PER_ETH + BigInt((frac + "0".repeat(18)).slice(0, 18) || "0");
+  return wei > 0n ? wei.toString() : null;
 }
 
 /** Parse a stored offer list, dropping every row that is not well formed. */
@@ -51,6 +74,7 @@ export function parseOffers(raw: string | null | undefined): LocalOffer[] {
     if (!row || typeof row !== "object") continue;
     const value = row as Record<string, unknown>;
     const priceEth = cleanEth(value.priceEth);
+    const priceWei = priceEth === null ? null : cleanWei(value.priceWei, priceEth);
     if (
       typeof value.id !== "string" ||
       !value.id ||
@@ -60,7 +84,8 @@ export function parseOffers(raw: string | null | undefined): LocalOffer[] {
       typeof value.collectionName !== "string" ||
       typeof value.from !== "string" ||
       !value.from ||
-      priceEth === null
+      priceEth === null ||
+      priceWei === null
     ) {
       continue;
     }
@@ -69,6 +94,12 @@ export function parseOffers(raw: string | null | undefined): LocalOffer[] {
         ? value.tokenId
         : null;
     const at = typeof value.at === "number" && Number.isFinite(value.at) ? value.at : 0;
+    const expiresAt =
+      typeof value.expiresAt === "number" && Number.isFinite(value.expiresAt) && value.expiresAt > 0
+        ? Math.floor(value.expiresAt)
+        : null;
+    // Expired local offers are not live bids; drop them on read.
+    if (expiresAt !== null && expiresAt <= Math.floor(Date.now() / 1000)) continue;
     offers.push({
       id: value.id,
       itemId: value.itemId,
@@ -76,8 +107,10 @@ export function parseOffers(raw: string | null | undefined): LocalOffer[] {
       collectionName: value.collectionName,
       tokenId,
       priceEth,
+      priceWei: priceWei as string,
       from: value.from,
       at,
+      expiresAt,
     });
   }
   return offers.slice(-MAX_LOCAL_OFFERS);
@@ -106,9 +139,31 @@ export type NewOffer = {
   collectionName: string;
   tokenId?: number | null;
   priceEth: number;
+  /** Exact wei; derived from priceEth when omitted. */
+  priceWei?: string;
   from: string;
   at?: number;
+  /** Unix seconds. Defaults to 7 days from `at`, matching the onchain book. */
+  expiresAt?: number | null;
 };
+
+export const LOCAL_OFFER_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+/** An existing live offer by the same wallet on the same item/collection. */
+export function duplicateOffer(
+  offers: LocalOffer[],
+  input: { itemId?: string; collectionKey: string; from: string }
+): LocalOffer | null {
+  const itemId = (input.itemId ?? "").trim();
+  return (
+    offers.find(
+      (offer) =>
+        offer.from.toLowerCase() === input.from.trim().toLowerCase() &&
+        offer.itemId === itemId &&
+        offer.collectionKey === input.collectionKey
+    ) ?? null
+  );
+}
 
 /**
  * Record an offer, replacing an earlier offer by the same wallet on the same
@@ -118,6 +173,8 @@ export function addOffer(storage: OfferStorage | null | undefined, input: NewOff
   const priceEth = cleanEth(input.priceEth);
   const from = input.from.trim();
   if (priceEth === null || !from || !input.collectionKey) return null;
+  const priceWei = cleanWei(input.priceWei, priceEth);
+  if (priceWei === null) return null;
   const itemId = (input.itemId ?? "").trim();
   const at = Number.isFinite(input.at) ? Math.floor(input.at as number) : Math.floor(Date.now() / 1000);
   const offers = loadOffers(storage);
@@ -136,8 +193,15 @@ export function addOffer(storage: OfferStorage | null | undefined, input: NewOff
     collectionName: input.collectionName,
     tokenId: itemId && typeof input.tokenId === "number" ? input.tokenId : null,
     priceEth,
+    priceWei,
     from: prior ? prior.from : from,
     at,
+    expiresAt:
+      input.expiresAt === null
+        ? null
+        : typeof input.expiresAt === "number" && Number.isFinite(input.expiresAt)
+          ? Math.floor(input.expiresAt)
+          : Math.floor(Date.now() / 1000) + LOCAL_OFFER_TTL_SECONDS,
   });
   const trimmed = next.slice(-MAX_LOCAL_OFFERS);
   if (storage) saveOffers(storage, trimmed);
@@ -153,7 +217,9 @@ export function offersForItem(offers: LocalOffer[], itemId: string, collectionKe
 
 export function bestOffer(offers: LocalOffer[]): LocalOffer | null {
   if (!offers.length) return null;
-  return offers.reduce((best, offer) => (offer.priceEth > best.priceEth ? offer : best));
+  return offers.reduce((best, offer) =>
+    BigInt(offer.priceWei) > BigInt(best.priceWei) ? offer : best
+  );
 }
 
 export function offersBy(offers: LocalOffer[], from: string): LocalOffer[] {
@@ -172,7 +238,7 @@ export function asMarketOffer(offer: LocalOffer): Offer {
     priceEth: offer.priceEth,
     from: offer.from,
     at: offer.at,
-    expiresAt: null,
+    expiresAt: offer.expiresAt,
     source: "local",
   };
 }

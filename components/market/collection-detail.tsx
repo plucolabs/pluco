@@ -50,7 +50,9 @@ import { isAddress } from "@/lib/chain-config";
 import { readCollectionMetadata, type CollectionMetadata } from "@/lib/collection-metadata";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth, timeAgo } from "@/lib/market/format";
-import { activityStatsByCollection, listedPercent, traitFacetsFor } from "@/lib/market/collection-stats";
+import { activityStatsByCollection, listedPercent, traitFacetsFor, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
+import { OFFER_SCAN_NOTE } from "@/lib/market/collection-chain";
+import { safeMetadataHref } from "@/lib/market/uri";
 import {
   readCollectionItems,
   readCollectionOffers,
@@ -97,7 +99,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   const address = rawAddress.trim();
   const invalid = Boolean(address) && !isAddress(address);
   const key = address.toLowerCase();
-  const { catalog } = useCatalog();
+  const { catalog, loading: catalogLoading, error: catalogError, stale: catalogStale, catalogAgeSeconds } = useCatalog();
 
   const [detail, setDetail] = useState<{ loading: boolean; data: ChainCollectionDetail | null; error: string | null }>({
     loading: Boolean(address) && !invalid,
@@ -241,7 +243,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
         priceEth: offer.priceEth,
         from: offer.from,
         at: offer.at,
-        expiresAt: null,
+        expiresAt: offer.expiresAt,
         source: "local" as const,
       }));
   }, [key]);
@@ -250,7 +252,11 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
     () => [...(chainOffers ?? []), ...localOffers].sort((a, b) => b.priceEth - a.priceEth),
     [chainOffers, localOffers]
   );
-  const bestOffer = offers.length ? offers[0].priceEth : summary?.topOfferEth ?? null;
+  const bestOfferRow = offers.length ? offers[0] : null;
+  const bestOffer = bestOfferRow ? bestOfferRow.priceEth : summary?.topOfferEth ?? null;
+  const bestOfferSource = bestOfferRow
+    ? bestOfferRow.source === "local" ? "this browser only, not onchain" : "onchain"
+    : null;
 
   const saleStats = useMemo(
     () => (events ? activityStatsByCollection(events).get(key) ?? null : null),
@@ -333,7 +339,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
     meta?.website ? { label: "Website", href: meta.website, Icon: Globe } : null,
     meta?.twitter ? { label: "X (Twitter)", href: meta.twitter, Icon: XIcon } : null,
     meta?.discord ? { label: "Discord", href: meta.discord, Icon: DiscordIcon } : null,
-  ].filter((row): row is NonNullable<typeof row> => row !== null);
+  ].filter((row): row is NonNullable<typeof row> => row !== null && row.href.startsWith("https://"));
 
   const toggleTrait = (type: string, value: string) => {
     setTraitFilter((current) => {
@@ -469,13 +475,13 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <Stat label="Owners" icon={STAT_ICONS.owners} hint={owners?.partial ? "partial scan" : undefined}>
             {owners === null ? "…" : owners.owners === null ? "—" : compact(owners.owners)}
           </Stat>
-          <Stat label="Floor price" icon={STAT_ICONS.floor}>
+          <Stat label="Floor price" icon={STAT_ICONS.floor} hint={catalogLoading && !catalog ? "reading catalog…" : catalogError && !summary ? "catalog unavailable" : "in catalog scan"}>
             {floor === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(floor)} ETH</>}
           </Stat>
-          <Stat label="Listed" icon={STAT_ICONS.listed} hint={listedPct === null ? undefined : listedPct.toFixed(1) + "% of items"}>
-            {compact(listedCount)}
+          <Stat label="Listed" icon={STAT_ICONS.listed} hint={catalogLoading && !catalog ? "reading catalog…" : catalogError && !summary ? "unknown — catalog unavailable" : listedPct === null ? "in catalog scan" : listedPct.toFixed(1) + "% of items · scan"}>
+            {catalogLoading && !catalog ? "…" : catalogError && !summary ? "—" : compact(listedCount)}
           </Stat>
-          <Stat label="Best offer" icon={STAT_ICONS.bestOffer}>
+          <Stat label="Best offer" icon={STAT_ICONS.bestOffer} hint={bestOfferSource ?? undefined}>
             {bestOffer === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(bestOffer)} ETH</>}
           </Stat>
           <Stat
@@ -487,6 +493,12 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           </Stat>
         </dl>
 
+        <p className="mt-3 text-[11px] leading-5 text-faint">
+          {CATALOG_SCAN_NOTE}
+          {catalogLoading && !catalog ? " Catalog is still loading, so floor and listed counts are not final yet." : ""}
+          {catalogError ? " Catalog read issue: " + catalogError : ""}
+          {catalogStale && catalogAgeSeconds !== null ? " Catalog data was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating." : ""}
+        </p>
         <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1.5 text-[12.5px] text-mute">
           <span className="inline-flex items-center gap-1.5"><STAT_ICONS.mint size={14} aria-hidden="true" className="text-faint" />Mint price <span className="num text-paper">{data.mintPriceEth ? data.mintPriceEth + " ETH" : "—"}</span></span>
           <span className="inline-flex items-center gap-1.5"><ShoppingBag size={14} aria-hidden="true" className="text-faint" />Sale <span className="text-paper">{data.saleOpen === null ? "—" : data.saleOpen ? "Open" : "Closed"}</span></span>
@@ -498,9 +510,9 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               {saleStats.lastSaleAt ? <span className="text-faint"> · {timeAgo(saleStats.lastSaleAt)}</span> : null}
             </span>
           ) : null}
-          {data.metadataURI ? (
+          {safeMetadataHref(data.metadataURI) ? (
             <a
-              href={data.metadataURI.replace(/^ipfs:\/\//, "https://ipfs.io/ipfs/")}
+              href={safeMetadataHref(data.metadataURI)}
               target="_blank"
               rel="noreferrer"
               className="link-underline inline-flex items-center gap-1 text-paper"
@@ -657,6 +669,12 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           </section>
         ) : (
           <section aria-label="Collection offers" className="mt-5">
+            <p className="mb-3 text-[11px] leading-5 text-faint">
+              {chainOffers === null
+                ? "Onchain offers are not enabled for this deployment; any offers below are browser-local records from this device only, not onchain bids. "
+                : ""}
+              {OFFER_SCAN_NOTE}
+            </p>
             {chainOffers === undefined ? (
               <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
                 <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading the offer book…

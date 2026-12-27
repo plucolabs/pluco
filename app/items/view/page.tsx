@@ -1,9 +1,15 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { Loader2 } from "lucide-react";
 import { Suspense } from "react";
 import { ItemDetail } from "@/components/market/item-detail";
 
-export const metadata: Metadata = { title: "Item" };
+export const metadata: Metadata = pageMetadata({
+  title: "Item",
+  description: "Artwork on Base, traded on PLUCO.",
+  path: "/items/view/",
+  noindex: true,
+});
 
 export default function ItemPage() {
   return (

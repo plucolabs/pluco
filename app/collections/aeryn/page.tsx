@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import Image from "next/image";
 import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
@@ -6,10 +7,11 @@ import { Reveal } from "@/components/ui/reveal";
 import { asset } from "@/lib/asset";
 import { ExternalLink } from "lucide-react";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "AERYN GEM MT",
-  description: "AERYN GEM MT — archived showcase of four graded-card pieces issued on Base; current listings live on OpenSea.",
-};
+  description: "AERYN GEM MT — archived showcase of four graded-card pieces issued on Base (edition numbering #/200); current listings live on OpenSea.",
+  path: "/collections/aeryn/",
+});
 
 const CONTRACT = "0xb51639e0489cbd7d5dfb60c552db3ba6ce6e6992";
 const COLLECTION = "https://opensea.io/collection/aeryn-gem-mt-10-slab-552734664";

@@ -1,9 +1,15 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { PageHero } from "@/components/layout/page-hero";
 import { Mail, Users } from "lucide-react";
 
-export const metadata: Metadata = { title: "Community" };
+export const metadata: Metadata = pageMetadata({
+  title: "Community",
+  description:
+    "PLUCO community status: no membership rooms, holder-only sessions or community events are live yet.",
+  path: "/community/",
+});
 
 export default function CommunityPage() {
   return (

@@ -6,5 +6,11 @@ pluco-tile-dark.png        Rounded black tile with the white wordmark, for READM
 pluco-tile-light.png       Rounded tile variant for light mode.
 pluco-badge.png            Square badge, for share cards.
 vectolith-logo.svg         Vector wordmark.
+alien-glyph-circuitry.webp Alien-glyph circuitry artwork, used as the share-card / identity backdrop.
 
-Palette: black (#0a0a0a) and white (#f4f3f1) only. No accent colour is used anywhere in the interface.
+Brand palette: black (#0a0a0a) and white (#f4f3f1). The interface identity
+is black and white — no brand accent colour. Colour appears only as
+functional, semantic signalling, never as decoration: danger/error red
+(--danger #ff7777 in app/globals.css, plus red-400 alerts), market up/down
+(emerald/red), active-state emerald, and amber warnings for unverified
+tokens. Third-party wallet/token brand marks keep their own colours.

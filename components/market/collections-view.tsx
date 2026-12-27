@@ -26,7 +26,7 @@ const SORTS: { key: Sort; label: string }[] = [
 ];
 
 export function CollectionsView() {
-  const { loading, catalog, error } = useCatalog();
+  const { loading, catalog, error, stale, catalogAgeSeconds, reload } = useCatalog();
   const activityStats = useActivityStats();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
@@ -124,7 +124,13 @@ export function CollectionsView() {
         <Layers size={14} aria-hidden="true" />
         {rows.length} of {collections.length} collections
       </p>
-      <p className="mt-1 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE} {ACTIVITY_STATS_NOTE}</p>
+      <p className="mt-1 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE} {ACTIVITY_STATS_NOTE}{stale && catalogAgeSeconds !== null ? " Shown catalog was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating." : ""}</p>
+      {error && collections.length ? (
+        <p role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-gold">
+          <span className="min-w-0 flex-1">Catalog refresh issue: {error} Showing the last read catalog.</span>
+          <button type="button" onClick={reload} className="btn-secondary h-8 px-3 text-[12px]">Retry</button>
+        </p>
+      ) : null}
 
       {error && !collections.length ? (
         <p role="alert" className="mt-4 flex items-start gap-2.5 rounded-2xl border border-line bg-surface px-5 py-6 text-[13px] leading-6 text-mute">

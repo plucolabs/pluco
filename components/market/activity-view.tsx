@@ -27,9 +27,13 @@ export function ActivityView() {
     let live = true;
     void readMarketActivity().then((result) => {
       if (!live) return;
-      setPage(result);
-      // readMarketActivity returns exact block + log-index order; keep it.
-      setEvents(result.events);
+      setPage((current) => current && reloadNonce > 0 ? { ...result, fromBlock: Math.min(result.fromBlock, current.fromBlock) } : result);
+      // Merge so a retry/refresh never drops older windows already loaded.
+      setEvents((current) => {
+        if (!current.length) return result.events;
+        const seen = new Set(result.events.map((event) => event.id));
+        return [...result.events, ...current.filter((event) => !seen.has(event.id))];
+      });
       setError("");
     }).catch((cause: unknown) => {
         if (live) setError(explainRpcError(cause));

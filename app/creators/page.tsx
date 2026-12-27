@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { ArrowRight, Compass } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
@@ -9,11 +10,12 @@ import {
   CreatorSteps,
 } from "@/components/marketing/creator-pitch";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Creators",
   description:
-    "Launch a collection on PLUCO, mint up to 200 pieces on Base and earn royalties on every resale.",
-};
+    "Launch a collection on PLUCO with a supply of up to 100,000 pieces on Base and earn royalties on resales through the PLUCO marketplace.",
+  path: "/creators/",
+});
 
 export default function CreatorsPage() {
   return (
@@ -21,7 +23,7 @@ export default function CreatorsPage() {
       <PageHero
         eyebrow="Creators"
         title="A place for work worth discovering."
-        body="Launch your own collection on Base, mint up to 200 pieces and keep earning a royalty every time your work is resold. No applications, no invites — bring the work and open the door."
+        body="Launch your own collection on Base with a supply of up to 100,000 pieces and earn a royalty on resales through the PLUCO marketplace (other venues may not honour EIP-2981). No applications, no invites — bring the work and open the door."
       />
       <section className="border-b border-line">
         <div className="wrap flex flex-wrap items-center justify-center gap-3 py-6">

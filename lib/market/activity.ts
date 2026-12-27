@@ -1,8 +1,8 @@
 "use client";
 
-import { Contract, Interface, JsonRpcProvider, formatEther } from "ethers";
-import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
-import { getBaseProvider } from "@/lib/rpc";
+import { Contract, Interface, formatEther } from "ethers";
+import { loadChainConfig } from "@/lib/chain-config";
+import { getBaseProvider, withTimeout } from "@/lib/rpc";
 import { ActivityEvent } from "./types";
 import { ACTIVITY_WINDOW_BLOCKS } from "./collection-stats";
 
@@ -33,6 +33,10 @@ export type MarketActivityPage = {
 };
 
 export async function readMarketActivity(toBlock?: number): Promise<MarketActivityPage> {
+  return withTimeout(readMarketActivityInner(toBlock), 25_000, "Reading marketplace activity timed out. Retry in a moment.");
+}
+
+async function readMarketActivityInner(toBlock?: number): Promise<MarketActivityPage> {
   const config = await loadChainConfig();
   const deployments = [
     { address: config.marketplace, tx: config.marketplaceDeploymentTx },
@@ -62,7 +66,7 @@ export async function readMarketActivity(toBlock?: number): Promise<MarketActivi
   function blockTime(number: number): Promise<number> {
     const cached = blockCache.get(number);
     if (cached) return cached;
-    const pending = provider.getBlock(number).then((block) => block?.timestamp ?? 0);
+    const pending = provider.getBlock(number).then((block) => block?.timestamp ?? 0).catch(() => 0);
     blockCache.set(number, pending);
     return pending;
   }
@@ -101,6 +105,7 @@ export async function readMarketActivity(toBlock?: number): Promise<MarketActivi
     }
 
     const events = await Promise.all(logs.map(async (log): Promise<{ blockNumber: number; logIndex: number; event: ActivityEvent } | null> => {
+     try {
       const parsed = iface.parseLog({ topics: [...log.topics], data: log.data });
       if (!parsed) return null;
       const name = parsed.name;
@@ -176,6 +181,10 @@ export async function readMarketActivity(toBlock?: number): Promise<MarketActivi
         source: "chain",
         },
       };
+     } catch {
+      // One undecodable/unreadable event must not sink the whole feed.
+      return null;
+     }
     }));
 
     return {

@@ -48,3 +48,15 @@ export function safeImageUri(uri: string): string {
   if (SAFE_IMAGE_DATA.test(normalized)) return normalized;
   return "";
 }
+
+/**
+ * Href for a metadata link rendered as an <a>. Only https:// and ipfs://
+ * (rewritten to the gateway) are allowed; http:, javascript:, data: and
+ * every other scheme return "" so the link is not rendered at all.
+ */
+export function safeMetadataHref(uri: string): string {
+  const trimmed = uri.trim();
+  if (trimmed.startsWith("https://")) return trimmed;
+  if (trimmed.startsWith("ipfs://")) return normalizeUri(trimmed);
+  return "";
+}

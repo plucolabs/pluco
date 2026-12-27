@@ -11,12 +11,14 @@ const routes: { path: string; priority: number }[] = [
   { path: "/", priority: 1 },
   { path: "/explore", priority: 0.9 },
   { path: "/collections", priority: 0.9 },
+  { path: "/collections/aeryn", priority: 0.5 },
   { path: "/marketplace", priority: 0.9 },
   { path: "/trade", priority: 0.8 },
   { path: "/creators", priority: 0.8 },
   { path: "/rankings", priority: 0.7 },
   { path: "/activity", priority: 0.7 },
   { path: "/about", priority: 0.6 },
+  { path: "/verification", priority: 0.6 },
   { path: "/protocol", priority: 0.6 },
   { path: "/docs", priority: 0.6 },
   { path: "/brand", priority: 0.5 },
@@ -27,13 +29,13 @@ const routes: { path: string; priority: number }[] = [
 ];
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  // No lastModified: these pages render live onchain data, so a build-time
-  // timestamp would be a fabricated freshness claim.
+  // No lastModified or changeFrequency: these pages render live onchain
+  // data, so a build-time timestamp or a guessed update cadence would be a
+  // fabricated freshness claim.
   return routes.map(({ path, priority }) => ({
     // The Worker serves the trailing-slash form directly (trailingSlash is
     // on; the bare path redirects to it), so emit that canonical form.
     url: path === "/" ? `${base}/` : `${base}${path}/`,
-    changeFrequency: "weekly",
     priority,
   }));
 }

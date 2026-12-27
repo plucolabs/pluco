@@ -5,6 +5,7 @@ import { BrowserProvider, Contract, isAddress, keccak256, toUtf8Bytes, ZeroHash 
 import { ExternalLink, Loader2, PenLine } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
+import { waitForReceipt } from "@/lib/rpc";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 import { mismatchEvidence, resolveEvidenceUri, validateClaimDraft } from "@/lib/claim-validation";
 
@@ -59,7 +60,7 @@ export function CreatorClaimForm() {
     setMessage("");
     setTxHash("");
     if (!account || !provider) { setMessage("Connect a wallet before submitting a creator claim."); return; }
-    if (!isAddress(collection)) { setMessage("Enter a valid collection contract address."); return; }
+    if (!isAddress(collection) || collection.toLowerCase() === "0x0000000000000000000000000000000000000000") { setMessage("Enter a valid non-zero collection contract address."); return; }
     const invalid = validateClaimDraft({ collection, tokenId, statement, contentHash, evidenceURI, validDays });
     if (invalid) { setMessage(invalid); return; }
     const days = Number(validDays);
@@ -99,7 +100,7 @@ export function CreatorClaimForm() {
       const tx = await contract.attest(authorization, signature);
       setTxHash(String(tx.hash));
       setMessage("Claim transaction submitted. Waiting for Base confirmation…");
-      const receipt = await tx.wait();
+      const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("The claim transaction was not confirmed successfully.");
       setMessage("Creator claim confirmed on Base. This is a signed authorship claim, not independent proof of authorship.");
     } catch (error) {

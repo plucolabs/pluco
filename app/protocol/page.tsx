@@ -1,13 +1,18 @@
-import type { Metadata } from "next";
+"use client";
+
+import { useEffect, useState } from "react";
 import { PageHero } from "@/components/layout/page-hero";
 import { ProtocolStats } from "@/components/marketing/protocol-stats";
 import { Button } from "@/components/ui/button";
+import { loadChainConfig } from "@/lib/chain-config";
 
-export const metadata: Metadata = { title: "How it works" };
-
-const REGISTRY = process.env.NEXT_PUBLIC_VECTOLITH_REGISTRY || "";
-const MARKETPLACE = process.env.NEXT_PUBLIC_VECTOLITH_MARKETPLACE || "";
-const CHAIN_ID = 8453; // Base mainnet only
+// Deployed addresses come from the same config source as the rest of the
+// site (loadChainConfig: /config.json with the chain-config fallbacks), not
+// from build-time env alone — env-only reads showed live contracts as
+// undeployed. Initial state mirrors those fallbacks so the
+// addresses render immediately, then config.json values replace them.
+const FALLBACK_REGISTRY = "0x9218b355bb2e69a0f53e072c697e74e1ad63f9ff";
+const FALLBACK_MARKETPLACE = "0x0bbdc74bd7144a32f29196753fd7727995df8e3c";
 const EXPLORER = "https://basescan.org";
 const NETWORK = "Base";
 
@@ -25,12 +30,12 @@ const layers = [
   {
     k: "03",
     t: "Marketplace",
-    d: "Non-custodial settlement. Sellers keep the token and approve the contract. Buyers pay the listed price. Royalties are optional: the marketplace consults EIP-2981 when a collection supports it, subject to the deployed contract's settlement rules.",
+    d: "Non-custodial settlement. Sellers keep the token and approve the contract. Buyers pay the listed price. On PLUCO marketplace resales the EIP-2981 royalty is credited to the creator, who withdraws it from Studio; other venues may not honour EIP-2981.",
   },
   {
     k: "04",
     t: "Treasury",
-    d: "A 2.5% protocol fee on secondary sales, hard-capped at 5% in the contract. Fees are native ETH on Base, paid to the treasury address on settlement.",
+    d: "A 2.5% protocol fee on secondary sales, hard-capped at 5% in the contract. It is deducted from the sale proceeds and credited to the treasury in native ETH on Base, to be withdrawn — the buyer pays the listed price, not price plus fee.",
   },
 ];
 
@@ -41,6 +46,25 @@ const steps = [
 ];
 
 export default function ProtocolPage() {
+  const [registry, setRegistry] = useState(FALLBACK_REGISTRY);
+  const [marketplace, setMarketplace] = useState(FALLBACK_MARKETPLACE);
+
+  useEffect(() => {
+    let live = true;
+    loadChainConfig()
+      .then((config) => {
+        if (!live) return;
+        if (config.registry) setRegistry(config.registry);
+        if (config.marketplace) setMarketplace(config.marketplace);
+      })
+      .catch(() => {
+        // Keep the fallback addresses; they match chain-config's defaults.
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
   return (
     <main>
       <PageHero
@@ -53,7 +77,6 @@ export default function ProtocolPage() {
         <ProtocolStats />
         <p className="mt-4 text-[11px] uppercase tracking-[.16em] text-faint">
           Live from {NETWORK}
-          {REGISTRY ? "" : " · registry not deployed yet, so counters stay empty"}
         </p>
       </section>
 
@@ -103,8 +126,8 @@ export default function ProtocolPage() {
           <h2 className="mt-4 text-[28px] leading-[1.12] sm:text-[36px]">Verify, don&apos;t trust.</h2>
           <div className="mt-10 border-t border-line">
             {[
-              { name: "Collection registry", addr: REGISTRY },
-              { name: "Marketplace", addr: MARKETPLACE },
+              { name: "Collection registry", addr: registry },
+              { name: "Marketplace", addr: marketplace },
             ].map((c) => (
               <div
                 key={c.name}
@@ -121,7 +144,7 @@ export default function ProtocolPage() {
                     {c.addr}
                   </a>
                 ) : (
-                  <p className="font-mono text-[13px] text-faint">Pending deploy</p>
+                  <p className="font-mono text-[13px] text-faint">Address unavailable — check config</p>
                 )}
               </div>
             ))}

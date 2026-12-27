@@ -1,9 +1,15 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { Loader2 } from "lucide-react";
 import { Suspense } from "react";
 import { ProfileView } from "@/components/market/profile-view";
 
-export const metadata: Metadata = { title: "Profile" };
+export const metadata: Metadata = pageMetadata({
+  title: "Profile",
+  description: "A collector profile on PLUCO: artwork collected and listed on Base.",
+  path: "/profile/view/",
+  noindex: true,
+});
 
 export default function ProfilePage() {
   return (

@@ -19,15 +19,26 @@ import {
   RefreshCw,
   Search,
   Send,
+  ShieldAlert,
   Wallet,
   X,
 } from "lucide-react";
 import {
+  decryptWallet,
   loadWallet,
   walletFrom,
 } from "@/lib/wallet/embedded-wallet";
 import { lockEmbedded, unlockEmbedded } from "@/lib/wallet/embedded-provider";
-import { readEthBalance, readToken, sendEth, sendToken, type TokenBalance } from "@/lib/wallet/assets";
+import {
+  readEthBalance,
+  readNfts,
+  readToken,
+  sendEth,
+  sendNft,
+  sendToken,
+  type NftHolding,
+  type TokenBalance,
+} from "@/lib/wallet/assets";
 import { quoteBest, swap, WETH_BASE, type Quote } from "@/lib/wallet/swap";
 import { readEthUsd, tokenUsdValue } from "@/lib/wallet/portfolio";
 import { TokenIcon } from "@/components/ui/token-icon";
@@ -90,6 +101,17 @@ export function WalletPanel() {
   const [txHash, setTxHash] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Seed reveal: plaintext lives only in this state, only after explicit
+  // confirmation, and is cleared on hide/lock. Never logged or stored.
+  const [seedConfirmed, setSeedConfirmed] = useState(false);
+  const [revealedSeed, setRevealedSeed] = useState<string | null>(null);
+  const [seedCopied, setSeedCopied] = useState(false);
+  // NFT transfer (legacy recovery: move an ERC-721 out of this wallet).
+  const [nftCollection, setNftCollection] = useState("");
+  const [nftHolding, setNftHolding] = useState<NftHolding | null>(null);
+  const [nftTokenId, setNftTokenId] = useState("");
+  const [nftTo, setNftTo] = useState("");
+  const [nftConfirmed, setNftConfirmed] = useState(false);
 
   // Wallet existence lives in localStorage, so it is read after mount:
   // reading it during render would mismatch the server-rendered page.
@@ -100,6 +122,8 @@ export function WalletPanel() {
       if (!stored) {
         setAddress(null);
         setPassphrase("");
+        setRevealedSeed(null);
+        setSeedConfirmed(false);
       }
     }
     sync();
@@ -165,6 +189,11 @@ export function WalletPanel() {
     lockEmbedded();
     setAddress(null);
     setPassphrase("");
+    setRevealedSeed(null);
+    setSeedConfirmed(false);
+    setSeedCopied(false);
+    setNftHolding(null);
+    setNftConfirmed(false);
     setTokens([]);
     setQuote(null);
     setStatus(null);
@@ -316,6 +345,111 @@ export function WalletPanel() {
     }
   }
 
+  async function revealSeed() {
+    if (!seedConfirmed) {
+      setError("Confirm you understand the risk before revealing the seed phrase.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const stored = loadWallet();
+      if (!stored) throw new Error("No wallet on this device.");
+      const phrase = await decryptWallet(stored, passphrase);
+      // Verify the decrypted phrase really is this wallet before showing it.
+      const check = await walletFrom(stored, passphrase);
+      if ((await check.getAddress()).toLowerCase() !== stored.address.toLowerCase()) {
+        throw new Error("Seed phrase does not match this wallet.");
+      }
+      setRevealedSeed(phrase);
+      setSeedCopied(false);
+    } catch {
+      setRevealedSeed(null);
+      setError("Could not reveal the seed phrase. Unlock the wallet again and retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function hideSeed() {
+    setRevealedSeed(null);
+    setSeedConfirmed(false);
+    setSeedCopied(false);
+  }
+
+  async function copySeed() {
+    if (!revealedSeed) return;
+    try {
+      if (!navigator.clipboard) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(revealedSeed);
+      setSeedCopied(true);
+    } catch {
+      setSeedCopied(false);
+      setError("Copy is unavailable in this browser. Write the words down instead.");
+    }
+  }
+
+  async function checkNfts() {
+    if (!address) return;
+    if (!ADDRESS_PATTERN.test(nftCollection.trim())) {
+      setError("Enter the NFT collection contract address (0x followed by 40 hex characters).");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNftHolding(null);
+    try {
+      const holding = await readNfts(nftCollection.trim(), address);
+      setNftHolding(holding);
+      if (holding.tokenIds?.length) setNftTokenId(holding.tokenIds[0]);
+      if (holding.count === 0) {
+        setError("This wallet holds no NFTs from that collection on Base.");
+      }
+    } catch {
+      setError("That address did not answer as an ERC-721 collection on Base.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function transferNft() {
+    if (!ADDRESS_PATTERN.test(nftCollection.trim())) {
+      setError("Enter the NFT collection contract address (0x followed by 40 hex characters).");
+      return;
+    }
+    if (!/^\d+$/.test(nftTokenId.trim())) {
+      setError("Enter the token id to transfer (check the collection first, or type it).");
+      return;
+    }
+    if (!ADDRESS_PATTERN.test(nftTo.trim())) {
+      setError("Enter a valid recipient address (0x followed by 40 hex characters).");
+      return;
+    }
+    if (address && nftTo.trim().toLowerCase() === address.toLowerCase()) {
+      setError("That recipient is this same legacy wallet. Enter the destination wallet instead.");
+      return;
+    }
+    if (!nftConfirmed) {
+      setError("Confirm the transfer details before sending the NFT.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setTxHash(null);
+    try {
+      const wallet = await unlocked();
+      const tx = await sendNft(wallet, nftCollection.trim(), nftTo.trim(), nftTokenId.trim());
+      setTxHash(tx.hash);
+      setStatus("NFT transfer submitted. It settles once Base confirms it.");
+      setNftConfirmed(false);
+      setNftHolding(null);
+    } catch (cause) {
+      setError(friendlyError(cause, "The NFT transfer did not go through. Check BaseScan before retrying — the wallet may not own that token id, or it needs ETH for Base gas."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function copyAddress() {
     if (!address) return;
     try {
@@ -398,7 +532,7 @@ export function WalletPanel() {
     <div className="grid gap-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-[13px] text-mute">All Wallets</p>
+          <p className="text-[13px] text-mute">Legacy device wallet · recovery only</p>
           <p className="num mt-1 text-[32px] font-semibold leading-none text-paper">
             ${totalUsd.toLocaleString(undefined, { maximumFractionDigits: 4 })}
           </p>
@@ -501,7 +635,11 @@ export function WalletPanel() {
       ) : pane === "receive" ? (
         <section className="rounded-2xl border border-line bg-surface p-6">
           <p className="eyebrow">Receive</p>
-          <p className="mt-2 text-[12.5px] leading-5 text-body">Send ETH or tokens on Base to this address.</p>
+          <p className="mt-2 text-[12.5px] leading-5 text-body">
+            This legacy wallet is not your marketplace signer: it cannot mint or buy, and funds sent here do
+            not appear in your connected account. Only receive here to recover or withdraw — send ETH or
+            tokens on Base to this address, then move them out below.
+          </p>
           <p className="mt-2 break-all font-mono text-[13px] text-paper">{address}</p>
           <button
             type="button"
@@ -575,6 +713,61 @@ export function WalletPanel() {
         </form>
       </section>
 
+      {tab === "holdings" ? (
+        <section className="rounded-2xl border border-line bg-surface p-6" aria-label="Seed phrase export">
+          <p className="eyebrow">Seed phrase</p>
+          <p className="mt-2 flex max-w-[520px] items-start gap-2 text-[12.5px] leading-6 text-body">
+            <ShieldAlert size={15} className="mt-1 shrink-0 text-gold" aria-hidden="true" />
+            <span>
+              Anyone with these words controls this wallet and can take everything in it.
+              Never share them, never type them into a site someone sent you, and make sure
+              nobody can see your screen. PLUCO will never ask for them.
+            </span>
+          </p>
+          {revealedSeed ? (
+            <>
+              <ol className="mt-4 grid max-w-[520px] grid-cols-3 gap-2 sm:grid-cols-4" aria-label="Seed phrase words">
+                {revealedSeed.split(" ").map((word, index) => (
+                  <li key={index} className="rounded-lg border border-line bg-ink px-2 py-1.5 text-[12px] text-paper">
+                    <span className="mr-1.5 text-faint">{index + 1}.</span>{word}
+                  </li>
+                ))}
+              </ol>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button type="button" onClick={() => void copySeed()} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]">
+                  {seedCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  {seedCopied ? "Copied" : "Copy seed phrase"}
+                </button>
+                <button type="button" onClick={hideSeed} className="btn inline-flex items-center gap-1.5 text-[12px]">
+                  <Lock size={13} aria-hidden="true" /> Hide seed phrase
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <label className="mt-4 flex max-w-[520px] items-start gap-2 text-[12.5px] leading-6 text-body">
+                <input
+                  type="checkbox"
+                  checked={seedConfirmed}
+                  onChange={(event) => setSeedConfirmed(event.target.checked)}
+                  className="mt-1"
+                />
+                I understand anyone with these words controls this wallet, and I am somewhere private.
+              </label>
+              <button
+                type="button"
+                disabled={busy || !seedConfirmed}
+                onClick={() => void revealSeed()}
+                className="btn btn-secondary mt-3 inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50"
+              >
+                {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <KeyRound size={13} aria-hidden="true" />}
+                Reveal seed phrase
+              </button>
+            </>
+          )}
+        </section>
+      ) : null}
+
       {tab === "holdings" && pane === "send" ? (
         <section className="rounded-2xl border border-line bg-surface p-6">
           <p className="eyebrow">Send</p>
@@ -622,6 +815,83 @@ export function WalletPanel() {
               ))}
             </div>
           </form>
+          <div className="mt-6 border-t border-line pt-5">
+            <p className="eyebrow">Send an NFT</p>
+            <p className="mt-2 max-w-[480px] text-[12.5px] leading-6 text-body">
+              Move an ERC-721 from this legacy wallet to your connected wallet or anywhere else.
+              This wallet needs a little ETH on Base for gas.
+            </p>
+            <div className="mt-3 grid max-w-[420px] gap-2">
+              <label className="grid gap-1 text-[12px] text-mute">
+                Collection contract address
+                <input
+                  value={nftCollection}
+                  onChange={(event) => { setNftCollection(event.target.value); setNftHolding(null); }}
+                  placeholder="0x…"
+                  spellCheck={false}
+                  className="focus-ring rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void checkNfts()}
+                className="btn btn-secondary inline-flex w-fit items-center gap-1.5 text-[12px] disabled:opacity-50"
+              >
+                {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Search size={13} aria-hidden="true" />}
+                Check NFTs in this wallet
+              </button>
+              {nftHolding ? (
+                <p role="status" className="text-[12.5px] leading-6 text-body">
+                  {nftHolding.name} ({nftHolding.symbol}): {nftHolding.count} held
+                  {nftHolding.tokenIds
+                    ? nftHolding.tokenIds.length
+                      ? " · token ids " + nftHolding.tokenIds.join(", ") + (nftHolding.count > nftHolding.tokenIds.length ? " (first " + nftHolding.tokenIds.length + " shown)" : "")
+                      : ""
+                    : " · this collection does not list token ids, so type the id below"}
+                </p>
+              ) : null}
+              <label className="grid gap-1 text-[12px] text-mute">
+                Token id
+                <input
+                  value={nftTokenId}
+                  onChange={(event) => setNftTokenId(event.target.value)}
+                  placeholder="e.g. 42"
+                  inputMode="numeric"
+                  spellCheck={false}
+                  className="focus-ring rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+                />
+              </label>
+              <label className="grid gap-1 text-[12px] text-mute">
+                Recipient address
+                <input
+                  value={nftTo}
+                  onChange={(event) => setNftTo(event.target.value)}
+                  placeholder="0x…"
+                  spellCheck={false}
+                  className="focus-ring rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
+                />
+              </label>
+              <label className="flex items-start gap-2 text-[12.5px] leading-6 text-body">
+                <input
+                  type="checkbox"
+                  checked={nftConfirmed}
+                  onChange={(event) => setNftConfirmed(event.target.checked)}
+                  className="mt-1"
+                />
+                I checked the collection, token id and recipient. NFT transfers cannot be undone.
+              </label>
+            </div>
+            <button
+              type="button"
+              disabled={busy || !nftConfirmed}
+              onClick={() => void transferNft()}
+              className="btn mt-3 inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50"
+            >
+              {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Send size={13} aria-hidden="true" />}
+              Transfer NFT
+            </button>
+          </div>
         </section>
       ) : null}
 

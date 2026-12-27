@@ -27,6 +27,10 @@ const OFFER_ABI = [
 ];
 
 export const OWNER_SCAN_CAP = 2000;
+/** Onchain offers read per token: only the newest 50 offer ids are scanned. */
+export const OFFER_SCAN_CAP = 50;
+export const OFFER_SCAN_NOTE =
+  "Only the newest 50 offers per item are read from the onchain offer book; older offers beyond that scan are not shown.";
 export const ITEM_SCAN_CAP = 500;
 const CONCURRENCY = 24;
 
@@ -91,7 +95,7 @@ async function readTokenMetadata(uri: string): Promise<TokenMetadata> {
     } else if (url.startsWith("data:application/json,")) {
       raw = JSON.parse(decodeURIComponent(url.slice(22))) as Record<string, unknown>;
     } else {
-      const res = await fetch(url, { cache: "force-cache" });
+      const res = await fetch(url, { cache: "force-cache", signal: AbortSignal.timeout(4_000) });
       if (!res.ok) return empty;
       raw = (await res.json()) as Record<string, unknown>;
     }
@@ -203,12 +207,14 @@ export async function readCollectionOffers(
   if (config.marketplaceOffersEnabled !== true || !config.marketplace) return null;
   const market = new Contract(config.marketplace, OFFER_ABI, getProvider());
   const now = Math.floor(Date.now() / 1000);
-  const perToken = await mapConcurrent(tokenIds.slice(0, ITEM_SCAN_CAP), async (tokenId) => {
+  let failures = 0;
+  const scanned = tokenIds.slice(0, ITEM_SCAN_CAP);
+  const perToken = await mapConcurrent(scanned, async (tokenId) => {
     try {
       const total = BigInt(await market.getOfferCount(address, BigInt(tokenId)));
       if (total === 0n) return [];
-      const offset = total > 50n ? total - 50n : 0n;
-      const ids = (await market.getOffers(address, BigInt(tokenId), offset, 50)) as bigint[];
+      const offset = total > BigInt(OFFER_SCAN_CAP) ? total - BigInt(OFFER_SCAN_CAP) : 0n;
+      const ids = (await market.getOffers(address, BigInt(tokenId), offset, OFFER_SCAN_CAP)) as bigint[];
       const rows = await Promise.all(
         ids.map(async (id) => {
           const row = await market.offers(id);
@@ -228,9 +234,13 @@ export async function readCollectionOffers(
       );
       return rows.filter((row) => row.active && row.expiresAt > now);
     } catch {
+      failures += 1;
       return [];
     }
   });
+  if (scanned.length && failures === scanned.length) {
+    throw new Error("Onchain offers could not be read from Base; the offer book is unknown, not empty.");
+  }
   return perToken
     .flat()
     .map(({ active: _active, ...offer }) => ({ ...offer, source: "chain" as const }))

@@ -1,9 +1,13 @@
-import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
 import { WalletHub } from "@/components/account/wallet-hub";
 
-export const metadata: Metadata = { title: "Log in, sign up and wallet" };
+export const metadata = pageMetadata({
+  title: "Log in, sign up and wallet",
+  description: "Log in or sign up with email, Google or passkey — your wallet is created for you — or connect Coinbase Wallet, MetaMask or WalletConnect.",
+  path: "/connect/",
+});
 
 export default function ConnectPage() {
   return (

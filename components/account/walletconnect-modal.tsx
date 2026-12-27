@@ -15,6 +15,10 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
   const [qrSize, setQrSize] = useState(0);
   const [copied, setCopied] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  // Latest onCancel without re-running the focus effect: provider re-renders
+  // must not steal focus back to the first control mid-pairing.
+  const onCancelRef = useRef(onCancel);
+  useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
 
   // Focus management: move focus into the dialog on open, keep Tab cycling
   // inside it, close on Escape, and restore focus to the opener on close.
@@ -34,7 +38,7 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
-        onCancel();
+        onCancelRef.current();
         return;
       }
       if (event.key !== "Tab") return;
@@ -55,14 +59,14 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
       document.removeEventListener("keydown", onKeyDown);
       previouslyFocused?.focus?.();
     };
-  }, [onCancel]);
+  }, []);
 
   useEffect(() => {
     let live = true;
     void import("qr").then(({ default: encodeQR }) => {
       if (!live) return;
       const raw = encodeQR(uri, "raw") as boolean[][];
-      const quiet = 2;
+      const quiet = 4; // QR spec quiet zone: 4 modules on every side.
       let path = "";
       raw.forEach((row, y) => {
         row.forEach((cell, x) => {
@@ -91,7 +95,7 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
       role="dialog"
       aria-modal="true"
       aria-label="Connect with WalletConnect"
-      className="fixed inset-0 z-[80] grid place-items-center bg-black/70 p-4"
+      className="fixed inset-0 z-[120] grid place-items-center bg-black/70 p-4"
       onClick={onCancel}
     >
       <div
@@ -107,7 +111,7 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
             type="button"
             onClick={onCancel}
             aria-label="Cancel WalletConnect pairing"
-            className="focus-ring grid h-8 w-8 place-items-center rounded-full text-mute hover:bg-paper/[.06] hover:text-paper"
+            className="touch-target focus-ring grid h-8 w-8 place-items-center rounded-full text-mute hover:bg-paper/[.06] hover:text-paper"
           >
             <X size={15} aria-hidden="true" />
           </button>

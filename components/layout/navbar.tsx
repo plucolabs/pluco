@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -62,11 +62,14 @@ export function Navbar() {
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const { account, activeName, onBase, switchToBase, disconnect } = useWallet();
+  const { account, activeName, onBase, chainId, error: walletError, switchToBase, disconnect } = useWallet();
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const drawerOpenerRef = useRef<HTMLElement | null>(null);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -82,15 +85,34 @@ export function Navbar() {
 
   useEffect(() => {
     if (!open) return;
+    drawerOpenerRef.current = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    const drawer = drawerRef.current;
+    drawer?.querySelector<HTMLElement>("button, a[href]")?.focus();
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") setOpen(false);
+      if (event.key === "Tab" && drawer) {
+        const focusable = Array.from(
+          drawer.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled])"),
+        ).filter((el) => el.offsetParent !== null);
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     }
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", onKeyDown);
+      if (drawerOpenerRef.current?.isConnected) drawerOpenerRef.current.focus();
     };
   }, [open]);
 
@@ -201,7 +223,7 @@ export function Navbar() {
                   aria-label={menuOpen ? "Close menu" : "Open menu"}
                   aria-expanded={menuOpen}
                   onClick={() => setMenuOpen((value) => !value)}
-                  className="glass focus-ring inline-flex h-9 w-9 items-center justify-center rounded-full text-paper lg:hidden"
+                  className="touch-target glass focus-ring inline-flex h-9 w-9 items-center justify-center rounded-full text-paper lg:hidden"
                 >
                   {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
                 </button>
@@ -277,6 +299,9 @@ export function Navbar() {
             className="absolute inset-0 cursor-default bg-black/65 backdrop-blur-[2px]"
           />
           <aside
+            ref={drawerRef}
+            role="dialog"
+            aria-modal="true"
             aria-label="Account"
             className="fixed bottom-0 right-0 top-0 z-[111] flex w-[min(100%,320px)] flex-col overflow-y-auto overscroll-contain border-l border-line bg-ink px-6 py-6 shadow-2xl"
           >
@@ -288,14 +313,14 @@ export function Navbar() {
                   <p className="mt-0.5 truncate font-mono text-[11px] text-mute" title={address ?? undefined}>
                     {address ? address.slice(0, 6) + "…" + address.slice(-4) : "No wallet yet"}
                   </p>
-                  <p className="mt-0.5 text-[11px] text-faint">{address ? (onBase ? "Base" : "Wrong network") : ""}</p>
+                  <p className="mt-0.5 text-[11px] text-faint">{address ? (onBase ? "Base" : chainId === null ? "Network unknown" : "Wrong network") : ""}</p>
                 </div>
               </div>
               <button
                 type="button"
                 aria-label="Close account drawer"
                 onClick={() => setOpen(false)}
-                className="focus-ring inline-flex h-8 w-8 items-center justify-center rounded-full text-mute transition hover:text-paper"
+                className="touch-target focus-ring inline-flex h-8 w-8 items-center justify-center rounded-full text-mute transition hover:text-paper"
               >
                 <X size={18} aria-hidden="true" />
               </button>
@@ -320,12 +345,21 @@ export function Navbar() {
                 {!onBase ? (
                   <button
                     type="button"
-                    onClick={() => void switchToBase().catch(() => undefined)}
+                    onClick={() => {
+                      setSwitchError(null);
+                      void switchToBase().catch((cause: unknown) =>
+                        setSwitchError(cause instanceof Error ? cause.message : "Could not switch to Base."));
+                    }}
                     className="focus-ring mt-3 flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-3 text-left text-[14px] text-gold transition hover:bg-paper/[.05]"
                   >
                     <AlertTriangle size={17} aria-hidden="true" className="shrink-0" />
-                    Wrong network — switch to Base
+                    {chainId === null ? "Network unknown — switch to Base" : "Wrong network — switch to Base"}
                   </button>
+                ) : null}
+                {switchError || walletError ? (
+                  <p role="alert" className="mt-2 text-[11px] leading-5 text-gold">
+                    {switchError || walletError}
+                  </p>
                 ) : null}
               </div>
             ) : null}

@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { CreatorStudio } from "@/components/creator/creator-studio";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Creator Studio",
   description: "Manage your PLUCO collections, primary sales and marketplace proceeds.",
-};
+  path: "/studio/",
+  noindex: true,
+});
 
 export default function StudioPage() {
   return (

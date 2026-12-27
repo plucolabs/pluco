@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { Marquee } from "@/components/marketing/marquee";
 import {
   CreatorCta,
@@ -15,17 +16,18 @@ import {
   TrendingTable,
 } from "@/components/marketing/market-home";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "PLUCO | Discover, collect and sell art on Base",
   description:
-    "PLUCO is the marketplace where independent creators launch a collection, mint up to 200 pieces and earn royalties on every resale — onchain, on Base.",
-  alternates: { canonical: "/" },
-};
+    "PLUCO is the marketplace where independent creators launch a collection with a supply of up to 100,000 pieces and earn royalties on resales through the PLUCO marketplace — onchain, on Base.",
+  path: "/",
+  absoluteTitle: true,
+});
 
 const marqueeItems = [
   "Launch a collection",
-  "Mint up to 200 pieces",
-  "Royalties on every resale",
+  "Supply up to 100,000 pieces",
+  "Royalties on PLUCO marketplace resales",
   "Built on Base mainnet",
   "No listing fees",
   "A wallet included",

@@ -11,24 +11,71 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth, loadChainConfig, networkFor, short, type ChainConfig } from "@/lib/chain-config";
 import { verifyPublicTokenMetadata } from "@/lib/metadata-validation";
 import { verifyMintReceipt } from "@/lib/mint-receipt";
-import { Contract, JsonRpcProvider } from "ethers";
-import { BASE_RPC_URL } from "@/lib/rpc";
+import { Contract } from "ethers";
+import { getBaseProvider } from "@/lib/rpc";
 
 const READS = ["totalMinted", "maxSupply", "saleOpen", "mintPrice", "owner", "name", "maxPerWallet"] as const;
 const PENDING_MINT_KEY = "pluco:pending-mint:v1";
+const PENDING_MINTS_KEY = "pluco:pending-mints:v2";
 type PendingMint = { hash: string; contract: string; uri: string; account: string; kind: "mint" | "reserve"; createdAt: number };
-function loadPendingMint(): PendingMint | null {
-  try {
-    const raw = window.localStorage.getItem(PENDING_MINT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as PendingMint;
-    return parsed && typeof parsed.hash === "string" && typeof parsed.uri === "string" ? parsed : null;
-  } catch { return null; }
+
+/** Records are keyed per collection + metadata URI, never single-slot. */
+function pendingMintKey(record: Pick<PendingMint, "contract" | "uri">): string {
+  return record.contract.toLowerCase() + "\n" + record.uri;
 }
-function storePendingMint(pending: PendingMint | null) {
+
+function validPendingMint(value: unknown): PendingMint | null {
+  if (!value || typeof value !== "object") return null;
+  const r = value as Record<string, unknown>;
+  const address = (v: unknown) =>
+    typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v) &&
+    v.toLowerCase() !== "0x0000000000000000000000000000000000000000";
+  if (
+    typeof r.hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(r.hash) ||
+    !address(r.contract) ||
+    typeof r.uri !== "string" || !r.uri.trim() || r.uri.length > 2048 ||
+    !address(r.account) ||
+    (r.kind !== "mint" && r.kind !== "reserve") ||
+    typeof r.createdAt !== "number" || !Number.isFinite(r.createdAt) || r.createdAt <= 0
+  ) {
+    return null;
+  }
+  return {
+    hash: r.hash, contract: r.contract as string, uri: r.uri,
+    account: r.account as string, kind: r.kind, createdAt: r.createdAt,
+  };
+}
+
+function loadPendingMints(): PendingMint[] {
   try {
-    if (pending) window.localStorage.setItem(PENDING_MINT_KEY, JSON.stringify(pending));
-    else window.localStorage.removeItem(PENDING_MINT_KEY);
+    const byKey = new Map<string, PendingMint>();
+    const raw = window.localStorage.getItem(PENDING_MINTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === "object") {
+        for (const value of Object.values(parsed)) {
+          const record = validPendingMint(value);
+          if (record) byKey.set(pendingMintKey(record), record);
+        }
+      }
+    }
+    const legacyRaw = window.localStorage.getItem(PENDING_MINT_KEY);
+    if (legacyRaw) {
+      const legacy = validPendingMint(JSON.parse(legacyRaw));
+      if (legacy && !byKey.has(pendingMintKey(legacy))) byKey.set(pendingMintKey(legacy), legacy);
+      window.localStorage.removeItem(PENDING_MINT_KEY);
+      storePendingMints([...byKey.values()]);
+    }
+    return [...byKey.values()].sort((a, b) => a.createdAt - b.createdAt);
+  } catch { return []; }
+}
+
+function storePendingMints(records: PendingMint[]) {
+  try {
+    const byKey: Record<string, PendingMint> = {};
+    for (const record of records) byKey[pendingMintKey(record)] = record;
+    if (records.length) window.localStorage.setItem(PENDING_MINTS_KEY, JSON.stringify(byKey));
+    else window.localStorage.removeItem(PENDING_MINTS_KEY);
   } catch { /* in-page state still guards this session */ }
 }
 
@@ -51,7 +98,22 @@ export default function MintPage() {
   const [refresh, setRefresh] = useState(0);
   const [ownCollections, setOwnCollections] = useState<{ address: string; name: string }[]>([]);
   const [manualContract, setManualContract] = useState("");
-  const [pendingMint, setPendingMint] = useState<PendingMint | null>(null);
+  const [pendingMints, setPendingMints] = useState<PendingMint[]>([]);
+
+  function upsertPendingMint(record: PendingMint) {
+    setPendingMints((current) => {
+      const next = [...current.filter((row) => pendingMintKey(row) !== pendingMintKey(record)), record];
+      storePendingMints(next);
+      return next;
+    });
+  }
+  function removePendingMint(record: PendingMint) {
+    setPendingMints((current) => {
+      const next = current.filter((row) => pendingMintKey(row) !== pendingMintKey(record));
+      storePendingMints(next);
+      return next;
+    });
+  }
   const [ownerPaidConfirmed, setOwnerPaidConfirmed] = useState(false);
   const [registryInfo, setRegistryInfo] = useState<{
     contract: string;
@@ -109,27 +171,46 @@ export default function MintPage() {
   }, [artifactNonce]);
 
   useEffect(() => {
-    const saved = loadPendingMint();
-    if (saved) queueMicrotask(() => setPendingMint(saved));
+    const saved = loadPendingMints();
+    if (saved.length) queueMicrotask(() => setPendingMints(saved));
   }, []);
 
   useEffect(() => {
-    if (!pendingMint || !provider) return;
+    if (!pendingMints.length || !provider) return;
     let live = true;
-    void provider.request({ method: "eth_getTransactionReceipt", params: [pendingMint.hash] })
-      .then((receipt) => {
-        if (!live || !receipt) return;
-        const status = (receipt as { status?: string }).status;
-        storePendingMint(null);
-        setPendingMint(null);
-        setStatus(status === "0x1"
-          ? "Your earlier mint transaction confirmed on Base. Its metadata URI is free to use again only for a different piece."
-          : "Your earlier mint transaction did not confirm successfully, so that metadata URI can be retried.");
-        setRefresh((value) => value + 1);
-      })
-      .catch(() => { /* keep the pending guard until the receipt is readable */ });
+    for (const record of pendingMints) {
+      void (async () => {
+        try {
+          const receipt = await provider.request({ method: "eth_getTransactionReceipt", params: [record.hash] }) as
+            { status?: string; logs?: Array<{ address?: string; topics?: string[]; data?: string }> } | null;
+          if (!live || !receipt) return;
+          if (receipt.status !== "0x1") {
+            removePendingMint(record);
+            setStatus("Your earlier mint transaction did not confirm successfully, so that metadata URI can be retried.");
+            setRefresh((value) => value + 1);
+            return;
+          }
+          // Confirmed: clear only after the receipt verifies as this mint.
+          if (!contractInterface) return;
+          const tokenId = await verifyMintReceipt({
+            receipt,
+            contractInterface,
+            contract: record.contract,
+            recipient: record.account,
+            metadataUri: record.uri,
+            provider,
+          });
+          if (!live) return;
+          removePendingMint(record);
+          setStatus("Your earlier mint confirmed and verified on Base (token #" + tokenId + "). Its metadata URI must not be minted again for the same piece.");
+          setRefresh((value) => value + 1);
+        } catch {
+          // Keep the pending guard until the receipt is readable and verified.
+        }
+      })();
+    }
     return () => { live = false; };
-  }, [pendingMint, provider]);
+  }, [pendingMints, provider, contractInterface]);
 
   // Registry verification for the selected collection (active? name? artist?).
   useEffect(() => {
@@ -138,7 +219,7 @@ export default function MintPage() {
     queueMicrotask(() => { if (live) setRegistryInfo({ contract, state: "loading", name: "", artist: "" }); });
     void (async () => {
       try {
-        const read = new JsonRpcProvider(BASE_RPC_URL, 8453, { staticNetwork: true });
+        const read = getBaseProvider();
         const registry = new Contract(config.registry, [
           "function isRegistered(address collection) view returns(bool)",
           "function isActive(address collection) view returns(bool)",
@@ -174,7 +255,7 @@ export default function MintPage() {
     let live = true;
     void (async () => {
       try {
-        const read = new JsonRpcProvider(BASE_RPC_URL, 8453, { staticNetwork: true });
+        const read = getBaseProvider();
         const registry = new Contract(
           config.registry,
           [
@@ -253,9 +334,11 @@ export default function MintPage() {
   const soldOut = minted !== null && supply !== null && supply > 0 && minted >= supply;
   const registryForContract = registryInfo?.contract.toLowerCase() === contract.toLowerCase() ? registryInfo : null;
   const registryBlocksMint = registryForContract?.state === "inactive" || registryForContract?.state === "unregistered";
+  const pendingForUri = pendingMints.find(
+    (row) => uri.trim() && row.uri === uri.trim() && row.contract.toLowerCase() === contract.toLowerCase()
+  ) ?? null;
   const pendingBlocksUri = Boolean(
-    pendingMint && uri.trim() && pendingMint.uri === uri.trim() &&
-    pendingMint.contract.toLowerCase() === contract.toLowerCase()
+    pendingForUri && account && pendingForUri.account.toLowerCase() === account.toLowerCase()
   );
 
   async function mint() {
@@ -273,8 +356,13 @@ export default function MintPage() {
       setStatus("This collection is not active in the PLUCO registry, so PLUCO will not take a paid mint for it. The collection owner can register or relist it in Creator Studio.");
       return;
     }
-    if (pendingMint && pendingMint.uri === target && pendingMint.contract.toLowerCase() === contract.toLowerCase()) {
-      setStatus("A mint of this exact metadata URI is already pending (" + pendingMint.hash.slice(0, 10) + "…). Wait for it to confirm or fail before minting the same URI again — minting twice would create a duplicate piece.");
+    const duplicate = pendingMints.find((row) => row.uri === target && row.contract.toLowerCase() === contract.toLowerCase());
+    if (duplicate && duplicate.account.toLowerCase() === account.toLowerCase()) {
+      setStatus("A mint of this exact metadata URI is already pending (" + duplicate.hash.slice(0, 10) + "…). Wait for it to confirm or fail before minting the same URI again — minting twice would create a duplicate piece.");
+      return;
+    }
+    if (duplicate) {
+      setStatus("Warning: another wallet (" + short(duplicate.account) + ") has a pending mint of this exact metadata URI (" + duplicate.hash.slice(0, 10) + "…). Minting it here too could create a duplicate piece.");
       return;
     }
     if (isCollectionOwner && !ownerPaidConfirmed) {
@@ -306,8 +394,7 @@ export default function MintPage() {
       })) as string;
       setTxHash(hash);
       const pendingRecord: PendingMint = { hash, contract, uri: target, account, kind: "mint", createdAt: Date.now() };
-      storePendingMint(pendingRecord);
-      setPendingMint(pendingRecord);
+      upsertPendingMint(pendingRecord);
       setStatus("Transaction submitted. Waiting for confirmation…");
       let receipt: { status?: string; logs?: Array<{ address?: string; topics?: string[]; data?: string }> } | null = null;
       for (let attempt = 0; attempt < 40; attempt++) {
@@ -322,16 +409,24 @@ export default function MintPage() {
         setStatus("Transaction is still pending or receipt timed out. It is saved on this device and this metadata URI is blocked from a duplicate mint until the transaction confirms or fails. Verify it on BaseScan.");
         return;
       }
-      storePendingMint(null);
-      setPendingMint(null);
-      const tokenId = await verifyMintReceipt({
-        receipt,
-        contractInterface,
-        contract,
-        recipient: account,
-        metadataUri: target,
-        provider,
-      });
+      let tokenId: string;
+      try {
+        tokenId = await verifyMintReceipt({
+          receipt,
+          contractInterface,
+          contract,
+          recipient: account,
+          metadataUri: target,
+          provider,
+        });
+      } catch (verifyError) {
+        // Receipt arrived but verification failed: keep the record so the
+        // URI stays blocked until the mint is verified or proven failed.
+        setStatus("The mint transaction was submitted (" + hash.slice(0, 10) + "…) but could not be verified yet: " + (verifyError instanceof Error ? verifyError.message : "verification failed") + " The pending record is kept and this URI stays blocked from a duplicate mint.");
+        setRefresh((value) => value + 1);
+        return;
+      }
+      removePendingMint(pendingRecord);
       setUri("");
       setStatus("Mint confirmed on Base. Token #" + tokenId + " is owned by your connected wallet and its on-chain metadata URI matches the uploaded artwork.");
       setRefresh((value) => value + 1);
@@ -349,8 +444,11 @@ export default function MintPage() {
     if (!uri.trim()) { setStatus("Add the metadata URI for this piece first."); return; }
     if (!isCollectionOwner) { setStatus("Only the collection owner wallet can use the creator reserve mint."); return; }
     if (soldOut) { setStatus("This collection is sold out."); return; }
-    if (pendingMint && pendingMint.uri === uri.trim() && pendingMint.contract.toLowerCase() === contract.toLowerCase()) {
-      setStatus("A mint of this exact metadata URI is already pending (" + pendingMint.hash.slice(0, 10) + "…). Wait for it to confirm or fail before creating the same piece again.");
+    const duplicate = pendingMints.find((row) => row.uri === uri.trim() && row.contract.toLowerCase() === contract.toLowerCase());
+    if (duplicate) {
+      setStatus(duplicate.account.toLowerCase() === account.toLowerCase()
+        ? "A mint of this exact metadata URI is already pending (" + duplicate.hash.slice(0, 10) + "…). Wait for it to confirm or fail before creating the same piece again."
+        : "Warning: another wallet (" + short(duplicate.account) + ") has a pending mint of this exact metadata URI. Creating it here too could duplicate the piece.");
       return;
     }
     setBusy(true);
@@ -364,8 +462,7 @@ export default function MintPage() {
       const hash = String(await provider.request({ method: "eth_sendTransaction", params: [transaction] }));
       setTxHash(hash);
       const pendingRecord: PendingMint = { hash, contract, uri: uri.trim(), account, kind: "reserve", createdAt: Date.now() };
-      storePendingMint(pendingRecord);
-      setPendingMint(pendingRecord);
+      upsertPendingMint(pendingRecord);
       setStatus("Creator mint submitted. Waiting for confirmation…");
       let receipt: { status?: string } | null = null;
       for (let attempt = 0; attempt < 40; attempt++) {
@@ -377,16 +474,22 @@ export default function MintPage() {
         setStatus("Creator mint is still pending or the receipt timed out. It is saved on this device and this metadata URI is blocked from a duplicate mint until it confirms or fails. Verify it on BaseScan.");
         return;
       }
-      storePendingMint(null);
-      setPendingMint(null);
-      const tokenId = await verifyMintReceipt({
+      let tokenId: string;
+      try {
+        tokenId = await verifyMintReceipt({
         receipt,
         contractInterface,
         contract,
         recipient: account,
-        metadataUri: uri.trim(),
-        provider,
-      });
+          metadataUri: uri.trim(),
+          provider,
+        });
+      } catch (verifyError) {
+        setStatus("The creator mint was submitted (" + hash.slice(0, 10) + "…) but could not be verified yet: " + (verifyError instanceof Error ? verifyError.message : "verification failed") + " The pending record is kept and this URI stays blocked from a duplicate mint.");
+        setRefresh((value) => value + 1);
+        return;
+      }
+      removePendingMint(pendingRecord);
       setUri("");
       setStatus("Piece #" + tokenId + " created and verified on Base. Its owner and on-chain metadata URI match this wallet and artwork. The creator reserve mint does not charge the public mint price; network gas still applies.");
       setRefresh((value) => value + 1);
@@ -404,7 +507,7 @@ export default function MintPage() {
       <PageHero
         eyebrow="PLUCO"
         title="One-of-one digital art, on-chain."
-        body="Every piece is a single ERC-721 token with its own metadata. The collection exposes EIP-2981 royalty information; its owner can change the royalty setting, and resale venues decide whether to honor it. No editions, no reruns."
+        body="Every piece is a single ERC-721 token minted with its own metadata, within the collection supply cap set at deploy. The collection exposes EIP-2981 royalty information; its owner can change the royalty setting, PLUCO marketplace resales credit it to the creator, and other resale venues decide whether to honour it."
       />
 
       <section className="wrap py-16">
@@ -526,13 +629,14 @@ export default function MintPage() {
                 Use collection
               </button>
             </div>
-            {pendingMint ? (
-              <p role="alert" className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
-                A mint transaction is still pending ({pendingMint.hash.slice(0, 10)}…) for this metadata URI.
-                Minting the same URI again is blocked until it confirms or fails, so you cannot create a duplicate by accident.
-                {net ? <> <a className="link-underline text-body" href={net.explorer + "/tx/" + pendingMint.hash} target="_blank" rel="noreferrer">View transaction</a></> : null}
+            {pendingMints.map((record) => (
+              <p key={pendingMintKey(record)} role="alert" className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                A mint transaction is still pending ({record.hash.slice(0, 10)}…) for metadata URI {record.uri}
+                {account && record.account.toLowerCase() !== account.toLowerCase() ? " from another wallet (" + short(record.account) + ")" : ""}.
+                Minting the same URI again is blocked until it confirms and verifies, or fails, so you cannot create a duplicate by accident.
+                {net ? <> <a className="link-underline text-body" href={net.explorer + "/tx/" + record.hash} target="_blank" rel="noreferrer">View transaction</a></> : null}
               </p>
-            ) : null}
+            ))}
             {!contract ? (
               <>
                 <p className="text-sm leading-6 text-body">

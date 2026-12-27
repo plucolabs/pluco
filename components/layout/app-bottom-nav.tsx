@@ -55,11 +55,11 @@ export function AppBottomNav() {
           );
         })}
         {onExplore ? (
-          <button type="button" aria-label="Search artwork" onClick={focusExploreSearch} className="focus-ring grid h-9 w-9 place-items-center rounded-full bg-white/10 text-paper">
+          <button type="button" aria-label="Search artwork" onClick={focusExploreSearch} className="touch-target focus-ring grid h-9 w-9 place-items-center rounded-full bg-white/10 text-paper">
             <Search size={18} strokeWidth={1.6} aria-hidden="true" />
           </button>
         ) : (
-          <Link href="/app/explore/#search" aria-label="Search artwork" className="focus-ring grid h-9 w-9 place-items-center rounded-full bg-white/10 text-paper">
+          <Link href="/app/explore/#search" aria-label="Search artwork" className="touch-target focus-ring grid h-9 w-9 place-items-center rounded-full bg-white/10 text-paper">
             <Search size={18} strokeWidth={1.6} aria-hidden="true" />
           </Link>
         )}

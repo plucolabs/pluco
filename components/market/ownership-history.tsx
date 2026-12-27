@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Contract, getAddress, Interface, JsonRpcProvider, toBeHex, zeroPadValue, ZeroAddress } from "ethers";
+import { Contract, getAddress, Interface, toBeHex, zeroPadValue, ZeroAddress } from "ethers";
 import { ArrowRight, ExternalLink, History, Loader2, TriangleAlert, UserX, Wallet } from "lucide-react";
 import { ACTIVITY_KIND_ICONS } from "@/components/ui/market-icons";
-import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
-import { BASE_RPC_URL } from "@/lib/rpc";
+import { loadChainConfig } from "@/lib/chain-config";
+import { getBaseProvider } from "@/lib/rpc";
 
 const ABI = [
   "event Transfer(address indexed from,address indexed to,uint256 indexed tokenId)",
@@ -36,7 +36,7 @@ type OwnershipResult = {
 
 async function readOwnership(collection: string, tokenId: string, toBlock?: number): Promise<OwnershipResult> {
   const config = await loadChainConfig();
-  const provider = new JsonRpcProvider(BASE_RPC_URL, BASE_MAINNET);
+  const provider = getBaseProvider();
   const token = new Contract(collection, ABI, provider);
   let owner: string | null = null;
   try {

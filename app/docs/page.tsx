@@ -1,18 +1,13 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMetadata({
   title: "Docs and help",
   description:
     "PLUCO help centre: getting started, collecting, creating and selling artwork, wallets and payments, ownership and safety on Base.",
-  alternates: { canonical: "/docs/" },
-  openGraph: {
-    title: "Docs and help | PLUCO",
-    description:
-      "Guides for discovering, collecting, creating and selling artwork on PLUCO.",
-    url: "/docs/",
-  },
-};
+  path: "/docs/",
+});
 import { ArrowUpRight, BookOpen, CircleHelp, Compass, Gem, Plus, ShieldCheck, Wallet } from "lucide-react";
 
 const guides = [
@@ -38,7 +33,7 @@ const guides = [
     icon: Wallet,
     title: "Wallets and payments",
     description: "Connect a wallet, understand transaction prompts, and keep control of your assets.",
-    links: [["Connect a wallet", "/connect"], ["Marketplace fees", "/protocol"]],
+    links: [["Connect a wallet", "/connect"], ["Marketplace fees", "/protocol"], ["Token market quotes", "/trade"]],
   },
   {
     icon: ShieldCheck,
@@ -55,9 +50,9 @@ const guides = [
 ];
 
 const faqs = [
-  ["What is PLUCO?", "PLUCO brings together a digital art marketplace and a Base token market, so people can discover, collect, create, sell, and swap supported assets."],
+  ["What is PLUCO?", "PLUCO is a digital art marketplace on Base where people can discover, collect, create and sell artwork. It also shows live Base token routing quotes; token swaps are not enabled yet."],
   ["Do I need a wallet?", "You can browse the marketplace without connecting a wallet. A compatible wallet is needed when you want to make onchain transactions or manage assets."],
-  ["Can I swap Base tokens on PLUCO?", "Yes. The token market requests executable quotes for supported Base token pairs. Availability depends on liquidity and routing support. Review the minimum received amount, fees, slippage, and exact wallet transaction before signing. Base gas is paid in ETH. Unverified tokens may be risky."],
+  ["Can I swap Base tokens on PLUCO?", "Not yet. The token market shows live routing quotes for supported Base token pairs so you can inspect pricing and liquidity, but swaps are not enabled: PLUCO will not request token approvals or submit swap transactions. Unverified tokens may be risky."],
   ["How do I buy a piece?", "Open an available listing, review the artwork and price, connect your wallet, and confirm the purchase in your wallet. Always review the transaction details before approving."],
   ["How do I create and sell artwork?", "Start by creating a collection, then mint a piece and list it for sale. Your wallet will ask you to approve the relevant onchain actions."],
   ["Where is my artwork stored?", "Artwork media and token ownership are separate. The token records ownership onchain, while the media is served from the storage location associated with the artwork. Availability can depend on that storage provider."],

@@ -5,7 +5,14 @@ import { ArrowRight, Fingerprint, Loader2, Mail, Wallet } from "lucide-react";
 import { CoinbaseIcon, GoogleIcon, WalletConnectIcon } from "@/components/ui/brand-icons";
 import { useWallet } from "@/components/account/wallet-provider";
 
-export function WalletButtons({ className = "" }: { className?: string }) {
+export function WalletButtons({
+  className = "",
+  intent = "login",
+}: {
+  className?: string;
+  /** Which header button opened this list; Privy login itself is unified. */
+  intent?: "login" | "signup";
+}) {
   const { options, connect, connecting, error, emailWallet } = useWallet();
   const [clicked, setClicked] = useState<string | null>(null);
 
@@ -46,39 +53,49 @@ export function WalletButtons({ className = "" }: { className?: string }) {
   }
 
   // Coinbase and MetaMask have direct SDK buttons below; don't duplicate them
-  // when their extensions also announce via EIP-6963.
-  const injected = options.filter(
-    (wallet) => !/coinbase|metamask/i.test(wallet.rdns) && !/coinbase|metamask/i.test(wallet.name),
-  );
+  // when their extensions also announce via EIP-6963. Dedupe by rdns too:
+  // some extensions announce twice under different uuids.
+  const seenRdns = new Set<string>();
+  const injected = options.filter((wallet) => {
+    if (/coinbase|metamask/i.test(wallet.rdns) || /coinbase|metamask/i.test(wallet.name)) return false;
+    const rdns = wallet.rdns.toLowerCase();
+    if (seenRdns.has(rdns)) return false;
+    seenRdns.add(rdns);
+    return true;
+  });
 
   const privySub = (readySub: string) =>
     emailWallet === "loading"
       ? "Loading sign-in…"
       : emailWallet === "setup"
         ? "Email wallet setup pending"
-        : readySub;
+        : emailWallet === "error"
+          ? "Sign-in didn't load — tap to retry"
+          : readySub;
+  // In the error state the rows stay tappable: tapping reloads sign-in.
+  const privyDisabled = emailWallet === "loading" || emailWallet === "setup";
 
   return <div className={"grid min-w-0 gap-2 " + className}>
     {row(
       "privy",
       <Mail size={18} aria-hidden="true" />,
       "Continue with email",
-      privySub("One-time code · wallet created for you"),
-      emailWallet !== "ready",
+      privySub(intent === "signup" ? "Create account · one-time code · wallet created for you" : "One-time code · wallet created for you"),
+      privyDisabled,
     )}
     {row(
       "privy:google",
       <GoogleIcon size={18} />,
       "Continue with Google",
-      privySub("Wallet created for you, synced across devices"),
-      emailWallet !== "ready",
+      privySub(intent === "signup" ? "Create account · wallet created for you, synced across devices" : "Wallet created for you, synced across devices"),
+      privyDisabled,
     )}
     {row(
       "privy:passkey",
       <Fingerprint size={18} aria-hidden="true" />,
       "Continue with passkey",
       privySub("Use a passkey you already created"),
-      emailWallet !== "ready",
+      privyDisabled,
     )}
     <div className="flex items-center gap-3 px-1 py-1" aria-hidden="true">
       <span className="h-px min-w-0 flex-1 bg-line" />
@@ -87,14 +104,6 @@ export function WalletButtons({ className = "" }: { className?: string }) {
       </span>
       <span className="h-px min-w-0 flex-1 bg-line" />
     </div>
-    {injected.map((wallet) => row(
-      wallet.id,
-      wallet.icon ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={wallet.icon} alt="" aria-hidden="true" width={20} height={20} className="rounded" />
-      ) : <Wallet size={15} aria-hidden="true" />,
-      wallet.name,
-    ))}
     {row("coinbase", <CoinbaseIcon size={20} />, "Coinbase Wallet", "Coinbase Wallet app or extension")}
     {row(
       "metamask",
@@ -108,6 +117,23 @@ export function WalletButtons({ className = "" }: { className?: string }) {
       "WalletConnect",
       "Bitget, Trust, Rainbow and other wallet apps",
     )}
+    {injected.length ? (
+      <div className="flex items-center gap-3 px-1 py-1" aria-hidden="true">
+        <span className="h-px min-w-0 flex-1 bg-line" />
+        <span className="shrink-0 text-[10px] font-medium uppercase tracking-[.18em] text-faint">
+          Browser extensions
+        </span>
+        <span className="h-px min-w-0 flex-1 bg-line" />
+      </div>
+    ) : null}
+    {injected.map((wallet) => row(
+      wallet.id,
+      wallet.icon ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={wallet.icon} alt="" aria-hidden="true" width={20} height={20} className="rounded" />
+      ) : <Wallet size={15} aria-hidden="true" />,
+      wallet.name,
+    ))}
     {error ? <p role="alert" className="min-w-0 text-[12px] leading-5 text-gold">{error}</p> : null}
   </div>;
 }

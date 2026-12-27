@@ -2,24 +2,25 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Wallet, ChevronDown, LogOut, ExternalLink, AlertTriangle, CircleUserRound, Info, Plus } from "lucide-react";
+import { Wallet, LogOut, Info, Plus } from "lucide-react";
 import { useWallet, shortAddress } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { loadWallet } from "@/lib/wallet/embedded-wallet";
 import { supabaseBrowser } from "@/lib/supabase";
 import { cn } from "@/lib/cn";
 
+/**
+ * Disconnected header entry point only: Log in / Sign up opening the
+ * connect panel. The connected state is owned by the navbar account
+ * drawer (avatar), so this component renders nothing once connected —
+ * there is no second, divergent connected menu to keep in sync.
+ */
 export function WalletButton({ className = "" }: { className?: string }) {
-  const {
-    account,
-    connecting,
-    onBase,
-    switchToBase,
-    disconnect,
-    activeName,
-    error,
-  } = useWallet();
+  const { account, connecting } = useWallet();
   const [open, setOpen] = useState(false);
+  const [intent, setIntent] = useState<"login" | "signup">("login");
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const [embedded, setEmbedded] = useState<string | null>(null);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -88,7 +89,11 @@ export function WalletButton({ className = "" }: { className?: string }) {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape" && open) {
+        setOpen(false);
+        // Restore focus to the Log in / Sign up button that opened it.
+        openerRef.current?.focus();
+      }
     }
     document.addEventListener("mousedown", onClick);
     document.addEventListener("keydown", onKey);
@@ -96,133 +101,103 @@ export function WalletButton({ className = "" }: { className?: string }) {
       document.removeEventListener("mousedown", onClick);
       document.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [open]);
 
-  if (!account) {
-    const cls = cn(
-      "focus-ring inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-line-strong px-3.5 text-[13px] font-medium text-paper transition hover:border-paper/40 hover:bg-paper/[.06] sm:px-5",
-      className,
-    );
+  // Move focus into the panel when it opens (its heading), so keyboard
+  // and screen-reader users land on the choices instead of behind them.
+  useEffect(() => {
+    if (open) panelRef.current?.querySelector<HTMLElement>("[data-panel-heading]")?.focus();
+  }, [open, intent]);
 
-    if (connecting) {
-      return (
-        <button type="button" disabled className={cls + " opacity-60"}>
-          <Wallet size={14} strokeWidth={1.75} />
-          Connecting…
-        </button>
-      );
+  function togglePanel(nextIntent: "login" | "signup", opener: HTMLButtonElement) {
+    openerRef.current = opener;
+    if (open && intent === nextIntent) {
+      setOpen(false);
+      return;
     }
+    // Clicking the other button while open switches intent/heading
+    // instead of closing: Log in and Sign up are not identical here.
+    setIntent(nextIntent);
+    setOpen(true);
+  }
 
+  if (account) return null;
+
+  const cls = cn(
+    "focus-ring inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-line-strong px-3.5 text-[13px] font-medium text-paper transition hover:border-paper/40 hover:bg-paper/[.06] sm:px-5",
+    className,
+  );
+
+  if (connecting) {
     return (
-      <div className="relative" ref={ref}>
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <button type="button" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} className={cls}>
-            Log in
-          </button>
-          <button
-            type="button"
-            onClick={() => setOpen(!open)}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            className={cn(
-              "focus-ring inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-paper px-3.5 text-[13px] font-semibold text-ink transition hover:bg-paper/85 sm:px-5",
-              className,
-            )}
-          >
-            Sign up
-          </button>
-        </div>
-
-        {open && (
-          <div role="menu" aria-label="Log in or sign up" className={panelClass + " sm:w-[320px]"}>
-            <p className="px-2 pb-1 pt-1 text-[13px] font-semibold text-paper">
-              Log in or sign up
-            </p>
-            <p className="px-2 pb-2 text-[11px] leading-5 text-faint">
-              Email, Google or passkey — your wallet is created for you and synced across devices. Or connect a wallet app.
-            </p>
-            <WalletButtons />
-            {embedded ? <p className="truncate px-3 pt-2 font-mono text-[11px] text-mute">Legacy device wallet {shortAddress(embedded)}</p> : null}
-            <Link
-              href="/wallet"
-              onClick={() => setOpen(false)}
-              className="mt-2 flex w-full min-w-0 items-center gap-2 border-t border-line px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
-            >
-              <Plus size={13} /> Legacy device wallet
-            </Link>
-            <Link
-              href="/connect"
-              onClick={() => setOpen(false)}
-              className="flex w-full min-w-0 items-center gap-2 px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
-            >
-              <Info size={13} /> About wallet connection
-            </Link>
-            {accountSection}
-          </div>
-        )}
-      </div>
+      <button type="button" disabled className={cls + " opacity-60"}>
+        <Wallet size={14} strokeWidth={1.75} />
+        Connecting…
+      </button>
     );
   }
 
   return (
     <div className="relative" ref={ref}>
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={"Wallet menu for " + shortAddress(account)}
-        className={cn(
-          "focus-ring inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-4 text-[13px] font-medium text-paper transition hover:border-paper/40 hover:bg-paper/[.06]",
-          className,
-        )}
-      >
-        {!onBase && <AlertTriangle size={13} className="text-gold" strokeWidth={2} />}
-        <span className="num">{shortAddress(account)}</span>
-        <ChevronDown size={13} strokeWidth={1.75} />
-      </button>
+      <div className="flex items-center gap-1.5 sm:gap-2">
+        <button
+          type="button"
+          onClick={(event) => togglePanel("login", event.currentTarget)}
+          aria-haspopup="menu"
+          aria-expanded={open && intent === "login"}
+          className={cls}
+        >
+          Log in
+        </button>
+        <button
+          type="button"
+          onClick={(event) => togglePanel("signup", event.currentTarget)}
+          aria-haspopup="menu"
+          aria-expanded={open && intent === "signup"}
+          className={cn(
+            "focus-ring inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-paper px-3.5 text-[13px] font-semibold text-ink transition hover:bg-paper/85 sm:px-5",
+            className,
+          )}
+        >
+          Sign up
+        </button>
+      </div>
 
       {open && (
-        <div role="menu" aria-label="Wallet" className={panelClass + " sm:w-[260px]"}>
-          <p className="px-3 pb-2 pt-1 text-[10px] uppercase tracking-[.2em] text-faint">
-            {activeName || "Wallet"} ·{" "}
-            {onBase ? "Base" : "Wrong network"}
+        <div
+          ref={panelRef}
+          role="menu"
+          aria-label={intent === "signup" ? "Create your account" : "Log in"}
+          className={panelClass + " sm:w-[320px]"}
+        >
+          <p
+            data-panel-heading
+            tabIndex={-1}
+            className="px-2 pb-1 pt-1 text-[13px] font-semibold text-paper outline-none"
+          >
+            {intent === "signup" ? "Create your account" : "Log in"}
           </p>
-          {error && <p role="alert" className="px-3 pb-2 text-[11px] leading-5 text-gold">{error}</p>}
-          {!onBase && (
-            <button
-              type="button"
-              onClick={() => void switchToBase().catch(() => undefined)}
-              className="mb-1 flex w-full min-w-0 items-center gap-2 px-3 py-2.5 text-left text-[12px] text-gold hover:bg-paper/[.06]"
-            >
-              <AlertTriangle size={13} /> Switch to Base
-            </button>
-          )}
+          <p className="px-2 pb-2 text-[11px] leading-5 text-faint">
+            {intent === "signup"
+              ? "New to PLUCO? Continue with email, Google or a passkey and your wallet is created for you, synced across devices. Already have an account? The same options log you in."
+              : "Welcome back. Continue with email, Google or a passkey — your wallet syncs across devices. New here? The same options create your account."}
+          </p>
+          <WalletButtons intent={intent} />
+          {embedded ? <p className="truncate px-3 pt-2 font-mono text-[11px] text-mute">Legacy device wallet {shortAddress(embedded)}</p> : null}
+          <Link
+            href="/wallet"
+            onClick={() => setOpen(false)}
+            className="mt-2 flex w-full min-w-0 items-center gap-2 border-t border-line px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
+          >
+            <Plus size={13} /> Legacy device wallet
+          </Link>
           <Link
             href="/connect"
             onClick={() => setOpen(false)}
             className="flex w-full min-w-0 items-center gap-2 px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
           >
-            <CircleUserRound size={13} /> Account
+            <Info size={13} /> About wallet connection
           </Link>
-          <a
-            href={"https://basescan.org/address/" + account}
-            target="_blank"
-            rel="noreferrer"
-            className="flex w-full min-w-0 items-center gap-2 px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
-          >
-            <ExternalLink size={13} /> View on BaseScan
-          </a>
-          <button
-            type="button"
-            onClick={() => {
-              disconnect();
-              setOpen(false);
-            }}
-            className="flex w-full min-w-0 items-center gap-2 px-3 py-2.5 text-left text-[12px] text-body hover:bg-paper/[.06]"
-          >
-            <LogOut size={13} /> Disconnect wallet
-          </button>
           {accountSection}
         </div>
       )}

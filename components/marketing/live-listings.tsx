@@ -9,11 +9,14 @@ import { categoryIcon, EmptyState } from "@/components/ui/market-icons";
 import { ChainListing, readListings, shortAddress } from "@/lib/onchain";
 import { useWallet } from "@/components/account/wallet-provider";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
+import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
+import { safeMetadataHref } from "@/lib/market/uri";
 
 const marketInterface = new Interface([
   "function buy(uint256 listingId)",
   "function cancel(uint256 listingId)",
   "function updatePrice(uint256 listingId,uint256 price)",
+  "function listings(uint256 listingId) view returns (address seller, address collection, uint256 tokenId, uint256 price, bool active)",
 ]);
 
 const filters = ["All", "Digital art", "Photography", "Music", "Generative"];
@@ -21,10 +24,10 @@ const filters = ["All", "Digital art", "Photography", "Music", "Generative"];
 export function LiveListings({ max = 24, filter = "All" }: { max?: number; filter?: string }) {
   const { account, provider, switchChain } = useWallet();
   const [state, setState] = useState<{ loading: boolean; configured: boolean; rows: ChainListing[]; error: string | null }>({ loading: true, configured: true, rows: [], error: null });
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [transactionHash, setTransactionHash] = useState("");
-  const [priceInputs, setPriceInputs] = useState<Record<number, string>>({});
+  const [priceInputs, setPriceInputs] = useState<Record<string, string>>({});
   const [localFilter, setLocalFilter] = useState(filter);
 
   async function refresh() {
@@ -37,13 +40,34 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
 
   async function send(method: "buy" | "cancel" | "updatePrice", row: ChainListing, price?: string) {
     if (!provider || !account) { setNotice("Connect your wallet to continue."); return; }
-    setBusyId(row.listingId); setNotice(""); setTransactionHash("");
+    if (method === "buy" && row.seller.toLowerCase() === account.toLowerCase()) {
+      setNotice("You listed this item, so you cannot buy it from yourself.");
+      return;
+    }
+    setBusyId(row.marketplace.toLowerCase() + ":" + row.listingId); setNotice(""); setTransactionHash("");
     try {
       const config = await loadChainConfig();
-      if (!config.marketplace || config.chainId !== BASE_MAINNET) throw new Error("Marketplace configuration is not valid for Base.");
+      if (!row.marketplace || config.chainId !== BASE_MAINNET) throw new Error("Marketplace configuration is not valid for Base.");
       await switchChain(BASE_MAINNET);
       const wallet = new BrowserProvider(provider as never);
       const signer = await wallet.getSigner();
+      if ((await signer.getAddress()).toLowerCase() !== account.toLowerCase()) {
+        throw new Error("The wallet account changed. Reconnect and try again.");
+      }
+      // Re-read this listing on its own marketplace before sending.
+      const marketRead = new Contract(row.marketplace, marketInterface, getBaseProvider());
+      const fresh = await marketRead.listings(row.listingId);
+      if (!Boolean(fresh[4])) throw new Error("This listing is no longer active on Base. Refresh to see current listings.");
+      if (method === "buy" && BigInt(fresh[3]) !== BigInt(row.priceWei)) {
+        await refresh();
+        throw new Error("The listing price changed since this page loaded. Purchase aborted — review the refreshed price.");
+      }
+      if (method === "buy" && String(fresh[0]).toLowerCase() === account.toLowerCase()) {
+        throw new Error("You listed this item, so you cannot buy it from yourself.");
+      }
+      if (method !== "buy" && String(fresh[0]).toLowerCase() !== account.toLowerCase()) {
+        throw new Error("Only the listing seller can change or cancel this listing.");
+      }
       if (method === "buy") {
         if (!config.registry) throw new Error("Registry configuration unavailable. Purchase aborted.");
         const registry = new Contract(config.registry, ["function isActive(address collection) view returns (bool)"], wallet);
@@ -54,14 +78,14 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
       const args = method === "updatePrice" ? [row.listingId, parseEther(price ?? "0")] : [row.listingId];
       const data = iface.encodeFunctionData(method, args as never[]);
       const value = method === "buy" ? "0x" + BigInt(row.priceWei).toString(16) : "0x0";
-      const tx = { from: account, to: config.marketplace, data, value };
+      const tx = { from: account, to: row.marketplace, data, value };
       await provider.request({ method: "eth_call", params: [tx, "latest"] });
       const sent = await signer.sendTransaction(tx);
       setTransactionHash(sent.hash);
       setNotice("Transaction submitted.");
-      const receipt = await sent.wait();
+      const receipt = await waitForReceipt(sent);
       if (!receipt || receipt.status !== 1) throw new Error("Marketplace transaction was not confirmed successfully.");
-      setNotice(method === "buy" ? "Purchase confirmed." : method === "cancel" ? "Listing cancellation confirmed." : "Price update confirmed.");
+      setNotice(method === "buy" ? "Purchase confirmed." : method === "cancel" ? "Listing cancellation confirmed. Note: cancelling does not revoke the marketplace approval for this token — it persists until the token moves or you revoke it from the item page." : "Price update confirmed.");
       await refresh();
     } catch (err) {
       const code = (err as { code?: number }).code;
@@ -77,22 +101,24 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
   return <>
     <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Filter listings by collection category">
       {filters.map((f) => { const CategoryIcon = categoryIcon(f); return <button key={f} type="button" onClick={() => setLocalFilter(f)} className={"inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] " + (localFilter === f ? "border-line-strong bg-paper/[.06] text-paper" : "border-line text-mute")} aria-pressed={localFilter === f}><CategoryIcon size={14} aria-hidden="true" />{f}</button>; })}
-      <p className="ml-auto num text-[12px] text-faint">{visibleRows.length} shown · {state.rows.length} active</p>
+      <p className="ml-auto num text-[12px] text-faint">{visibleRows.length} shown · {state.rows.length} in scan (newest {max} active listings scanned per marketplace; more may exist beyond the scan)</p>
     </div>
     {notice ? <div role="status" className="mt-5 border border-line bg-surface px-4 py-3 text-sm break-all">{notice}{transactionHash ? <a className="link-underline ml-2 inline-flex items-center gap-1" href={"https://basescan.org/tx/" + transactionHash} target="_blank" rel="noreferrer">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}</div> : null}
     {visibleRows.length === 0 ? <EmptyState icon={SearchX} className="mt-8 border border-line px-5 py-8"><p className="mt-3 text-sm text-mute">No listings in this category.</p></EmptyState> : <ul className="mt-8 divide-y divide-line border border-line">
-      {visibleRows.map((row) => <li key={row.listingId} className="flex flex-wrap items-center gap-4 px-5 py-4">
+      {visibleRows.map((row) => <li key={row.marketplace.toLowerCase() + ":" + row.listingId} className="flex flex-wrap items-center gap-4 px-5 py-4">
         <div className="min-w-[180px] flex-1"><Link href={"/items/" + encodeURIComponent(row.collection.toLowerCase() + ":" + row.tokenId) + "/"} className="text-[13px] font-medium text-paper hover:underline">{row.collectionName} · #{row.tokenId}</Link><p className="mt-1 font-mono text-[11px] text-faint">seller {shortAddress(row.seller)} · {row.category || "Uncategorized"}</p></div>
         <p className="num inline-flex items-center gap-1.5 text-[13px] text-paper"><Tag size={14} aria-hidden="true" className="text-faint" />{row.priceEth} ETH</p>
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" disabled={busyId !== null} onClick={() => void send("buy", row)} className="btn text-[12px] disabled:opacity-50">{busyId === row.listingId ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : <><ShoppingBag size={14} aria-hidden="true" />Buy</>}</button>
+          {account?.toLowerCase() === row.seller.toLowerCase()
+            ? <span className="text-[12px] text-faint">Your listing</span>
+            : <button type="button" disabled={busyId !== null} onClick={() => void send("buy", row)} className="btn text-[12px] disabled:opacity-50">{busyId === row.marketplace.toLowerCase() + ":" + row.listingId ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : <><ShoppingBag size={14} aria-hidden="true" />Buy</>}</button>}
           {account?.toLowerCase() === row.seller.toLowerCase() ? <div className="flex flex-wrap gap-2">
-            <input aria-label="New listing price in ETH" placeholder="New price (ETH)" value={priceInputs[row.listingId] ?? ""} onChange={(e) => setPriceInputs((v) => ({ ...v, [row.listingId]: e.target.value }))} className="w-36 border border-line bg-surface px-2 py-1 text-xs" />
-            <button type="button" disabled={busyId !== null || !priceInputs[row.listingId]} onClick={() => void send("updatePrice", row, priceInputs[row.listingId])} className="btn-secondary text-xs"><Pencil size={14} aria-hidden="true" />Reprice</button>
+            <input aria-label="New listing price in ETH" placeholder="New price (ETH)" value={priceInputs[row.marketplace.toLowerCase() + ":" + row.listingId] ?? ""} onChange={(e) => setPriceInputs((v) => ({ ...v, [row.marketplace.toLowerCase() + ":" + row.listingId]: e.target.value }))} className="w-36 border border-line bg-surface px-2 py-1 text-xs" />
+            <button type="button" disabled={busyId !== null || !priceInputs[row.marketplace.toLowerCase() + ":" + row.listingId]} onClick={() => void send("updatePrice", row, priceInputs[row.marketplace.toLowerCase() + ":" + row.listingId])} className="btn-secondary text-xs"><Pencil size={14} aria-hidden="true" />Reprice</button>
             <button type="button" disabled={busyId !== null} onClick={() => void send("cancel", row)} className="btn-secondary text-xs"><Ban size={14} aria-hidden="true" />Cancel listing</button>
           </div> : null}
           <a href={`https://basescan.org/address/${row.collection}`} target="_blank" rel="noreferrer" className="focus-ring flex items-center gap-1.5 text-[12px] text-mute hover:text-paper">Contract <ExternalLink size={14} aria-hidden="true" /></a>
-          {row.tokenURI ? <a href={row.tokenURI.replace(/^ipfs:\/\//, "https://ipfs.io/ipfs/")} target="_blank" rel="noreferrer" className="focus-ring flex items-center gap-1.5 text-[12px] text-mute hover:text-paper">Metadata <ExternalLink size={14} aria-hidden="true" /></a> : null}
+          {safeMetadataHref(row.tokenURI) ? <a href={safeMetadataHref(row.tokenURI)} target="_blank" rel="noreferrer" className="focus-ring flex items-center gap-1.5 text-[12px] text-mute hover:text-paper">Metadata <ExternalLink size={14} aria-hidden="true" /></a> : null}
         </div>
       </li>)}
     </ul>}

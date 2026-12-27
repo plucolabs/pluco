@@ -95,18 +95,19 @@ export function RankingsView() {
 
   if (!rows.length) return (
     <EmptyState icon={Trophy} className="rounded-2xl border border-line bg-surface px-5 py-8">
-      <p className="mt-3 max-w-[480px] text-sm leading-6 text-mute">No registered collections are available from the Base registry yet. Rankings will appear when real collection and listing data exists.</p>
+      <p className="mt-3 max-w-[480px] text-sm leading-6 text-mute">{error ? "Rankings could not be read from Base, so whether collections exist is unknown — this is not an empty registry. " + error : "No registered collections are available from the Base registry yet. Rankings will appear when real collection and listing data exists."}</p>
+      {error ? <button type="button" onClick={reload} className="btn-secondary mt-4 h-8 px-3 text-[12px]">Retry</button> : null}
     </EmptyState>
   );
 
-  const headers: { key: SortField; label: string; numeric?: boolean; icon: LucideIcon }[] = [
+  const headers: { key: SortField; label: string; numeric?: boolean; icon: LucideIcon; sortable?: boolean }[] = [
     { key: "name", label: "Collection", icon: Layers },
     { key: "floor", label: "Floor", numeric: true, icon: STAT_ICONS.floor },
     { key: "volume", label: "Volume (window)", numeric: true, icon: STAT_ICONS.volume },
     { key: "sales", label: "Sales (window)", numeric: true, icon: STAT_ICONS.sales },
     { key: "listed", label: "Listed", numeric: true, icon: STAT_ICONS.listed },
     { key: "items", label: "Items", numeric: true, icon: STAT_ICONS.items },
-    { key: "owners", label: "Owners", numeric: true, icon: STAT_ICONS.owners },
+    { key: "owners", label: "Owners", numeric: true, icon: STAT_ICONS.owners, sortable: false },
   ];
 
   return (
@@ -132,6 +133,12 @@ export function RankingsView() {
                 aria-sort={field === header.key ? (descending ? "descending" : "ascending") : undefined}
                 className={cn("px-4 py-3.5 font-medium", header.numeric && "text-right")}
               >
+                {header.sortable === false ? (
+                  <span className="inline-flex items-center gap-1" title="Owner counts are not reported by the catalog scan, so this column cannot be sorted">
+                    <header.icon size={14} aria-hidden="true" />
+                    {header.label}
+                  </span>
+                ) : (
                 <button
                   type="button"
                   aria-label={`Sort by ${header.label}${field === header.key ? (descending ? ", currently descending" : ", currently ascending") : ""}`}
@@ -144,6 +151,7 @@ export function RankingsView() {
                     ? (descending ? <ArrowDown size={14} aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />)
                     : <ChevronsUpDown size={14} aria-hidden="true" className="opacity-50" />}
                 </button>
+                )}
               </th>
             ))}
             <th scope="col" className="px-5 py-3.5 font-medium"><span className="inline-flex items-center gap-1"><Shapes size={14} aria-hidden="true" />Category</span></th>

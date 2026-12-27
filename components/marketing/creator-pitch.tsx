@@ -26,7 +26,7 @@ const steps = [
     n: "02",
     icon: Rocket,
     title: "Launch your collection",
-    body: "Name it, choose a supply of up to 100,000 and add your first piece. It deploys as your own ERC-721 contract; the royalty starts at 7.5% and you can adjust it later in Studio.",
+    body: "Name it and choose a supply of up to 100,000. Launching deploys your own ERC-721 contract and mints nothing — pieces are minted afterwards, as the work is ready. The royalty starts at 7.5% and you can adjust it later in Studio.",
   },
   {
     n: "03",
@@ -38,7 +38,7 @@ const steps = [
     n: "04",
     icon: Coins,
     title: "Get paid on marketplace resales",
-    body: "Collectors pay in ETH on Base. On resales through the PLUCO marketplace, your royalty is paid to you automatically out of the sale.",
+    body: "Collectors pay in ETH on Base. On resales through the PLUCO marketplace, your royalty is credited to you out of the sale proceeds — withdraw it from Studio. Other venues may not honour EIP-2981.",
   },
 ];
 
@@ -78,11 +78,11 @@ const features = [
 const faqs = [
   {
     q: "What does it cost to launch a collection?",
-    a: "No PLUCO fee to create or register a collection, and no fee to list a piece. You only pay Base network gas, which varies with network conditions. When a piece sells, the marketplace fee set in the contract (capped at 5%; the current rate is shown on the protocol page, read onchain) is taken from the sale price.",
+    a: "No PLUCO fee to create or register a collection, and no fee to list a piece — you only pay Base network gas, which varies with network conditions. Two fees apply later: primary mints carry a mint fee to the PLUCO treasury, 2.5% by default at launch (you can set it at deploy, capped at 10% in the contract), and when a piece resells on the PLUCO marketplace, the marketplace fee set in the contract (capped at 5%; the current rate is shown on the protocol page, read onchain) is deducted from the sale proceeds.",
   },
   {
     q: "How do royalties work?",
-    a: "Every collection carries an EIP-2981 royalty. It starts at 7.5% when you launch, and you can change the rate (up to 20%) and receiver later in Studio. When a piece is resold on the PLUCO marketplace, your royalty is paid to you automatically out of the sale; other marketplaces may not honour EIP-2981 royalties.",
+    a: "Every collection carries an EIP-2981 royalty. It starts at 7.5% when you launch, and you can change the rate (up to 20%) and receiver later in Studio. When a piece is resold on the PLUCO marketplace, your royalty is credited to you out of the sale proceeds and you withdraw it from Studio; other marketplaces may not honour EIP-2981 royalties.",
   },
   {
     q: "Do I need a crypto wallet?",
@@ -98,7 +98,7 @@ const faqs = [
   },
   {
     q: "How do collectors pay?",
-    a: "With ETH on Base through the marketplace. The sale price settles onchain: the seller, the creator's royalty and the protocol fee are accounted for in the same transaction.",
+    a: "With ETH on Base through the marketplace. The buyer pays the listed price; the protocol fee and creator royalty are deducted from the proceeds and credited onchain in the same transaction, for the seller, creator and treasury to withdraw.",
   },
 ];
 

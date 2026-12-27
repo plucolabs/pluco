@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { OG_IMAGE } from "@/lib/seo";
 import { CollectionDetail } from "@/components/market/collection-detail";
 import { readCollection } from "@/lib/onchain";
 import { short } from "@/lib/chain-config";
@@ -36,7 +37,20 @@ export async function generateMetadata({
     title,
     description,
     alternates: { canonical },
-    openGraph: { title: `${title} | PLUCO`, description, url: canonical },
+    openGraph: {
+      type: "website",
+      siteName: "PLUCO",
+      title: `${title} | PLUCO`,
+      description,
+      url: canonical,
+      images: [OG_IMAGE],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${title} | PLUCO`,
+      description,
+      images: [OG_IMAGE.url],
+    },
   };
 }
 

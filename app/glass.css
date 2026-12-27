@@ -67,6 +67,42 @@ form[role="search"] button {
   min-height: 44px;
 }
 
+/* 44px hit area for small icon buttons without visual bloat: add
+   .touch-target to an icon button/link and an invisible pseudo-element
+   expands its tappable area to at least 44x44px while the painted box
+   (e.g. h-8 w-8) stays compact. Expansion is exactly the shortfall, so
+   a 32px button grows 6px per side and a 44px+ control is unchanged.
+   Deliberately opt-in, not a blanket button[aria-label] rule: expanding
+   every small control globally would steal taps from neighbours in
+   dense rows and from inputs/cards under absolutely-positioned clear
+   and favourite buttons. Do not combine with controls that already use
+   ::after (e.g. .btn-light sheen) or that clip with overflow: hidden. */
+.touch-target:not(.absolute):not(.fixed):not(.sticky) {
+  position: relative;
+}
+.touch-target::after {
+  content: "";
+  position: absolute;
+  left: min(0px, calc((100% - 44px) / 2));
+  right: min(0px, calc((100% - 44px) / 2));
+  top: min(0px, calc((100% - 44px) / 2));
+  bottom: min(0px, calc((100% - 44px) / 2));
+}
+
+/* The 40px round search button gets the same invisible expansion to
+   44px; it sits inside the pill's 4px padding, so nothing else is
+   overlapped. */
+/* :not(.absolute) because this unlayered sheet would otherwise override
+   Tailwind's layered .absolute on the in-input clear button. */
+form[role="search"] button:not(.absolute) {
+  position: relative;
+}
+form[role="search"] button::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+}
+
 /* The dotted grid reads clearly on black. */
 .grid-noise,
 .grain {

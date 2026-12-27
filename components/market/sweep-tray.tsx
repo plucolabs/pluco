@@ -11,9 +11,10 @@ import { ShoppingCart, Tag, X } from "lucide-react";
  * labelled a basket — it totals exact wei prices and links each item page
  * where the purchase actually happens. Gas is excluded.
  */
-export function SweepTray({ items, onClear, onRemove }: { items: MarketItem[]; onClear: () => void; onRemove: (id: string) => void }) {
+export function SweepTray({ items, account, onClear, onRemove }: { items: MarketItem[]; account?: string | null; onClear: () => void; onRemove: (id: string) => void }) {
   if (!items.length) return null;
 
+  const ownCount = account ? items.filter((item) => item.seller?.toLowerCase() === account.toLowerCase()).length : 0;
   const priced = items.filter((item) => item.priceWei !== null);
   const totalWei = priced.reduce((sum, item) => sum + BigInt(item.priceWei as string), 0n);
   const averageWei = priced.length ? totalWei / BigInt(priced.length) : 0n;
@@ -32,11 +33,12 @@ export function SweepTray({ items, onClear, onRemove }: { items: MarketItem[]; o
             </p>
             <p className="num flex items-center gap-1.5 text-[13px] text-paper">
               <Tag size={14} aria-hidden="true" className="text-faint" />
-              {priced.length ? <>{eth(totalWei)} ETH total<span className="ml-2 text-faint">· avg {eth(averageWei)} ETH</span></> : "No priced listings selected"}
+              {priced.length ? <>{eth(totalWei)} ETH total<span className="ml-2 text-faint">· avg ≈{eth(averageWei)} ETH (approximate, integer-divided)</span></> : "No priced listings selected"}
             </p>
             <p className="mt-0.5 text-[10.5px] leading-4 text-faint">
               Total is the exact sum of listing prices; gas excluded. One listing per transaction — buy from each item page.
               {priced.length < items.length ? " Unpriced items are not in the total." : ""}
+              {ownCount ? " " + ownCount + " selected item(s) are your own listing(s) — you cannot buy those from yourself." : ""}
             </p>
           </div>
           <button type="button" onClick={onClear} className="focus-ring ml-auto flex items-center gap-1.5 border border-line px-2.5 py-2 text-[11.5px] text-body hover:text-paper">
@@ -54,14 +56,14 @@ export function SweepTray({ items, onClear, onRemove }: { items: MarketItem[]; o
               <Link href={"/items/" + encodeURIComponent(item.id) + "/"} className="focus-ring min-w-0 flex-1">
                 <span className="block truncate text-[12px] font-medium text-paper">{item.name}</span>
                 <span className="num block truncate text-[11px] text-faint">
-                  {item.collectionName} · {item.priceWei === null ? "not priced" : eth(BigInt(item.priceWei)) + " ETH"}
+                  {item.collectionName} · {item.priceWei === null ? "not priced" : eth(BigInt(item.priceWei)) + " ETH"}{account && item.seller?.toLowerCase() === account.toLowerCase() ? " · your listing" : ""}
                 </span>
               </Link>
               <button
                 type="button"
                 onClick={() => onRemove(item.id)}
                 aria-label={"Remove " + item.name + " from basket"}
-                className="focus-ring grid h-7 w-7 shrink-0 place-items-center border border-line text-mute hover:text-paper"
+                className="touch-target focus-ring grid h-7 w-7 shrink-0 place-items-center border border-line text-mute hover:text-paper"
               >
                 <X size={14} aria-hidden="true" />
               </button>

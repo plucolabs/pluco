@@ -20,10 +20,13 @@ type RouteRole = "browse" | "write";
  * require an account. Profiles are NOT gated: /profile/view?address=… is a
  * public view of any address, and your own profile works the same way once
  * a wallet is connected (the page itself prompts when no address is known).
- * "/app/wallet" is listed explicitly so the in-app wallet is gated like
- * /wallet, while the rest of /app stays public.
+ * "/app/wallet" (the in-app Portfolio) is listed explicitly so it is
+ * gated while the rest of /app stays public. "/wallet" is deliberately
+ * NOT gated: it is the legacy device-wallet recovery page, and recovering
+ * funds from a seed phrase / passphrase must never require first creating
+ * a Supabase account.
  */
-const WRITE_ROUTES = ["/launch", "/mint", "/studio", "/sell", "/claims", "/app/wallet", "/wallet"];
+const WRITE_ROUTES = ["/launch", "/mint", "/studio", "/sell", "/claims", "/app/wallet"];
 
 /**
  * Browse routes: the marketplace, marketing pages and every read surface.
@@ -52,6 +55,7 @@ const BROWSE_ROUTES = [
   "/connect",
   "/profile",
   "/app",
+  "/wallet",
 ];
 
 /** Human name of the gated destination, for the gate heading. */
@@ -62,7 +66,6 @@ const DESTINATION_LABELS: [string, string][] = [
   ["/sell", "Sell"],
   ["/claims", "Claims"],
   ["/app/wallet", "Portfolio"],
-  ["/wallet", "Wallet"],
 ];
 
 function destinationLabel(pathname: string | null): string {
@@ -81,7 +84,7 @@ function matchesRoute(path: string, route: string): boolean {
 
 /**
  * Role of a route for account gating. Browsing the market is public; only the
- * write surfaces (launch, mint, studio, sell, claims, wallet) require a
+ * write surfaces (launch, mint, studio, sell, claims, in-app portfolio) require a
  * signed-in account. Anything unlisted defaults to browse so read pages stay
  * public, while write routes must be added to WRITE_ROUTES explicitly.
  */
@@ -105,9 +108,10 @@ function friendlyAuthError(raw: string): string {
 
 /**
  * Account gate: browsing is public. Signed-out visitors can read the whole
- * marketplace — listings, collections, items, activity, the app pages and the
- * marketing pages; only the write surfaces (launch, mint, studio, sell,
- * claims, wallet) show the two-step gate: step 1 a wallet, step 2 the PLUCO
+ * marketplace — listings, collections, items, activity, the app pages, the
+ * legacy-wallet recovery page (/wallet) and the marketing pages; only the
+ * write surfaces (launch, mint, studio, sell, claims, portfolio) show the
+ * two-step gate: step 1 a wallet, step 2 the PLUCO
  * account. Sessions are handled by Supabase Auth.
  */
 export function AccountGate({ children }: { children: React.ReactNode }) {
@@ -196,12 +200,24 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
       }
       setNewPassword("");
       setConfirmPassword("");
+      // Drop the recovery tokens from the URL right away, not only when
+      // the user clicks through: they must not linger in history/shares.
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
       setMessage("Password updated. You are signed in.");
     } catch (cause) {
       setError(cause instanceof Error ? friendlyAuthError(cause.message) : "We couldn't update your password. Try the reset link again.");
     } finally {
       setBusy(false);
     }
+  }
+
+  function exitRecovery() {
+    setRecovery(false);
+    setMessage(null);
+    setError(null);
+    setNewPassword("");
+    setConfirmPassword("");
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
   }
 
   if (recovery) {
@@ -221,11 +237,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                 <p role="status" className="mt-5 text-[13px] leading-6 text-paper">{message}</p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setRecovery(false);
-                    setMessage(null);
-                    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-                  }}
+                  onClick={exitRecovery}
                   className="focus-ring mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-paper text-[13px] font-semibold text-ink transition hover:bg-white"
                 >
                   <LogIn size={14} aria-hidden="true" /> Continue to PLUCO
@@ -270,6 +282,15 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                 </button>
               </form>
             )}
+            <div className="mt-6 flex justify-center border-t border-line pt-5">
+              <Link
+                href="/"
+                onClick={exitRecovery}
+                className="focus-ring inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-faint transition hover:text-paper"
+              >
+                <ArrowLeft size={13} /> Cancel and return to the site
+              </Link>
+            </div>
           </div>
         </div>
       </main>
@@ -303,9 +324,12 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
     const supabase = supabaseBrowser();
     try {
       if (mode === "reset") {
+        const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
         const { error: resetError } = await supabase.auth.resetPasswordForEmail(
           email.trim(),
-          { redirectTo: window.location.origin + "/connect" },
+          // trailingSlash is on and the site may live under a basePath:
+          // the emailed link must land on the real /connect/ route.
+          { redirectTo: window.location.origin + basePath + "/connect/" },
         );
         if (resetError) {
           setError(friendlyAuthError(resetError.message));
@@ -316,10 +340,14 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
       }
 
       const creds = { email: email.trim(), password };
+      const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
       const result =
         mode === "signin"
           ? await supabase.auth.signInWithPassword(creds)
-          : await supabase.auth.signUp(creds);
+          : await supabase.auth.signUp({
+              ...creds,
+              options: { emailRedirectTo: window.location.origin + basePath + "/connect/" },
+            });
       if (result.error) {
         setError(friendlyAuthError(result.error.message));
         return;

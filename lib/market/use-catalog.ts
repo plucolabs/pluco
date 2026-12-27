@@ -2,20 +2,51 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Catalog, loadCatalog } from "./catalog";
+import { loadChainConfig } from "@/lib/chain-config";
 import { explainRpcError, withTimeout } from "@/lib/rpc";
 
 type CatalogState = {
   loading: boolean;
   catalog: Catalog | null;
   error: string | null;
+  /** Unix ms the shown catalog was read; null when nothing is shown. */
+  catalogAt: number | null;
+  /** True when the shown catalog is older than the freshness window. */
+  stale: boolean;
+  /** Age of the shown catalog in seconds; null when unknown/not shown. */
+  catalogAgeSeconds: number | null;
   /** Re-read the catalog (e.g. from a retry button after an error). */
   reload: () => void;
 };
 
-const STORAGE_KEY = "pluco:catalog:v1";
+const STORAGE_KEY = "pluco:catalog:v2";
 const FRESH_MS = 60_000;
+/** Stored catalogs older than this are dropped, never painted. */
+const MAX_STORED_AGE_MS = 30 * 60_000;
 
-type Cached = { at: number; limit: number; catalog: Catalog };
+type Cached = { at: number; limit: number; identity: string; catalog: Catalog };
+
+/**
+ * Identity of the chain configuration the catalog was read against. A
+ * catalog cached under a different marketplace/registry/originals set (or
+ * chain) must never be shown for the current configuration.
+ */
+let identityPromise: Promise<string> | null = null;
+function configIdentity(): Promise<string> {
+  if (!identityPromise) {
+    identityPromise = loadChainConfig()
+      .then((config) =>
+        [config.chainId, config.marketplace, config.legacyMarketplace ?? "", config.registry, config.originals]
+          .join(":")
+          .toLowerCase()
+      )
+      .catch(() => {
+        identityPromise = null;
+        return "unknown";
+      });
+  }
+  return identityPromise;
+}
 
 /**
  * One shared catalog read for the whole page session. Every surface (hero,
@@ -25,21 +56,48 @@ type Cached = { at: number; limit: number; catalog: Catalog };
  * good catalog is kept in localStorage so repeat visits render instantly
  * while a fresh read revalidates in the background (stale-while-revalidate).
  */
-let shared: { limit: number; promise: Promise<Catalog> } | null = null;
+let shared: { limit: number; at: number; generation: number; promise: Promise<Catalog> } | null = null;
 let memory: Cached | null = null;
+/** Bumped by every forced reload so an older in-flight read cannot win. */
+let generation = 0;
+let lastRaw: string | null = null;
+let lastParsed: Cached | null = null;
 
-function readStored(limit: number): Cached | null {
-  if (memory && memory.limit >= limit) return memory;
+function usable(cached: Cached | null, limit: number): Cached | null {
+  if (!cached || typeof cached.at !== "number" || !cached.catalog || cached.limit < limit) return null;
+  if (Date.now() - cached.at > MAX_STORED_AGE_MS) return null;
+  return cached;
+}
+
+function readStored(limit: number, identity?: string): Cached | null {
+  if (memory && (!identity || memory.identity === identity)) {
+    const hit = usable(memory, limit);
+    if (hit) return hit;
+  }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
+    if (raw === lastRaw && lastParsed) {
+      if (identity && lastParsed.identity !== identity) return null;
+      return usable(lastParsed, limit);
+    }
     const parsed = JSON.parse(raw) as Cached;
-    if (!parsed || typeof parsed.at !== "number" || !parsed.catalog || parsed.limit < limit) return null;
-    memory = parsed;
-    return parsed;
+    lastRaw = raw;
+    lastParsed = parsed;
+    if (!parsed || typeof parsed.identity !== "string") return null;
+    if (identity && parsed.identity !== identity) return null;
+    const hit = usable(parsed, limit);
+    if (!hit) return null;
+    memory = hit;
+    return hit;
   } catch {
     return null;
   }
+}
+
+const listeners = new Set<() => void>();
+function notify() {
+  for (const listener of listeners) listener();
 }
 
 function store(cached: Cached) {
@@ -49,13 +107,27 @@ function store(cached: Cached) {
   } catch {
     // Storage full/blocked: in-memory cache still applies.
   }
+  notify();
 }
 
-function fetchCatalog(limit: number, force = false): Promise<Catalog> {
-  if (!force && shared && shared.limit >= limit) return shared.promise;
+async function fetchCatalog(limit: number, force = false): Promise<Catalog> {
+  // A settled shared promise is only reused inside the freshness window;
+  // after that a non-force remount revalidates instead of serving the
+  // first read of the session forever.
+  if (!force && shared && shared.limit >= limit && Date.now() - shared.at < FRESH_MS) {
+    return shared.promise;
+  }
+  const gen = force ? ++generation : generation;
+  const identity = await configIdentity();
+  // A force reload may have started while the identity resolved.
+  if (!force && shared && shared.limit >= limit && Date.now() - shared.at < FRESH_MS) {
+    return shared.promise;
+  }
   const promise = withTimeout(loadCatalog(limit), 30_000, "Reading Base timed out. Retry in a moment.").then(
     (catalog) => {
-      if (!catalog.error) store({ at: Date.now(), limit, catalog });
+      // Generation guard: a superseded read never overwrites fresher state.
+      if (gen === generation && !catalog.error) store({ at: Date.now(), limit, identity, catalog });
+      if (shared?.promise === promise && gen !== generation) shared = null;
       return catalog;
     },
     (error: unknown) => {
@@ -63,20 +135,45 @@ function fetchCatalog(limit: number, force = false): Promise<Catalog> {
       throw error;
     }
   );
-  shared = { limit, promise };
+  shared = { limit, at: Date.now(), generation: gen, promise };
   return promise;
 }
 
-const noopSubscribe = () => () => {};
+/** Force the next catalog read to revalidate (e.g. after a listing write). */
+export function invalidateCatalog(): void {
+  generation += 1;
+  shared = null;
+  memory = null;
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Storage blocked: in-memory invalidation still applies.
+  }
+  notify();
+}
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
 
 export function useCatalog(limit = 220): CatalogState {
-  const [fetched, setFetched] = useState<Omit<CatalogState, "reload">>({ loading: true, catalog: null, error: null });
+  const [fetched, setFetched] = useState<Omit<CatalogState, "reload" | "catalogAt" | "stale" | "catalogAgeSeconds"> & { at: number | null }>({ loading: true, catalog: null, error: null, at: null });
   const [nonce, setNonce] = useState(0);
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    const sync = window.setTimeout(() => setNow(Date.now()), 0);
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => {
+      window.clearTimeout(sync);
+      window.clearInterval(timer);
+    };
+  }, []);
   // Last good catalog from localStorage/memory, painted immediately on the
   // client (server snapshot is null, so hydration stays consistent).
   const snapshot = useSyncExternalStore(
-    noopSubscribe,
-    () => readStored(limit)?.catalog ?? null,
+    subscribe,
+    () => readStored(limit),
     () => null
   );
 
@@ -87,11 +184,19 @@ export function useCatalog(limit = 220): CatalogState {
 
   useEffect(() => {
     let live = true;
+    void configIdentity().then((identity) => {
+      if (!live) return;
+      const stored = readStored(limit);
+      if (stored && stored.identity !== identity) {
+        invalidateCatalog();
+        setNonce((value) => value + 1);
+      }
+    });
     const cached = readStored(limit);
     if (cached && Date.now() - cached.at < FRESH_MS && nonce === 0) return;
     fetchCatalog(limit, nonce > 0)
       .then((catalog) => {
-        if (live) setFetched({ loading: false, catalog, error: catalog.error });
+        if (live) setFetched({ loading: false, catalog, error: catalog.error, at: Date.now() });
       })
       .catch((err: unknown) => {
         if (!live) return;
@@ -99,8 +204,8 @@ export function useCatalog(limit = 220): CatalogState {
         // only when there is nothing to show.
         setFetched((current) =>
           current.catalog || readStored(limit)
-            ? { ...current, loading: false }
-            : { loading: false, catalog: null, error: explainRpcError(err) }
+            ? { ...current, loading: false, error: explainRpcError(err) }
+            : { loading: false, catalog: null, error: explainRpcError(err), at: null }
         );
       });
     return () => {
@@ -108,11 +213,16 @@ export function useCatalog(limit = 220): CatalogState {
     };
   }, [limit, nonce]);
 
-  const catalog = fetched.catalog ?? snapshot;
+  const catalog = fetched.catalog ?? snapshot?.catalog ?? null;
+  const catalogAt = fetched.catalog ? fetched.at : snapshot?.at ?? null;
   return {
     loading: catalog ? false : fetched.loading,
     catalog,
-    error: catalog && fetched.catalog !== catalog ? null : fetched.error,
+    // A failed revalidation over a stale catalog is disclosed, not hidden.
+    error: fetched.error,
+    catalogAt,
+    stale: catalogAt !== null && now > 0 && now - catalogAt >= FRESH_MS,
+    catalogAgeSeconds: catalogAt !== null && now > 0 ? Math.max(0, Math.round((now - catalogAt) / 1000)) : null,
     reload,
   };
 }

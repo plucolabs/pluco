@@ -16,12 +16,13 @@ import { formatEth } from "@/lib/chain-config";
 import { readEthBalance } from "@/lib/wallet/assets";
 
 export default function AppWallet() {
-  const { account, activeName, onBase, switchToBase } = useWallet();
+  const { account, activeName, onBase, chainId, error: walletError, switchToBase } = useWallet();
   const [balance, setBalance] = useState<string | null>(null);
   const [balanceError, setBalanceError] = useState<string | null>(null);
   const [loadingBalance, setLoadingBalance] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
 
   const refreshBalance = useCallback(async () => {
     if (!account) {
@@ -77,7 +78,7 @@ export default function AppWallet() {
                 <p className="num mt-1.5 break-all text-[13.5px] text-paper">{account}</p>
               </div>
               <span className="shrink-0 rounded-full border border-line px-3 py-1.5 text-[11px] text-body">
-                {onBase ? "Connected · Base" : "Connected · Wrong network"}
+                {onBase ? "Connected · Base" : chainId === null ? "Connected · Network unknown" : "Connected · Wrong network"}
               </span>
             </div>
 
@@ -97,8 +98,8 @@ export default function AppWallet() {
               ) : null}
               {!onBase ? (
                 <p className="mt-2 text-[12px] leading-5 text-mute">
-                  This is your address&apos;s balance on Base. Your wallet is currently on
-                  another network — switch before transacting.
+                  This is your address&apos;s balance on Base. Your wallet is{" "}
+                  {chainId === null ? "on an unknown network" : "currently on another network"} — switch before transacting.
                 </p>
               ) : null}
             </div>
@@ -128,7 +129,11 @@ export default function AppWallet() {
               {!onBase ? (
                 <button
                   type="button"
-                  onClick={() => void switchToBase().catch(() => undefined)}
+                  onClick={() => {
+                    setSwitchError(null);
+                    void switchToBase().catch((cause: unknown) =>
+                      setSwitchError(cause instanceof Error ? cause.message : "Could not switch to Base."));
+                  }}
                   className="btn-secondary h-9 text-gold"
                 >
                   <AlertTriangle size={13} aria-hidden="true" /> Switch to Base
@@ -138,6 +143,11 @@ export default function AppWallet() {
             {copyFailed ? (
               <p role="alert" className="mt-2 text-[11px] leading-5 text-gold">
                 Copy is unavailable in this browser. Select the address above to copy it manually.
+              </p>
+            ) : null}
+            {switchError || walletError ? (
+              <p role="alert" className="mt-2 text-[12px] leading-5 text-gold">
+                {switchError || walletError}
               </p>
             ) : null}
           </>

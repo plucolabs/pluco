@@ -1,14 +1,20 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { PageHero } from "@/components/layout/page-hero";
 import { Reveal } from "@/components/ui/reveal";
 import { Button } from "@/components/ui/button";
 
-export const metadata: Metadata = { title: "About" };
+export const metadata: Metadata = pageMetadata({
+  title: "About",
+  description:
+    "PLUCO is an open marketplace for digital art on Base: deployed registry and marketplace contracts, explicit ownership, and fees stated before you sign.",
+  path: "/about/",
+});
 
 const principles = [
   {
     t: "Open by default",
-    d: "Anyone can register a collection, mint a piece or buy one. No application, no allowlist, no account. The registry has no owner gate on who may enter.",
+    d: "Anyone can browse without an account, and there is no application or allowlist. Launching, minting, selling and Creator Studio need a signed-in PLUCO account (email or a connected wallet). The registry has no owner gate on who may enter.",
   },
   {
     t: "Ownership is explicit",
@@ -23,7 +29,7 @@ const principles = [
 const facts = [
   ["Chain", "Base mainnet"],
   ["Settlement", "Native ETH"],
-  ["Contracts", "Written, deployment pending"],
+  ["Contracts", "Deployed on Base mainnet"],
   ["Protocol fee", "2.5%, capped at 5%"],
 ];
 
@@ -55,11 +61,12 @@ export default function AboutPage() {
           <Reveal>
             <p className="eyebrow">Status</p>
             <h2 className="mt-4 max-w-[440px] text-[28px] leading-[1.12] sm:text-[34px]">
-              Contracts written. Deployment next.
+              Contracts deployed on Base.
             </h2>
             <p className="mt-5 max-w-[420px] text-[13px] leading-6 text-mute">
-              The registry, marketplace and reference collection are compiled and tested on a local
-              chain. What remains is a deploy to Base and a wallet to sign it.
+              The registry, marketplace and reference collection are deployed on Base mainnet.
+              Their addresses are listed on the protocol page so anyone can verify them on
+              Basescan.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Button href="/protocol">Read the protocol</Button>

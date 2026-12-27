@@ -7,6 +7,12 @@ const nextConfig: NextConfig = {
   // see docs/hosting.md). No static export: routes render on the server with
   // ISR caching, and dynamic item/collection/profile pages exist.
   images: { unoptimized: true },
+  // @base-org/account (Coinbase's Base Account SDK) is not a direct
+  // dependency: it arrives transitively via @privy-io/react-auth and via
+  // @reown/appkit-utils under the WalletConnect provider. Keep it external
+  // so Next does not bundle that browser-oriented SDK into the server /
+  // Workers bundle. Removing this is untested against the OpenNext build;
+  // do not drop it without a full build:workers + sign-in check.
   serverExternalPackages: ["@base-org/account"],
   trailingSlash: true,
   poweredByHeader: false,
@@ -14,12 +20,21 @@ const nextConfig: NextConfig = {
   async headers() {
     // Report-Only for now: wallet SDKs (Privy, Coinbase, MetaMask,
     // WalletConnect) open popups/iframes and sockets to their own origins,
-    // and artwork media can come from arbitrary HTTPS/IPFS gateways. The
-    // policy below names the origins the app actually uses (Base RPCs,
-    // Supabase, CoinGecko, DexScreener, LI.FI) so violations surface in the
-    // console before anything is enforced. Do not switch this to the
-    // enforcing header without checking reports against every sign-in and
-    // wallet flow first.
+    // and artwork media can come from arbitrary HTTPS/IPFS gateways.
+    // connect-src therefore allows https: wholesale, like img-src/media-src:
+    // token/collection metadata JSON is fetched from arbitrary creator
+    // hosts (lib/collection-metadata.ts, lib/metadata-validation.ts,
+    // lib/market/*), and NEXT_PUBLIC_BASE_RPC_URL may point at any custom
+    // HTTPS RPC — an enumerated host list would break both if this policy
+    // were ever enforced, and would only produce report noise until then.
+    // Honest limit: with https: in connect-src/img-src/media-src, this CSP
+    // is not an exfiltration boundary; its value is restricting script,
+    // frame, object, base-uri and form-action origins. The named wss:
+    // origins are the sockets the SDKs actually open (Privy, Supabase
+    // realtime, WalletConnect relay, Coinbase, MetaMask) — a custom
+    // ws/wss RPC would need adding here explicitly. Do not switch this to
+    // the enforcing header without checking reports against every sign-in
+    // and wallet flow first.
     const cspReportOnly = [
       "default-src 'self'",
       "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://auth.privy.io https://*.privy.io https://*.walletconnect.com https://*.walletconnect.org https://*.coinbase.com https://*.metamask.io",
@@ -27,7 +42,7 @@ const nextConfig: NextConfig = {
       "img-src 'self' data: blob: https:",
       "media-src 'self' data: blob: https:",
       "font-src 'self' data:",
-      "connect-src 'self' https://*.privy.io wss://*.privy.io https://*.supabase.co wss://*.supabase.co https://mainnet.base.org https://base.drpc.org https://base-rpc.publicnode.com https://ethereum-rpc.publicnode.com https://rpc.mainnet.chain.robinhood.com https://*.walletconnect.com wss://*.walletconnect.com https://*.walletconnect.org wss://*.walletconnect.org https://*.coinbase.com wss://*.coinbase.com https://*.metamask.io wss://*.metamask.io https://api.coingecko.com https://api.dexscreener.com https://li.quest https://*.li.fi https://ipfs.io https://*.ipfs.io https://gateway.lighthouse.storage https://ipfs.filebase.io https://arweave.net https://*.arweave.net https://4everland.io https://*.4everland.io https://basescan.org",
+      "connect-src 'self' https: wss://*.privy.io wss://*.supabase.co wss://*.walletconnect.com wss://*.walletconnect.org wss://*.coinbase.com wss://*.metamask.io",
       "frame-src 'self' https://auth.privy.io https://*.privy.io https://*.coinbase.com https://*.walletconnect.com https://*.walletconnect.org https://*.metamask.io",
       "worker-src 'self' blob:",
       "object-src 'none'",

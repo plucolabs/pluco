@@ -2,14 +2,16 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { BrowserProvider, Contract, Interface, JsonRpcProvider, formatEther, parseEther } from "ethers";
+import { BrowserProvider, Contract, Interface, formatEther, parseEther } from "ethers";
 import { ExternalLink, Loader2, Store, Tag, TriangleAlert } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isTokenId, loadChainConfig, short } from "@/lib/chain-config";
-import { BASE_RPC_URL } from "@/lib/rpc";
+import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
+import { v1SaleBreakdown } from "@/lib/market/sale-math";
+import { invalidateCatalog } from "@/lib/market/use-catalog";
 
 const ERC721 = [
   "function ownerOf(uint256 tokenId) view returns(address)",
@@ -32,6 +34,7 @@ const REGISTRY = [
   "function isActive(address collection) view returns(bool)",
 ];
 const ERC721_INTERFACE_ID = "0x80ac58cd";
+const ERC2981_INTERFACE_ID = "0x2a55205a";
 const ZERO = "0x0000000000000000000000000000000000000000";
 
 type Preview = {
@@ -49,6 +52,11 @@ type Preview = {
   royaltyReceiver: string | null;
   royaltyWei: bigint | null;
   approved: boolean | null;
+  /** ownerOf read failed for a non-revert reason: unknown, not "not found". */
+  ownerUnknown: boolean;
+  /** Duplicate-listing check could not be read: listing must block. */
+  duplicateUnknown: boolean;
+  supportsRoyalty: boolean | null;
 };
 
 export default function SellPage() {
@@ -61,6 +69,7 @@ export default function SellPage() {
   const [txHash, setTxHash] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [listedItem, setListedItem] = useState<{ collection: string; tokenId: string; listingId: string } | null>(null);
+  const [previewNonce, setPreviewNonce] = useState(0);
 
   // Prefill from profile "Sell" links: /sell?collection=0x…&tokenId=1
   useEffect(() => {
@@ -81,7 +90,7 @@ export default function SellPage() {
   } catch {
     priceWei = null;
   }
-  const previewKey = [collection.trim().toLowerCase(), tokenId.trim(), priceWei?.toString() ?? "", account?.toLowerCase() ?? ""].join(":");
+  const previewKey = [collection.trim().toLowerCase(), tokenId.trim(), priceWei?.toString() ?? "", account?.toLowerCase() ?? "", previewNonce].join(":");
   const currentPreview = preview?.key === previewKey ? preview : null;
 
   // Live onchain preview: ERC-721 check, registry status, duplicate listing,
@@ -95,19 +104,21 @@ export default function SellPage() {
           key: previewKey, state: "loading", error: "", isErc721: null, collectionName: "",
           owner: null, registry: "unknown", existingListingId: null, existingSeller: null,
           existingPriceWei: null, feeBps: null, royaltyReceiver: null, royaltyWei: null, approved: null,
+          ownerUnknown: false, duplicateUnknown: false, supportsRoyalty: null,
         });
         try {
           const config = await loadChainConfig();
-          const read = new JsonRpcProvider(BASE_RPC_URL, BASE_MAINNET, { staticNetwork: true });
+          const read = getBaseProvider();
           const nft = new Contract(collection.trim(), ERC721, read);
           const market = new Contract(config.marketplace, MARKET, read);
           const registry = config.registry ? new Contract(config.registry, REGISTRY, read) : null;
           const id = BigInt(tokenId.trim());
-          const [isErc721, name, owner, registered, active, feeBps, activeListing, approvedTo, approvedAll, royalty] =
+          const [isErc721, name, ownerResult, registered, active, feeBps, activeListing, approvedTo, approvedAll, royalty, supportsRoyalty] =
             await Promise.all([
               nft.supportsInterface(ERC721_INTERFACE_ID).then(Boolean).catch(() => null),
               nft.name().then(String).catch(() => ""),
-              nft.ownerOf(id).then(String).catch(() => null),
+              nft.ownerOf(id).then((value: string) => ({ owner: String(value), unknown: false }))
+                .catch((cause: unknown) => ({ owner: null, unknown: (cause as { code?: string }).code !== "CALL_EXCEPTION" })),
               registry ? registry.isRegistered(collection.trim()).then(Boolean).catch(() => null) : Promise.resolve(null),
               registry ? registry.isActive(collection.trim()).then(Boolean).catch(() => null) : Promise.resolve(null),
               market.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
@@ -117,13 +128,17 @@ export default function SellPage() {
               priceWei && priceWei > BigInt(0)
                 ? nft.royaltyInfo(id, priceWei).catch(() => null)
                 : Promise.resolve(null),
+              nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
             ]);
+          const owner = ownerResult.owner;
           let existingListingId: string | null = null;
           let existingSeller: string | null = null;
           let existingPriceWei: bigint | null = null;
+          let duplicateUnknown = activeListing === null;
           if (activeListing !== null && activeListing > BigInt(0)) {
             const listingId = activeListing - BigInt(1);
             const row = await market.listings(listingId).catch(() => null);
+            if (!row) duplicateUnknown = true;
             if (row && Boolean(row[4])) {
               existingListingId = listingId.toString();
               existingSeller = String(row[0]);
@@ -148,6 +163,9 @@ export default function SellPage() {
             approved: approvedTo === null && approvedAll === null
               ? null
               : Boolean(approvedAll) || (approvedTo !== null && approvedTo.toLowerCase() === config.marketplace.toLowerCase()),
+            ownerUnknown: ownerResult.unknown,
+            duplicateUnknown,
+            supportsRoyalty,
           });
         } catch (error) {
           if (!live) return;
@@ -157,6 +175,7 @@ export default function SellPage() {
             isErc721: null, collectionName: "", owner: null, registry: "unknown",
             existingListingId: null, existingSeller: null, existingPriceWei: null,
             feeBps: null, royaltyReceiver: null, royaltyWei: null, approved: null,
+            ownerUnknown: false, duplicateUnknown: false, supportsRoyalty: null,
           });
         }
       })();
@@ -169,26 +188,35 @@ export default function SellPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewKey, collectionValid, tokenValid]);
 
-  const feeWei = priceWei !== null && currentPreview?.feeBps != null
+  // Deployed V1 caps royalty at the gross price, then
+  // seller = price - royalty - fee underflows (buy reverts) when
+  // royalty > price - fee. Preview and block exactly that case.
+  const royaltyRawWei = currentPreview?.supportsRoyalty === false
+    ? BigInt(0)
+    : currentPreview?.royaltyReceiver?.toLowerCase() === ZERO
+      ? BigInt(0)
+      : currentPreview?.royaltyWei ?? null;
+  const saleMath = priceWei !== null && currentPreview?.feeBps != null && royaltyRawWei !== null
+    ? v1SaleBreakdown(priceWei, currentPreview.feeBps, royaltyRawWei)
+    : null;
+  const feeWei = saleMath?.feeWei ?? (priceWei !== null && currentPreview?.feeBps != null
     ? (priceWei * currentPreview.feeBps) / BigInt(10_000)
-    : null;
-  // The marketplace caps royalty at what remains after its fee.
-  const royaltyWei = priceWei !== null && feeWei !== null && currentPreview?.royaltyWei != null
-    ? (currentPreview.royaltyReceiver?.toLowerCase() === ZERO
-        ? BigInt(0)
-        : currentPreview.royaltyWei > priceWei - feeWei
-          ? priceWei - feeWei
-          : currentPreview.royaltyWei)
-    : null;
-  const netWei = priceWei !== null && feeWei !== null && royaltyWei !== null
-    ? priceWei - feeWei - royaltyWei
-    : null;
+    : null);
+  const royaltyWei = saleMath?.royaltyWei ?? royaltyRawWei;
+  const netWei = saleMath ? saleMath.sellerWei : null;
+  const royaltyBlocksSale = saleMath?.wouldRevert ?? false;
   const blockedReason = !currentPreview || currentPreview.state !== "ready"
     ? null
     : currentPreview.isErc721 === false
       ? "This contract does not report the ERC-721 interface (supportsInterface 0x80ac58cd), so it cannot be listed here."
-      : currentPreview.owner === null
-        ? "That token could not be found on this contract (ownerOf failed). Check the collection address and token ID."
+      : currentPreview.owner === null && currentPreview.ownerUnknown
+        ? "The token owner could not be read from Base right now — that is unknown, not proof the token does not exist. Retry in a moment before listing."
+        : currentPreview.owner === null
+        ? "That token could not be found on this contract (ownerOf reverted). Check the collection address and token ID."
+        : currentPreview.duplicateUnknown
+          ? "Whether this token already has an active listing could not be read from Base, so listing is blocked until that check succeeds. Retry in a moment."
+          : royaltyBlocksSale
+            ? "This listing could never settle: the creator royalty at this price exceeds the price minus the marketplace fee, so a purchase on the deployed marketplace would revert. Raise the price or lower the collection royalty first."
         : account && currentPreview.owner.toLowerCase() !== account.toLowerCase()
           ? "This wallet does not own that token (owner is " + short(currentPreview.owner) + ")."
           : currentPreview.registry === "unregistered"
@@ -213,6 +241,8 @@ export default function SellPage() {
     if (blockedReason) { setStatus(blockedReason); return; }
     setBusy(true);
     setStatus("");
+    let approvalConfirmed = false;
+    let alreadyApproved = false;
     try {
       const config = await loadChainConfig();
       if (!config.marketplace || config.chainId !== BASE_MAINNET) throw new Error("Marketplace is not correctly configured for Base.");
@@ -237,11 +267,30 @@ export default function SellPage() {
       if (isErc721 === false) throw new Error("This contract does not report the ERC-721 interface, so it cannot be listed.");
       if (String(owner).toLowerCase() !== account.toLowerCase()) throw new Error("This wallet does not own that token.");
       if (active === false) throw new Error("This collection is not active in the PLUCO registry (unregistered or delisted), so the marketplace would reject the listing. Register or relist it in Creator Studio first.");
-      if (existing !== null && BigInt(existing) > BigInt(0)) {
-        const row = await market.listings(BigInt(existing) - BigInt(1)).catch(() => null);
-        if (row && Boolean(row[4])) throw new Error("This token already has an active listing. Update or cancel it from the item page instead of listing twice.");
+      if (existing === null) {
+        throw new Error("Whether this token already has an active listing could not be read from Base, so listing is blocked until that check succeeds. Retry in a moment.");
       }
-      const alreadyApproved = currentPreview?.approved === true;
+      if (BigInt(existing) > BigInt(0)) {
+        const row = await market.listings(BigInt(existing) - BigInt(1)).catch(() => null);
+        if (!row) throw new Error("The existing listing for this token could not be read from Base, so listing is blocked until that check succeeds.");
+        if (Boolean(row[4])) throw new Error("This token already has an active listing. Update or cancel it from the item page instead of listing twice.");
+      }
+      // V1 royalty check at signing time (ERC-2981 only when supported).
+      const [feeNow, supportsRoyaltyNow] = await Promise.all([
+        market.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
+        nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
+      ]);
+      if (feeNow !== null && supportsRoyaltyNow !== false) {
+        const royaltyNow = await nft.royaltyInfo(id, priceWei).catch(() => null);
+        if (royaltyNow && String(royaltyNow[0]).toLowerCase() !== ZERO) {
+          const math = v1SaleBreakdown(priceWei, feeNow, BigInt(royaltyNow[1]));
+          if (math.wouldRevert) {
+            throw new Error("This listing could never settle: the creator royalty at this price exceeds the price minus the marketplace fee, so a purchase would revert. Raise the price or lower the royalty first.");
+          }
+        }
+      }
+      alreadyApproved = currentPreview?.approved === true;
+      approvalConfirmed = alreadyApproved;
       if (!alreadyApproved) {
         setStatus("Simulating approval…");
         await nft.approve.staticCall(config.marketplace, id);
@@ -249,8 +298,9 @@ export default function SellPage() {
         const approval = await nft.approve(config.marketplace, id);
         setTxHash(approval.hash);
         setStatus("Approval submitted. Waiting for Base confirmation…");
-        const approvalReceipt = await approval.wait();
+        const approvalReceipt = await waitForReceipt(approval, "Approval");
         if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("Approval transaction was not confirmed successfully.");
+        approvalConfirmed = true;
       } else {
         setStatus("Marketplace already approved for this token; no new approval needed.");
       }
@@ -260,7 +310,7 @@ export default function SellPage() {
       const tx = await market.list(collection.trim(), id, priceWei);
       setTxHash(tx.hash);
       setStatus("Listing transaction submitted. Waiting for Base confirmation…");
-      const listingReceipt = await tx.wait();
+      const listingReceipt = await waitForReceipt(tx, "Listing");
       if (!listingReceipt || listingReceipt.status !== 1) throw new Error("Listing transaction was not confirmed successfully.");
       let listingId = "";
       try {
@@ -271,11 +321,19 @@ export default function SellPage() {
           if (parsed?.name === "Listed") listingId = BigInt(parsed.args[0]).toString();
         }
       } catch { /* item link below does not need the listing id */ }
+      invalidateCatalog();
+      setPreviewNonce((value) => value + 1);
       setListedItem({ collection: collection.trim(), tokenId: tokenId.trim(), listingId });
       setStatus("Listing confirmed on Base" + (listingId ? " (listing #" + listingId + ")" : "") + ".");
     } catch (err) {
       const code = (err as { code?: number }).code;
-      setStatus(code === 4001 ? "Transaction cancelled in wallet." : err instanceof Error ? err.message : "Listing failed.");
+      const base = code === 4001 ? "Transaction cancelled in wallet." : err instanceof Error ? err.message : "Listing failed.";
+      // Refresh the approval preview so it reflects whatever did confirm,
+      // and remind that a confirmed approval persists without a listing.
+      setPreviewNonce((value) => value + 1);
+      setStatus(base + (approvalConfirmed && !alreadyApproved
+        ? " Note: the marketplace approval for this token did confirm and remains in place even though the listing did not complete — retrying will not need a new approval, and you can revoke it from the item page after cancelling or if you decide not to list."
+        : ""));
     } finally { setBusy(false); }
   }
 
@@ -375,7 +433,7 @@ export default function SellPage() {
                         </div>
                         <div className="flex justify-between gap-3 border-t border-line pt-1.5">
                           <dt className="font-medium text-paper">You receive if sold at this price</dt>
-                          <dd className="num font-semibold text-paper">{netWei === null ? "— unknown" : formatEther(netWei) + " ETH"}</dd>
+                          <dd className="num font-semibold text-paper">{royaltyBlocksSale ? "— sale would revert" : netWei === null ? "— unknown" : formatEther(netWei) + " ETH"}</dd>
                         </div>
                       </dl>
                     ) : (

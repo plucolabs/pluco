@@ -1,44 +1,61 @@
 # Collections
 
-A collection is one ERC-721 contract per creator, deployed through the factory.
+A collection launched through PLUCO is one `VectolithOriginals` ERC-721 contract per
+creator, deployed directly by the creator's wallet from the launch page. There is no
+factory step and launching mints nothing: the contract starts empty, with its public
+sale closed.
 
 ## Creating a collection
 
-```bash
-PLUCOCollectionFactory.create(name, symbol, royaltyBps, firstTokenURI)
+The launch page deploys `VectolithOriginals` with constructor arguments chosen by the
+creator:
+
+```solidity
+new VectolithOriginals(
+    name, symbol, maxSupply, mintPrice, maxPerWallet,
+    owner, royaltyReceiver, treasury, feeBps
+)
 ```
 
-Deploys a `PLUCOCollection` owned by the caller, mints token 1 (the collection's first
-artwork, `firstTokenURI`) to the creator, and records the collection in
-`collectionsByCreator`. Anyone can call `create`; the collection belongs to whoever called.
-A collection cannot exist without art: an empty `firstTokenURI` reverts.
+- `maxSupply` is the creator-chosen supply cap, between 1 and 100,000 in the PLUCO
+  launch UI. It is immutable after deploy.
+- `mintPrice` and `maxPerWallet` are likewise fixed at deploy (`maxPerWallet` of 0 in
+  the UI means no per-wallet limit below the supply cap).
+- `feeBps` is the primary mint fee to the treasury: 2.5% (250 bps) by default in the
+  launch UI, hard-capped at 10% (1,000 bps) in the contract.
+- The EIP-2981 default royalty starts at 7.5% to `royaltyReceiver`.
 
-The creator then registers it with the registry in their own call:
+The creator then registers the deployed contract with the registry in a separate call:
 
 ```bash
 VectolithRegistry.register(collection, name, category, metadataURI)
 ```
 
-so the registry records them as the artist. The factory does not register, since the
-registry sets the artist to the caller.
+so the registry records them as the artist.
 
-## PLUCOCollection
+## VectolithOriginals
 
 | Property | Value |
 | --- | --- |
-| Cap | 200 tokens, fixed at deploy (`MAX_SUPPLY`), token ids 1..200 |
-| First token | Token 1 minted to the creator at deploy with `firstTokenURI` |
-| Minting | `mint(uri)` by the owner (the creator) only; no public mint |
-| Metadata | One URI per token, set at mint; collection cover and banner optional (see [collection-metadata.md](collection-metadata.md)) |
-| Royalty | EIP-2981 default royalty to the creator, set at deploy, max 20% (`MAX_ROYALTY_BPS`) |
+| Supply | Creator-chosen cap at deploy, 1–100,000 via the launch UI; immutable (`maxSupply`) |
+| Sale state | Closed at deploy (`saleOpen` starts false); the owner opens it with `setSaleOpen(true)` |
+| Public mint | `mint(uri)` payable at the fixed `mintPrice`, only while the sale is open, subject to the per-wallet limit; each token gets its own metadata URI |
+| Creator reserve | `ownerMint(to, uri)` by the owner only, no mint price charged; counts against the same supply cap |
+| Primary mint fee | `feeBps` of each paid mint forwarded to the treasury in the mint transaction; owner can change it with `setFeeBps`, capped at 10% |
+| Royalty | EIP-2981 default royalty, 7.5% at deploy; the owner can change receiver and rate later with `setDefaultRoyalty` (PLUCO Studio caps the rate at 20% in the UI) |
 | Trading | Listed and sold on the shared marketplace like any registered ERC-721 |
 
-Supply cannot rise above 200, the royalty receiver and rate cannot change, and a token
-once minted stays in the collection. Ownership of the collection contract is transferable
-only by the creator.
+Royalties are honoured on PLUCO marketplace resales, where they are credited to the
+royalty receiver to withdraw from Studio; other venues decide whether to honour
+EIP-2981. Token URIs are set at mint and are not editable afterwards. Ownership of the
+collection contract is transferable only by the owner.
+
+Note: an older `PLUCOCollection` contract (200-token cap, owner-only minting) exists in
+the contracts tree but is not what the PLUCO launch flow deploys.
 
 ## Tests
 
-`contracts/test/PLUCOCollection.t.sol` covers creation, owner-only minting, the 200 cap,
-per-token URIs, royalty info and the royalty cap, ERC-165 support, and registration
-through the registry.
+`contracts/test/VectolithOriginals.t.sol` covers supply and fee bounds, the
+closed-at-deploy sale, public paid minting, per-wallet limits, the creator reserve,
+royalty info and royalty changes, and interface support. Registration through the
+registry is covered by `contracts/test/VectolithRegistry.t.sol`.

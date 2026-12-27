@@ -1,13 +1,17 @@
 /**
- * EIP-1193 provider for the device (embedded) wallet.
+ * EIP-1193 adapter for the legacy device (embedded) wallet.
  *
- * The rest of the app talks to wallets through an injected-style provider
- * (eth_requestAccounts, eth_call, eth_sendTransaction, ...). This adapter makes
- * the wallet created on this device behave like any other connected wallet, so
- * studio, sell, mint, launch and buy all work with it once it is unlocked.
+ * IMPORTANT: this provider is NOT wired into WalletProvider and the legacy
+ * device wallet is NOT a marketplace signer — mint, buy, sell, studio and
+ * launch do not work with it. Those flows use the connected email/Google/
+ * passkey wallet or a wallet app. The legacy wallet exists for recovery:
+ * unlock it in the wallet panel to see balances, reveal its seed phrase,
+ * and withdraw ETH, tokens or NFTs.
  *
- * The signing key is only held in memory after the user unlocks with their
- * passphrase in the wallet panel; reads work as soon as a wallet exists.
+ * Only unlockEmbedded/lockEmbedded are used today (by the wallet panel, to
+ * hold/drop the in-memory signer). embeddedProvider is retained for a
+ * possible future wiring; until then nothing should claim it transacts
+ * on the marketplace.
  */
 
 import { HDNodeWallet, JsonRpcProvider, getBytes, getAddress } from "ethers";

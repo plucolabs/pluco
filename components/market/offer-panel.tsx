@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BrowserProvider, Contract, JsonRpcProvider, formatEther, parseEther } from "ethers";
+import { BrowserProvider, Contract, formatEther, parseEther } from "ethers";
 import { Check, Clock, ExternalLink, HandCoins, History, Loader2, RefreshCw, TriangleAlert, Wallet, X } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
-import { BASE_RPC_URL } from "@/lib/rpc";
+import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
+import { OFFER_SCAN_NOTE } from "@/lib/market/collection-chain";
+import { v1SaleBreakdown } from "@/lib/market/sale-math";
 
 const ABI = [
   "function getOfferCount(address collection,uint256 tokenId) view returns(uint256)",
@@ -78,7 +80,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
     try {
       const config = await loadChainConfig();
       setEnabled(config.marketplaceOffersEnabled === true);
-      const readProvider = new JsonRpcProvider(BASE_RPC_URL, BASE_MAINNET);
+      const readProvider = getBaseProvider();
       const read = new Contract(config.marketplace, ABI, readProvider);
       const nft = new Contract(collection, NFT_ABI, readProvider);
       const creditAddresses = [...new Set([config.marketplace, config.legacyMarketplace].filter(Boolean))] as string[];
@@ -193,15 +195,27 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
           const approval = await nft.approve(config.marketplace, BigInt(tokenId));
           setTxHash(approval.hash);
           setStatus("NFT approval submitted. Waiting for confirmation…");
-          const approvalReceipt = await approval.wait();
+          const approvalReceipt = await waitForReceipt(approval, "NFT approval");
           if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("NFT approval did not confirm.");
+        }
+        const offerRow = rows.find((row) => row.id === offerId);
+        if (offerRow) {
+          const [feeNow, royaltyNow] = await Promise.all([
+            market.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
+            nft.royaltyInfo(BigInt(tokenId), offerRow.amount).catch(() => null),
+          ]);
+          if (feeNow !== null && royaltyNow && String(royaltyNow[0]).toLowerCase() !== "0x0000000000000000000000000000000000000000") {
+            if (v1SaleBreakdown(offerRow.amount, feeNow, BigInt(royaltyNow[1])).wouldRevert) {
+              throw new Error("Accepting would revert: the creator royalty on this offer exceeds the amount minus the marketplace fee. Lower the royalty or decline this offer.");
+            }
+          }
         }
         await market.acceptOffer.staticCall(offerId);
         tx = await market.acceptOffer(offerId);
       }
       setTxHash(tx.hash);
       setStatus("Transaction submitted. Waiting for Base confirmation…");
-      const receipt = await tx.wait();
+      const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Transaction did not confirm successfully.");
       setStatus(action === "make" ? "Offer escrowed on Base." : action === "accept" ? "Offer accepted and NFT transferred." : action === "cancel" ? "Offer cancelled. Escrow is available to withdraw." : action === "expire" ? "Expired offer released. Escrow is available to withdraw." : "ETH credit withdrawn to your wallet.");
       if (action === "make") setAmount("");
@@ -210,7 +224,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       const code = (error as { code?: number }).code;
       setStatus(code === 4001 ? "Transaction cancelled in wallet." : error instanceof Error ? error.message : "Offer action failed.");
     } finally { setBusy(false); }
-  }, [provider, account, amount, collection, tokenId, switchChain, refresh]);
+  }, [provider, account, amount, collection, tokenId, switchChain, refresh, rows]);
 
   const creditRows = account ? creditBalances.filter((entry) => entry.balance === null || entry.balance > 0n) : [];
   const creditsBlock = creditRows.length ? (
@@ -305,6 +319,13 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
                 {busy ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <HandCoins size={14} aria-hidden="true" />}Make offer
               </button>
             </div>
+            {rows.some((row) => account && row.bidder.toLowerCase() === account.toLowerCase() && row.expiresAt > nowSeconds) ? (
+              <p role="alert" className="mt-2 flex items-start gap-1.5 text-[11px] leading-5 text-gold">
+                <TriangleAlert size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
+                You already have a live offer on this item. Making another escrows more ETH — cancel the existing
+                offer first unless you intend to have two live offers.
+              </p>
+            ) : null}
             <p className="mt-2 text-[11px] leading-5 text-faint">
               Your ETH is escrowed by the marketplace contract until {expiryDate.toLocaleDateString()} (7 days),
               unless the owner accepts sooner or you cancel. After expiry anyone can release the escrow back to
@@ -345,6 +366,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
             </div>
           );
         })}
+        <p className="py-2 text-[10.5px] leading-4 text-faint">{OFFER_SCAN_NOTE}</p>
         {!rows.length && !loading && !loadError ? (
           <p className="flex items-center gap-2 py-3 text-[12px] text-mute"><HandCoins size={14} aria-hidden="true" />No active onchain offers for this item.</p>
         ) : null}

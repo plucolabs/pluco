@@ -14,6 +14,7 @@ import { isAddress } from "@/lib/chain-config";
 import type { ActivityEvent, MarketItem } from "@/lib/market/types";
 import { readMarketActivity } from "@/lib/market/activity";
 import { mergeOwnedWithListings, readOwnedItems, type OwnedItemsResult } from "@/lib/market/owned";
+import { CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 
 type Tab = "collected" | "listed" | "created" | "activity";
 
@@ -128,7 +129,6 @@ export function ProfileView() {
       setActivityError("");
     }).catch((cause: unknown) => {
       if (!live) return;
-      setEvents([]);
       setActivityWindow(null);
       setActivityError(cause instanceof Error ? cause.message : "Recent marketplace activity is unavailable.");
     }).finally(() => {
@@ -181,7 +181,7 @@ export function ProfileView() {
         </div>
         <div className="relative mt-7 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
           {[
-            { label: "Collected", value: ownedLoading ? "—" : String(collected.length), hint: owned?.partial ? "partial scan — may miss tokens" : "", icon: Grid2X2 },
+            { label: "Collected", value: ownedLoading ? "—" : ownedError && !owned ? "—" : String(collected.length), hint: ownedError && !owned ? "ownership unknown — read failed" : owned?.partial ? "partial scan — may miss tokens" : "", icon: Grid2X2 },
             { label: "Listed", value: catalogLoading ? "—" : catalogError && !catalog ? "—" : String(listed.length), hint: catalogError && !catalog ? "listings unavailable" : "", icon: Tag },
             { label: "Created", value: catalogLoading ? "—" : catalogError && !catalog ? "—" : String(created.length), hint: "", icon: Palette },
             {
@@ -216,6 +216,7 @@ export function ProfileView() {
         ) : null}
       </section>
 
+      <p className="mt-3 text-[11px] leading-5 text-faint">Listed and Created counts come from the catalog scan. {CATALOG_SCAN_NOTE}</p>
       <section className="mt-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-1 rounded-full border border-line bg-surface p-1" role="tablist" aria-label="Portfolio sections">

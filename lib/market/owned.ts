@@ -25,7 +25,7 @@ async function readMetadata(uri: string): Promise<Metadata> {
   const url = resolveUri(uri);
   if (!url) return empty;
   try {
-    const response = await fetch(url, { cache: "force-cache" });
+    const response = await fetch(url, { cache: "force-cache", signal: AbortSignal.timeout(4_000) });
     if (!response.ok) return empty;
     const raw = await response.json() as Record<string, unknown>;
     const attributes = Array.isArray(raw.attributes) ? raw.attributes : [];

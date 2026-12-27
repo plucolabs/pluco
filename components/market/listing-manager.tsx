@@ -5,6 +5,8 @@ import { BrowserProvider, Contract, formatEther, parseEther } from "ethers";
 import { Ban, ExternalLink, Loader2, Pencil, RefreshCw, ShieldOff, Tag } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
+import { waitForReceipt } from "@/lib/rpc";
+import { invalidateCatalog } from "@/lib/market/use-catalog";
 
 const ABI = [
   "function updatePrice(uint256 listingId,uint256 price)",
@@ -63,22 +65,27 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
         if (nextPrice <= BigInt(0)) throw new Error("Enter a price greater than zero.");
       }
       const market = new Contract(marketplaceAddress, ABI, await signer());
+      const fresh = await market.listings(listingId);
+      if (!Boolean(fresh[4])) throw new Error("This listing is no longer active on Base, so it cannot be updated or cancelled again. Refresh the page.");
+      if (String(fresh[0]).toLowerCase() !== seller.toLowerCase()) throw new Error("This listing's seller changed since the page loaded. Refresh before acting.");
       if (action === "price") {
         await market.updatePrice.staticCall(listingId, nextPrice);
         const tx = await market.updatePrice(listingId, nextPrice);
         setTxHash(tx.hash);
         setNotice("Price update submitted. Waiting for Base confirmation…");
-        const receipt = await tx.wait();
+        const receipt = await waitForReceipt(tx);
         if (!receipt || receipt.status !== 1) throw new Error("Price update did not confirm.");
-        setNotice("Listing price updated on Base. Refresh to see the new price everywhere.");
+        invalidateCatalog();
+        setNotice("Listing price updated on Base. The catalog will re-read on the next view.");
       } else {
         await market.cancel.staticCall(listingId);
         const tx = await market.cancel(listingId);
         setTxHash(tx.hash);
         setNotice("Delisting submitted. Waiting for Base confirmation…");
-        const receipt = await tx.wait();
+        const receipt = await waitForReceipt(tx);
         if (!receipt || receipt.status !== 1) throw new Error("Delisting did not confirm.");
         setCancelled(true);
+        invalidateCatalog();
         setNotice("Listing cancelled on Base. The marketplace approval for this token is still in place — revoke it below if you do not plan to relist.");
       }
     } catch (error) {
@@ -105,25 +112,49 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
         nft.getApproved(tokenId).then(String).catch(() => null),
         nft.isApprovedForAll(account, marketplaceAddress).then(Boolean).catch(() => null),
       ]);
-      if (approved?.toLowerCase() !== marketplaceAddress.toLowerCase() && !approvedAll) {
+      if (approved === null || approvedAll === null) {
+        // A failed approval read is unknown, not "no approval".
+        throw new Error("The current marketplace approval could not be read from Base, so nothing was revoked. Retry in a moment.");
+      }
+      const perToken = approved.toLowerCase() === marketplaceAddress.toLowerCase();
+      if (!perToken && !approvedAll) {
         setRevoked(true);
         setNotice("The marketplace is not approved for this token anymore — nothing to revoke.");
         return;
       }
-      let tx;
-      if (approved?.toLowerCase() === marketplaceAddress.toLowerCase()) {
+      // Revoke BOTH approvals when both exist; revoking only one would
+      // leave the marketplace able to transfer the token.
+      if (perToken) {
         await nft.approve.staticCall(ZERO, tokenId);
-        tx = await nft.approve(ZERO, tokenId);
-      } else {
-        await nft.setApprovalForAll.staticCall(marketplaceAddress, false);
-        tx = await nft.setApprovalForAll(marketplaceAddress, false);
+        const tx = await nft.approve(ZERO, tokenId);
+        setTxHash(tx.hash);
+        setNotice("Per-token approval revoke submitted. Waiting for Base confirmation…" + (approvedAll ? " A second transaction will revoke the approval-for-all." : ""));
+        const receipt = await waitForReceipt(tx);
+        if (!receipt || receipt.status !== 1) throw new Error("Per-token approval revoke did not confirm.");
       }
-      setTxHash(tx.hash);
-      setNotice("Approval revoke submitted. Waiting for Base confirmation…");
-      const receipt = await tx.wait();
-      if (!receipt || receipt.status !== 1) throw new Error("Approval revoke did not confirm.");
+      if (approvedAll) {
+        await nft.setApprovalForAll.staticCall(marketplaceAddress, false);
+        const tx = await nft.setApprovalForAll(marketplaceAddress, false);
+        setTxHash(tx.hash);
+        setNotice("Approval-for-all revoke submitted. Waiting for Base confirmation…");
+        const receipt = await waitForReceipt(tx);
+        if (!receipt || receipt.status !== 1) throw new Error("Approval-for-all revoke did not confirm. The marketplace may still be approved for all tokens in this collection.");
+      }
+      // Verify the end state instead of assuming it.
+      const [approvedAfter, approvedAllAfter] = await Promise.all([
+        nft.getApproved(tokenId).then(String).catch(() => null),
+        nft.isApprovedForAll(account, marketplaceAddress).then(Boolean).catch(() => null),
+      ]);
+      if (approvedAfter === null || approvedAllAfter === null) {
+        setNotice("Revoke transaction(s) confirmed, but the final approval state could not be re-read. Check the token on BaseScan before assuming the marketplace can no longer transfer it.");
+        return;
+      }
+      if (approvedAfter.toLowerCase() === marketplaceAddress.toLowerCase() || approvedAllAfter) {
+        setNotice("A marketplace approval is still in place after the revoke" + (approvedAllAfter ? " (approval-for-all for this collection)" : " (per-token)") + ". Revoke again to remove it.");
+        return;
+      }
       setRevoked(true);
-      setNotice("Marketplace approval revoked. The marketplace can no longer transfer this token; relisting will ask for a fresh approval.");
+      setNotice("Marketplace approval revoked (per-token and approval-for-all checked). The marketplace can no longer transfer this token; relisting will ask for a fresh approval.");
     } catch (error) {
       const code = (error as { code?: number }).code;
       setNotice(code === 4001 ? "Transaction cancelled in wallet." : error instanceof Error ? error.message : "Approval revoke failed.");

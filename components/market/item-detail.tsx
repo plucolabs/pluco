@@ -18,7 +18,8 @@ import { PriceSpark } from "@/components/market/price-chart";
 import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { basescanAddress, readMarketFee } from "@/lib/onchain";
-import { getBaseProvider } from "@/lib/rpc";
+import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
+import { v1SaleBreakdown } from "@/lib/market/sale-math";
 import { ACTIVITY_WINDOW_LABEL, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { ListingManager } from "@/components/market/listing-manager";
@@ -53,7 +54,7 @@ function TraitGrid({ item, siblings }: { item: MarketItem; siblings: MarketItem[
 export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   const params = useSearchParams();
   const id = (idProp || params.get("id") || "").trim();
-  const { loading, catalog, error, reload } = useCatalog();
+  const { loading, catalog, error, reload, stale, catalogAgeSeconds } = useCatalog();
   const { account, provider, switchChain } = useWallet();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -62,8 +63,8 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
 
-      const catalogItem = useMemo(() => catalog?.items.find((row) => row.id === id) ?? null, [catalog, id]);
-      const [resolvedItem, setResolvedItem] = useState<{ id: string; item: MarketItem | null } | null>(null);
+      const catalogItem = useMemo(() => catalog?.items.find((row) => row.id.toLowerCase() === id.toLowerCase()) ?? null, [catalog, id]);
+      const [resolvedItem, setResolvedItem] = useState<{ id: string; item: MarketItem | null; error?: string } | null>(null);
       const isTokenId = /^0x[a-fA-F0-9]{40}:\d+$/.test(id);
 
       // Tokens that are owned but not listed are not in the listing catalog; read them from chain.
@@ -72,8 +73,9 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         let live = true;
         void loadItemById(id).then((row) => {
           if (live) setResolvedItem({ id, item: row });
-        }).catch(() => {
-          if (live) setResolvedItem({ id, item: null });
+        }).catch((cause: unknown) => {
+          // RPC failure is unknown, not "no such token".
+          if (live) setResolvedItem({ id, item: null, error: cause instanceof Error ? cause.message : "Could not read this token from Base." });
         });
         return () => { live = false; };
       }, [loading, catalogItem, isTokenId, id]);
@@ -105,7 +107,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       setActivityError("");
     }).catch((cause: unknown) => {
       if (!live) return;
-      setEvents([]);
+      // Keep already-loaded events; a failed refresh is not an empty history.
       setActivityError(cause instanceof Error ? cause.message : "Recent onchain activity is unavailable.");
     }).finally(() => {
       if (live) setActivityLoadedKey(activityKey);
@@ -154,10 +156,16 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   }
 
   const isOwnListing = Boolean(item?.seller && account && item.seller.toLowerCase() === account.toLowerCase());
+  const saleWouldRevert = Boolean(
+    item?.priceWei && breakdown && breakdown.forId === item.id &&
+    breakdown.feeBps !== null && breakdown.royaltyWei !== null &&
+    v1SaleBreakdown(BigInt(item.priceWei), breakdown.feeBps, BigInt(breakdown.royaltyWei)).wouldRevert
+  );
 
   async function buy() {
     if (!item || item.listingId === null || item.priceWei === null) return;
     if (isOwnListing) { setNotice("You listed this item, so you cannot buy it from yourself."); return; }
+    if (saleWouldRevert) { setNotice("This listing cannot settle: the royalty exceeds the price minus the marketplace fee, so a purchase would revert onchain."); return; }
     if (!provider || !account) { setNotice("Connect a wallet to buy this piece."); return; }
     setBusy(true);
     setNotice("");
@@ -169,6 +177,30 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       await switchChain(BASE_MAINNET);
       const wallet = new BrowserProvider(provider as never);
       const signer = await wallet.getSigner();
+      if ((await signer.getAddress()).toLowerCase() !== account.toLowerCase()) {
+        throw new Error("The wallet account changed. Reconnect and try again.");
+      }
+      // Re-read the listing fresh: never send against a stale catalog row.
+      const marketRead = new Contract(settlementMarketplace, [
+        "function listings(uint256 listingId) view returns (address seller, address collection, uint256 tokenId, uint256 price, bool active)",
+      ], getBaseProvider());
+      const fresh = await marketRead.listings(item.listingId);
+      const [freshSeller, freshCollection, freshTokenId, freshPrice, freshActive] = [
+        String(fresh[0]), String(fresh[1]), BigInt(fresh[2]), BigInt(fresh[3]), Boolean(fresh[4]),
+      ];
+      if (!freshActive) throw new Error("This listing is no longer active on Base. Purchase aborted — refresh to see current listings.");
+      if (freshPrice !== BigInt(item.priceWei)) {
+        reload();
+        throw new Error("The listing price changed to " + formatEther(freshPrice) + " ETH since this page loaded. Purchase aborted — review the new price before buying.");
+      }
+      if (freshSeller.toLowerCase() !== (item.seller ?? "").toLowerCase()) {
+        reload();
+        throw new Error("The listing seller changed since this page loaded. Purchase aborted — refresh before buying.");
+      }
+      if (freshSeller.toLowerCase() === account.toLowerCase()) throw new Error("You listed this item, so you cannot buy it from yourself.");
+      if (freshCollection.toLowerCase() !== item.collectionKey.toLowerCase() || freshTokenId !== BigInt(item.tokenId)) {
+        throw new Error("This listing no longer matches the item shown. Purchase aborted.");
+      }
       if (config.registry) {
         const registry = new Contract(config.registry, ["function isActive(address) view returns (bool)"], wallet);
         const active = await registry.isActive(item.collectionKey);
@@ -185,7 +217,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       const sent = await signer.sendTransaction(tx);
       setTransactionHash(sent.hash);
       setNotice("Transaction submitted.");
-      const receipt = await sent.wait();
+      const receipt = await waitForReceipt(sent, "Purchase");
       if (!receipt || receipt.status !== 1) throw new Error("Purchase transaction was not confirmed successfully.");
       setPurchaseComplete(true);
       setNotice("Purchase confirmed.");
@@ -210,7 +242,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       <EmptyState icon={SearchX} className="items-start text-left">
         <p className="eyebrow mt-4">Not found</p>
         <h1 className="mt-3 text-[26px]">No item at that id.</h1>
-        <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-body">{error ?? "The id does not match anything in the current catalog."}</p>
+        <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-body">{resolvedItem?.error ? "This token could not be read from Base right now (" + resolvedItem.error + ") — that does not mean it does not exist. Retry in a moment." : error ?? "The id does not match anything in the current catalog."}</p>
         <Link href="/explore" className="btn mt-5 text-[12px]"><ArrowLeft size={14} aria-hidden="true" />Back to explore</Link>
       </EmptyState>
     );
@@ -230,6 +262,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         <span className="num inline-flex items-center gap-1 text-paper" aria-current="page"><Hash size={14} aria-hidden="true" />{item.tokenId}</span>
       </nav>
 
+          <h1 className="sr-only">{item.name}</h1>
           <div className="mt-4 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
             <div>
               <div className="relative aspect-square overflow-hidden rounded-3xl border border-line bg-surface-2">
@@ -269,7 +302,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
 
         <div className="lg:sticky lg:top-[80px] lg:self-start">
           <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.2em] text-faint"><Layers size={14} aria-hidden="true" />{item.collectionName}</p>
-              <h1 className="mt-2 text-[30px] leading-tight">{item.name}</h1>
+              <p aria-hidden="true" className="mt-2 text-[30px] leading-tight">{item.name}</p>
 
           <p className="mt-2 flex items-center gap-2 text-[12px] text-mute">
             <span className="inline-flex items-center gap-1 border border-line-strong px-1.5 py-0.5 text-[10px] uppercase tracking-[.12em] text-paper"><Landmark size={14} aria-hidden="true" />On Base</span>
@@ -283,10 +316,17 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
             {item.priceWei ? (() => {
               const priceWei = BigInt(item.priceWei);
               const current = breakdown && breakdown.forId === item.id ? breakdown : null;
-              const feeWei = current && current.feeBps !== null ? (priceWei * BigInt(current.feeBps)) / 10000n : null;
               const royaltyRaw = current && current.royaltyWei !== null ? BigInt(current.royaltyWei) : null;
-              const royaltyWei = royaltyRaw !== null && feeWei !== null && royaltyRaw > priceWei - feeWei ? priceWei - feeWei : royaltyRaw;
-              const sellerWei = feeWei !== null && royaltyWei !== null ? priceWei - feeWei - royaltyWei : null;
+              // Deployed V1 caps royalty at the gross price, then
+              // seller = price - royalty - fee underflows (buy reverts)
+              // when royalty > price - fee. Show exactly that.
+              const math = current && current.feeBps !== null && royaltyRaw !== null
+                ? v1SaleBreakdown(priceWei, current.feeBps, royaltyRaw)
+                : null;
+              const feeWei = math?.feeWei ?? (current && current.feeBps !== null ? (priceWei * BigInt(current.feeBps)) / 10000n : null);
+              const royaltyWei = math?.royaltyWei ?? royaltyRaw;
+              const sellerWei = math ? math.sellerWei : null;
+              const wouldRevert = math?.wouldRevert ?? false;
               const eth = (wei: bigint | null) => wei === null ? "—" : formatEth(Number(formatEther(wei))) + " ETH";
               const pct = (wei: bigint | null) => wei === null || priceWei === 0n ? "" : " (" + (Number((wei * 10000n) / priceWei) / 100).toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "%)";
               return (
@@ -294,7 +334,14 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   <div className="flex justify-between gap-3"><dt className="text-faint">Price</dt><dd className="num text-paper">{eth(priceWei)}</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-faint">Marketplace fee{current && current.feeBps !== null ? " (" + (current.feeBps / 100) + "%)" : ""}</dt><dd className="num text-body">{current ? eth(feeWei) : "Reading…"}</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-faint">Creator royalty{pct(royaltyWei)}</dt><dd className="num text-body">{current ? eth(royaltyWei) : "Reading…"}</dd></div>
-                  <div className="flex justify-between gap-3"><dt className="text-faint">Seller receives</dt><dd className="num text-paper">{current ? eth(sellerWei) : "Reading…"}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-faint">Seller receives</dt><dd className="num text-paper">{!current ? "Reading…" : wouldRevert ? "— sale would revert" : eth(sellerWei)}</dd></div>
+                  {wouldRevert ? (
+                    <p role="alert" className="pt-1 text-[11px] leading-5 text-gold">
+                      This listing cannot settle on the deployed marketplace: the creator royalty exceeds the price
+                      minus the marketplace fee, so a purchase would revert onchain. The seller needs to reprice or
+                      lower the royalty before anyone can buy it.
+                    </p>
+                  ) : null}
                   <p className="pt-1 text-[11px] leading-5 text-faint">Fee and royalty are read from the contracts at display time and deducted from the price. Gas is paid separately by the buyer and is not included.</p>
                 </dl>
               );
@@ -312,8 +359,8 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   <span>This token has no active marketplace listing and cannot be purchased here.</span>
                 </p>
               ) : (
-                <button type="button" onClick={() => void buy()} disabled={busy || purchaseComplete || isOwnListing} className="btn justify-center text-[12.5px] disabled:opacity-50">
-                  {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : isOwnListing ? <><Wallet size={14} aria-hidden="true" />You listed this item</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now</>}
+                <button type="button" onClick={() => void buy()} disabled={busy || purchaseComplete || isOwnListing || saleWouldRevert} className="btn justify-center text-[12.5px] disabled:opacity-50">
+                  {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : isOwnListing ? <><Wallet size={14} aria-hidden="true" />You listed this item</> : saleWouldRevert ? <><TriangleAlert size={14} aria-hidden="true" />Sale would revert — see breakdown</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now</>}
                 </button>
               )}
               <div className="flex gap-2">
@@ -405,7 +452,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
             ))}
           </dl>
 
-          <p className="mt-3 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE}</p>
+          <p className="mt-3 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE}{stale && catalogAgeSeconds !== null ? " The catalog shown was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating; the listing is re-read fresh before any purchase." : ""}</p>
           <div className="mt-4 flex items-center justify-between text-[11.5px] text-faint">
             <span className="inline-flex items-center gap-1.5"><Layers size={14} aria-hidden="true" />Collection</span>
             {collection?.address ? (

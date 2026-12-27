@@ -121,8 +121,8 @@ export function FeaturedHero() {
           <EmptyState icon={Store} className="mt-10 rounded-2xl border border-dashed border-line-strong p-8">
             <h2 className="mt-4 text-[20px]">The market opens with its first listing.</h2>
             <p className="mx-auto mt-2 max-w-[440px] text-[13px] leading-6 text-mute">
-              No active listings are on Base yet. Featured pieces appear here automatically as
-              sellers list them.
+              No active listings in the current scan (the newest 220 per marketplace). Featured
+              pieces appear here as sellers list them.
             </p>
             <Link href="/mint" className="btn btn-light mt-5 h-10 px-5 text-[13px]"><Sparkles size={14} aria-hidden="true" />Mint the first piece</Link>
           </EmptyState>

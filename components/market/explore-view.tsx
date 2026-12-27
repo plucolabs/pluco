@@ -10,6 +10,7 @@ import { CollectionCard } from "@/components/market/collection-card";
 import { ItemGrid } from "@/components/market/item-card";
 import { Toolbar } from "@/components/market/toolbar";
 import { SweepTray } from "@/components/market/sweep-tray";
+import { useWallet } from "@/components/account/wallet-provider";
 import { applyFilters, defaultFilters, priceExtent, traitFacets } from "@/lib/market/filters";
 import { compact, formatEth } from "@/lib/market/format";
 import { FilterState } from "@/lib/market/types";
@@ -20,7 +21,8 @@ import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
 const PAGE_SIZE = 36;
 
 export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
-  const { loading, catalog, error } = useCatalog();
+  const { account } = useWallet();
+  const { loading, catalog, error, stale, catalogAgeSeconds } = useCatalog();
   const activityStats = useActivityStats();
   const searchParams = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
@@ -120,7 +122,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
               </div>
             ))}
           </div>
-          <p className="-mt-3 mb-5 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE}</p>
+          <p className="-mt-3 mb-5 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE}{stale && catalogAgeSeconds !== null ? " Shown catalog was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating." : ""}</p>
 
           {trending.length ? (
             <section className="mb-6">
@@ -191,8 +193,8 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
           {items.length === 0 ? (
                 <EmptyState icon={Store} className="mt-6 items-start rounded-2xl border border-line bg-surface p-10 text-left">
                   <p className="eyebrow mt-4">Live marketplace</p>
-              <h2 className="mt-3 text-[20px]">No active listings on Base yet.</h2>
-              <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-mute">PLUCO only shows listings read from the deployed marketplace contract. No sample tokens, prices or seller wallets are substituted.</p>
+              <h2 className="mt-3 text-[20px]">{error ? "Listings could not be read from Base." : "No active listings on Base yet."}</h2>
+              <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-mute">{error ? "The marketplace read failed, so whether listings exist is unknown — this is not an empty market. Retry in a moment. " + error : "PLUCO only shows listings read from the deployed marketplace contract. No sample tokens, prices or seller wallets are substituted."}</p>
               <div className="mt-5 flex flex-wrap gap-3"><Link href="/collections" className="btn btn-secondary text-[12px]"><LayoutGrid size={14} aria-hidden="true" />Browse collections</Link><Link href="/mint" className="btn text-[12px]"><Sparkles size={14} aria-hidden="true" />Mint a piece</Link></div>
             </EmptyState>
           ) : filtered.length === 0 ? (
@@ -226,7 +228,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
         </div>
       </div>
 
-      <SweepTray items={selected} onClear={() => setBasket([])} onRemove={(id) => setBasket((current) => current.filter((value) => value !== id))} />
+      <SweepTray items={selected} account={account} onClear={() => setBasket([])} onRemove={(id) => setBasket((current) => current.filter((value) => value !== id))} />
     </div>
   );
 }

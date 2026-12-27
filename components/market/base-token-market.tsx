@@ -82,6 +82,21 @@ function displayAmount(value: string, decimals: number, precision = 6) {
     return new Intl.NumberFormat("en-US", { maximumFractionDigits: precision }).format(n);
   } catch { return "—"; }
 }
+/** Truncate (floor) toward zero at precision — a minimum-received figure must never round up. */
+function displayAmountFloor(value: string, decimals: number, precision = 6) {
+  try {
+    const raw = BigInt(value);
+    const scale = 10n ** BigInt(Math.max(0, decimals - precision));
+    const floored = decimals > precision ? (raw / scale) * scale : raw;
+    const text = formatUnits(floored, decimals);
+    const [whole, frac = ""] = text.split(".");
+    const trimmed = frac.slice(0, precision).replace(/0+$/, "");
+    return trimmed ? whole + "." + trimmed : whole;
+  } catch { return "—"; }
+}
+function fetchWithTimeout(url: string, ms = 12_000) {
+  return fetch(url, { cache: "no-store", signal: AbortSignal.timeout(ms) });
+}
 function formatBalance(raw: bigint, decimals: number) {
   if (raw === 0n) return "0";
   const formatted = displayAmount(raw.toString(), decimals);
@@ -143,7 +158,7 @@ export function BaseTokenMarket() {
     setLoadingTokens(true);
     setFailure("");
     try {
-      const response = await fetch(API + "/tokens?chains=8453", { cache: "no-store" });
+      const response = await fetchWithTimeout(API + "/tokens?chains=8453");
       if (!response.ok) throw new Error(response.status === 429 ? "Token service is rate-limited. Try again shortly." : "Could not load Base token discovery.");
       const data = await response.json() as TokenResponse;
       const discovered = (data.tokens?.["8453"] || data.tokens?.["BASE"] || [])
@@ -230,7 +245,7 @@ export function BaseTokenMarket() {
     if (!candidates.size) return;
     try {
       const addresses = Array.from(candidates.values()).map((token) => token.address).join(",");
-      const response = await fetch("https://api.dexscreener.com/tokens/v1/base/" + addresses, { cache: "no-store" });
+      const response = await fetchWithTimeout("https://api.dexscreener.com/tokens/v1/base/" + addresses);
       if (!response.ok) throw new Error("Market-data service is temporarily unavailable.");
       const pairs = await response.json() as DexPair[];
       const stats: Record<string, MarketStats> = {};
@@ -299,6 +314,10 @@ export function BaseTokenMarket() {
       setFailure("Acknowledge the unverified-token risk before requesting a quote.");
       return;
     }
+    if (to && from.address.toLowerCase() === to.address.toLowerCase()) {
+      setFailure("Choose two different tokens — swapping a token for itself is not a trade.");
+      return;
+    }
     if (!to || !amount.trim() || Number(amount) <= 0) {
       setFailure("Choose both tokens and enter an amount greater than zero.");
       return;
@@ -328,7 +347,7 @@ export function BaseTokenMarket() {
         order: "RECOMMENDED",
         integrator: "pluco",
       });
-      const response = await fetch(API + "/quote?" + params.toString(), { cache: "no-store" });
+      const response = await fetchWithTimeout(API + "/quote?" + params.toString(), 15_000);
       const data = await response.json();
       if (!response.ok) throw new Error(data?.message || data?.error || "No executable route is available for this pair and amount.");
       const result = data as Quote;
@@ -339,6 +358,16 @@ export function BaseTokenMarket() {
           result.action?.fromToken?.address?.toLowerCase() !== from.address.toLowerCase() ||
           result.action?.toToken?.address?.toLowerCase() !== to.address.toLowerCase() ||
           result.action?.fromAmount !== rawAmount.toString() ||
+          result.action?.fromToken?.decimals !== from.decimals ||
+          result.action?.toToken?.decimals !== to.decimals ||
+          // Native input: tx value must equal the quoted amount exactly.
+          // ERC-20 input: tx must not also demand native ETH.
+          (from.address === NATIVE
+            ? BigInt(result.transactionRequest.value || "0") !== rawAmount
+            : BigInt(result.transactionRequest.value || "0") !== 0n) ||
+          (from.address !== NATIVE &&
+            (!result.estimate?.approvalAddress || !validAddress(result.estimate.approvalAddress) ||
+             result.estimate.approvalAddress.toLowerCase() === NATIVE.toLowerCase())) ||
           BigInt(result.estimate.toAmount) <= 0n || BigInt(result.estimate.toAmountMin) <= 0n ||
           BigInt(result.estimate.toAmountMin) > BigInt(result.estimate.toAmount) ||
           result.action?.fromToken?.verificationStatus === "flagged" || result.action?.toToken?.verificationStatus === "flagged") {
@@ -383,10 +412,10 @@ export function BaseTokenMarket() {
         const required = BigInt(quote.action.fromAmount);
         const allowance = await token.allowance(account, spender) as bigint;
         if (allowance < required) {
-          setNotice("Approval required. Confirm the exact token allowance in your wallet.");
+          setNotice("Approval required. Confirm the exact token allowance in your wallet. Spender: " + spender + " (the router contract from the quote; allowance is exactly the quoted amount, not unlimited).");
           const approval = await token.approve(spender, required);
           setNotice("Token approval submitted. Waiting for Base confirmation…");
-          const approved = await approval.wait();
+          const approved = await approval.wait(1, 180_000);
           if (!approved || approved.status !== 1) throw new Error("Token approval did not confirm. The swap was not sent.");
           const latestAccount = await signer.getAddress();
           const latestNetwork = await browser.getNetwork();
@@ -406,7 +435,14 @@ export function BaseTokenMarket() {
           (quote.transactionRequest.chainId !== undefined && quote.transactionRequest.chainId !== BASE)) {
         throw new Error("The transaction request no longer passes Base transaction validation. Nothing was sent.");
       }
-      setNotice("Confirm the quoted swap in your wallet. Review the destination and amount before signing.");
+      const expectedValue = from.address === NATIVE ? BigInt(quote.action.fromAmount) : 0n;
+      if (BigInt(quote.transactionRequest.value || "0") !== expectedValue) {
+        throw new Error("The quote transaction value does not match the quoted input amount. Nothing was sent — request a fresh quote.");
+      }
+      if (quote.action.fromToken.decimals !== from.decimals || (to && quote.action.toToken.decimals !== to.decimals)) {
+        throw new Error("The quote token decimals do not match the selected tokens. Nothing was sent — request a fresh quote.");
+      }
+      setNotice("Confirm the quoted swap in your wallet. Destination (router): " + quote.transactionRequest.to + ". Review the destination and amount before signing.");
       const tx = await signer.sendTransaction({
         to: quote.transactionRequest.to,
         data: quote.transactionRequest.data,
@@ -414,7 +450,7 @@ export function BaseTokenMarket() {
         ...(quote.transactionRequest.gasLimit ? { gasLimit: BigInt(quote.transactionRequest.gasLimit) } : {}),
       });
       setNotice("Swap submitted. Waiting for the Base transaction receipt…");
-      const receipt = await tx.wait();
+      const receipt = await tx.wait(1, 180_000);
       if (!receipt || receipt.status !== 1) throw new Error("The swap transaction reverted or has no successful receipt.");
       setNotice("Swap confirmed on Base.");
       setBalanceRefresh((value) => value + 1);
@@ -425,11 +461,18 @@ export function BaseTokenMarket() {
     } finally {
       setBusy(false);
     }
-  }, [account, browser, from, provider, quote, quoteAt]);
+  }, [account, browser, from, provider, quote, quoteAt, to]);
 
   function selectToken(token: Token) {
-    if (showPicker === "from") setFrom(token);
-    else setTo(token);
+    // Selecting the token already on the other side swaps the pair instead
+    // of creating a same-token "swap".
+    if (showPicker === "from") {
+      if (to && token.address.toLowerCase() === to.address.toLowerCase()) setTo(from);
+      setFrom(token);
+    } else {
+      if (token.address.toLowerCase() === from.address.toLowerCase()) setFrom(to ?? token);
+      setTo(token);
+    }
     setQuote(null);
     setAcknowledgeUnverified(false);
     setShowPicker(null);
@@ -437,6 +480,51 @@ export function BaseTokenMarket() {
   }
 
   const quoteFresh = Boolean(quote && clock - quoteAt <= 30_000);
+
+  // Token-picker dialog focus management (mirrors walletconnect-modal):
+  // move focus into the dialog on open, trap Tab inside it, close on
+  // Escape, and restore focus to the opener on close.
+  const pickerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!showPicker) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const dialog = pickerRef.current;
+    const focusables = () =>
+      dialog
+        ? Array.from(
+            dialog.querySelectorAll<HTMLElement>(
+              'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          )
+        : [];
+    // The search input is the useful starting point, not the close button.
+    (dialog?.querySelector<HTMLElement>("input") ?? focusables()[0])?.focus();
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setShowPicker(null);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = focusables();
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      if (previouslyFocused?.isConnected) previouslyFocused.focus?.();
+    };
+  }, [showPicker]);
 
   return (
     <div className="mx-auto grid max-w-[1120px] gap-8 lg:grid-cols-[1.05fr_.95fr]">
@@ -513,7 +601,9 @@ export function BaseTokenMarket() {
           {!quote ? <p className="mt-4 flex items-start gap-2 text-[12px] leading-6 text-mute"><ReceiptText size={14} aria-hidden="true" className="mt-1 shrink-0" /><span>Your estimated output, minimum received amount, and route fees will appear here after a live quote is returned.</span></p> : (
             <div className="mt-4 space-y-3 text-[12px]">
               <div className="flex justify-between gap-4"><span className="text-mute">Expected output</span><span className="num text-paper">{displayAmount(quote.estimate.toAmount, to?.decimals || 18)} {to?.symbol}</span></div>
-              <div className="flex justify-between gap-4"><span className="text-mute">Minimum received</span><span className="num text-paper">{displayAmount(quote.estimate.toAmountMin, to?.decimals || 18)} {to?.symbol}</span></div>
+              <div className="flex justify-between gap-4"><span className="text-mute">Minimum received</span><span className="num text-paper">{displayAmountFloor(quote.estimate.toAmountMin, to?.decimals || 18)} {to?.symbol}</span></div>
+              {from.address !== NATIVE && quote.estimate.approvalAddress ? <div className="flex justify-between gap-4"><span className="text-mute">Approval spender</span><span className="num break-all text-right text-paper">{quote.estimate.approvalAddress}</span></div> : null}
+              <div className="flex justify-between gap-4"><span className="text-mute">Router destination</span><span className="num break-all text-right text-paper">{quote.transactionRequest.to}</span></div>
               <div className="flex justify-between gap-4"><span className="text-mute">Slippage</span><span>{slippage}%</span></div>
               <div className="h-px bg-line" />
               <div className="flex justify-between gap-4"><span className="text-mute">Routing</span><span>{quote.toolDetails?.name || "LI.FI route"}</span></div>
@@ -556,9 +646,9 @@ export function BaseTokenMarket() {
         </section>
       </aside>
 
-      {showPicker && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-label="Choose a Base token">
-        <div className="w-full max-w-[460px] rounded-2xl border border-line bg-surface p-5 shadow-2xl">
-          <div className="flex items-center justify-between"><h3 className="text-[17px] font-semibold">Choose {showPicker === "from" ? "pay" : "receive"} token</h3><button type="button" onClick={() => setShowPicker(null)} aria-label="Close token picker" className="focus-ring grid h-8 w-8 place-items-center rounded-full text-mute transition hover:text-paper"><X size={16} aria-hidden="true" /></button></div>
+      {showPicker && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-label="Choose a Base token" onClick={() => setShowPicker(null)}>
+        <div ref={pickerRef} className="w-full max-w-[460px] rounded-2xl border border-line bg-surface p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+          <div className="flex items-center justify-between"><h3 className="text-[17px] font-semibold">Choose {showPicker === "from" ? "pay" : "receive"} token</h3><button type="button" onClick={() => setShowPicker(null)} aria-label="Close token picker" className="focus-ring touch-target grid h-8 w-8 place-items-center rounded-full text-mute transition hover:text-paper"><X size={16} aria-hidden="true" /></button></div>
           <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-ink px-3"><Search size={14} aria-hidden="true" className="text-faint" /><input autoFocus aria-label="Search tokens by name, symbol or address" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, symbol or address" className="h-11 min-w-0 flex-1 bg-transparent text-[12px] outline-none" /></div>
           <div className="mt-3 max-h-[300px] overflow-y-auto divide-y divide-line">
             {filtered.map((token) => <button type="button" key={token.address} onClick={() => selectToken(token)} className="flex w-full items-center justify-between gap-3 py-3 text-left hover:bg-paper/[.04]"><span className="min-w-0"><span className="flex items-center gap-2 text-[13px] font-medium text-paper"><TokenIcon symbol={token.symbol} address={token.address} size={18} chain="base" />{token.symbol} <span className="font-normal text-mute">{token.name}</span></span><span className="mt-1 block truncate text-[9px] text-faint">{token.address}</span></span><span className="inline-flex shrink-0 items-center gap-1 text-[9px] text-mute">{token.verificationStatus === "verified" ? <BadgeCheck size={14} aria-hidden="true" /> : <TriangleAlert size={14} aria-hidden="true" />}{token.verificationStatus || "unknown"}<ChevronRight size={14} aria-hidden="true" className="text-faint" /></span></button>)}

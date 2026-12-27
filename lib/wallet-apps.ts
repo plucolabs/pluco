@@ -33,7 +33,8 @@ export type WalletAppSession = {
   name: string;
   rdns: string;
   address: string;
-  chainId: number;
+  /** Null when the wallet's network could not be read — never guessed. */
+  chainId: number | null;
   provider: InjectedProvider;
   disconnect: () => Promise<void>;
 };
@@ -55,7 +56,7 @@ async function sessionFrom(
   rdns: string,
   provider: InjectedProvider,
   disconnect: () => Promise<void>,
-  known?: { address: string; chainId: number },
+  known?: { address: string; chainId: number | null },
 ): Promise<WalletAppSession> {
   const address = known?.address ?? accountList(await provider.request({ method: "eth_accounts" }))[0];
   if (!address || !/^0x[0-9a-fA-F]{40}$/.test(address)) {
@@ -68,10 +69,14 @@ async function sessionFrom(
 // --- Coinbase Wallet -------------------------------------------------------
 
 let coinbaseProvider: InjectedProvider | null = null;
+let coinbaseProviderPromise: Promise<InjectedProvider> | null = null;
 let coinbaseDisconnect: (() => Promise<void>) | null = null;
 
 async function getCoinbaseProvider(): Promise<InjectedProvider> {
-  if (!coinbaseProvider) {
+  if (coinbaseProvider) return coinbaseProvider;
+  // Promise-deduped like MetaMask/WalletConnect: concurrent connect taps
+  // must share one SDK instance, not race to create several.
+  coinbaseProviderPromise ??= (async () => {
     const { createCoinbaseWalletSDK } = await import("@coinbase/wallet-sdk");
     const sdk = createCoinbaseWalletSDK({
       appName: APP_NAME,
@@ -82,12 +87,22 @@ async function getCoinbaseProvider(): Promise<InjectedProvider> {
     const raw = sdk.getProvider();
     coinbaseProvider = adaptProvider(raw as RawSdkProvider);
     coinbaseDisconnect = async () => {
-      await raw.disconnect();
-      coinbaseProvider = null;
-      coinbaseDisconnect = null;
+      try {
+        await raw.disconnect();
+      } finally {
+        coinbaseProvider = null;
+        coinbaseProviderPromise = null;
+        coinbaseDisconnect = null;
+      }
     };
+    return coinbaseProvider;
+  })();
+  try {
+    return await coinbaseProviderPromise;
+  } catch (error) {
+    coinbaseProviderPromise = null;
+    throw error;
   }
-  return coinbaseProvider;
 }
 
 export async function connectCoinbase(restore = false): Promise<WalletAppSession | null> {
@@ -186,69 +201,150 @@ function walletConnectAccounts(raw: WalletConnectProvider): string[] {
 
 export type DisplayUriHandler = (uri: string, abort: () => void) => void;
 
+/** Read the chain honestly: null (unknown) when the wallet won't say. */
+async function readChainIdOrNull(provider: InjectedProvider): Promise<number | null> {
+  try {
+    return await readChainId(provider);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verify the session is on Base, asking the wallet to switch when it is
+ * not. Returns the resulting chain id, or null when it cannot be read —
+ * callers surface "wrong/unknown network", never a guessed Base.
+ */
+async function ensureBase(
+  raw: WalletConnectProvider,
+  provider: InjectedProvider,
+  allowSwitchPrompt = true,
+): Promise<number | null> {
+  raw.setDefaultChain("eip155:" + BASE_CHAIN_ID, baseRpcUrl());
+  let chainId = await readChainIdOrNull(provider);
+  if (allowSwitchPrompt && chainId !== null && chainId !== BASE_CHAIN_ID) {
+    try {
+      await provider.request({
+        method: "wallet_switchEthereumChain",
+        params: [{ chainId: "0x" + BASE_CHAIN_ID.toString(16) }],
+      });
+    } catch {
+      // The user can still switch from the wrong-network prompt in the UI.
+    }
+    chainId = await readChainIdOrNull(provider);
+  }
+  return chainId;
+}
+
+function pairWalletConnect(
+  raw: WalletConnectProvider,
+  onDisplayUri?: DisplayUriHandler,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      raw.removeListener("display_uri", onUri);
+      try { raw.abortPairingAttempt(); } catch { /* already gone */ }
+      reject(new Error("WalletConnect pairing timed out. Tap WalletConnect to try again."));
+    }, 300000);
+    const finish = (error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      raw.removeListener("display_uri", onUri);
+      if (error) reject(error);
+      else resolve();
+    };
+    const onUri = (uri: string) => {
+      onDisplayUri?.(uri, () => {
+        try { raw.abortPairingAttempt(); } catch { /* already gone */ }
+        finish(Object.assign(new Error("Wallet connection cancelled."), { code: 4001 }));
+      });
+    };
+    raw.on("display_uri", onUri);
+    // Base is a required namespace, not optional: a wallet that cannot do
+    // Base is refused at pairing instead of connecting on the wrong chain.
+    raw.connect({
+      namespaces: {
+        eip155: {
+          chains: ["eip155:" + BASE_CHAIN_ID],
+          methods: [
+            "eth_sendTransaction", "eth_signTransaction", "eth_sign",
+            "personal_sign", "eth_signTypedData", "eth_signTypedData_v4",
+            "wallet_switchEthereumChain", "wallet_addEthereumChain",
+          ],
+          events: ["chainChanged", "accountsChanged"],
+          rpcMap: { ["eip155:" + BASE_CHAIN_ID]: baseRpcUrl() },
+        },
+      },
+    }).then(() => finish()).catch((error: unknown) => finish(error));
+  });
+}
+
+/** Drop a (possibly stale) WalletConnect provider so pairing starts clean. */
+async function resetWalletConnect(raw: WalletConnectProvider): Promise<void> {
+  try {
+    await raw.disconnect();
+  } catch {
+    // A stale session may already be gone on the relay; reset locally anyway.
+  } finally {
+    if (walletConnectProvider === raw) {
+      walletConnectProvider = null;
+      walletConnectPromise = null;
+    }
+  }
+}
+
 export async function connectWalletConnect(
   projectId: string,
   restore = false,
   onDisplayUri?: DisplayUriHandler,
 ): Promise<WalletAppSession | null> {
-  const raw = await getWalletConnectProvider(projectId);
-  const provider = adaptProvider(raw as RawSdkProvider);
-  const disconnect = async () => {
-    try {
-      await raw.disconnect();
-    } finally {
-      // A disconnected WalletConnect provider cannot be reused for a new pairing.
-      if (walletConnectProvider === raw) {
-        walletConnectProvider = null;
-        walletConnectPromise = null;
-      }
-    }
-  };
-  if (restore) {
-    if (!raw.session || !walletConnectAccounts(raw).length) return null;
-    raw.setDefaultChain("eip155:" + BASE_CHAIN_ID, baseRpcUrl());
+  let raw = await getWalletConnectProvider(projectId);
+  const hadSession = Boolean(raw.session && walletConnectAccounts(raw).length);
+
+  const buildSession = async (allowSwitchPrompt = true): Promise<WalletAppSession> => {
+    const provider = adaptProvider(raw as RawSdkProvider);
+    const current = raw;
+    const disconnect = async () => { await resetWalletConnect(current); };
+    const address = accountList(walletConnectAccounts(raw))[0];
+    if (!address) throw new Error("WalletConnect did not provide an account.");
+    const chainId = await ensureBase(raw, provider, allowSwitchPrompt);
     return sessionFrom("walletconnect", "WalletConnect", "walletconnect", provider, disconnect,
-      { address: walletConnectAccounts(raw)[0], chainId: await readChainId(provider).catch(() => BASE_CHAIN_ID) });
+      { address, chainId });
+  };
+
+  if (restore) {
+    if (!hadSession) return null;
+    // Restore never prompts: a wrong-network session is reported as such
+    // and the user switches from the UI when ready.
+    return buildSession(false);
   }
-  if (!raw.session || !walletConnectAccounts(raw).length) {
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const onUri = (uri: string) => {
-        onDisplayUri?.(uri, () => {
-          if (settled) return;
-          settled = true;
-          raw.abortPairingAttempt();
-          reject(Object.assign(new Error("Wallet connection cancelled."), { code: 4001 }));
-        });
-      };
-      raw.on("display_uri", onUri);
-      raw.connect({
-        optionalNamespaces: {
-          eip155: {
-            chains: ["eip155:" + BASE_CHAIN_ID, "eip155:1"],
-            methods: [
-              "eth_sendTransaction", "eth_signTransaction", "eth_sign",
-              "personal_sign", "eth_signTypedData", "eth_signTypedData_v4",
-              "wallet_switchEthereumChain", "wallet_addEthereumChain",
-            ],
-            events: ["chainChanged", "accountsChanged"],
-            rpcMap: { ["eip155:" + BASE_CHAIN_ID]: baseRpcUrl() },
-          },
-        },
-      }).then(() => {
-        raw.removeListener("display_uri", onUri);
-        if (!settled) { settled = true; resolve(); }
-      }).catch((error: unknown) => {
-        raw.removeListener("display_uri", onUri);
-        if (!settled) { settled = true; reject(error); }
-      });
-    });
+
+  if (hadSession) {
+    try {
+      return await buildSession();
+    } catch {
+      // Existing session is stale/unusable: reset it and re-pair once
+      // instead of failing every connect until storage is cleared by hand.
+      await resetWalletConnect(raw);
+      raw = await getWalletConnectProvider(projectId);
+    }
   }
-  raw.setDefaultChain("eip155:" + BASE_CHAIN_ID, baseRpcUrl());
-  const address = accountList(walletConnectAccounts(raw))[0];
-  if (!address) throw new Error("WalletConnect did not provide an account.");
-  return sessionFrom("walletconnect", "WalletConnect", "walletconnect", provider, disconnect,
-    { address, chainId: await readChainId(provider).catch(() => BASE_CHAIN_ID) });
+
+  try {
+    await pairWalletConnect(raw, onDisplayUri);
+  } catch (error) {
+    const cancelled = (error as { code?: number } | null)?.code === 4001;
+    if (!hadSession || cancelled) throw error;
+    // Pairing over the remains of a stale session failed: one clean retry.
+    await resetWalletConnect(raw);
+    raw = await getWalletConnectProvider(projectId);
+    await pairWalletConnect(raw, onDisplayUri);
+  }
+  return buildSession();
 }
 
 export async function connectWalletApp(

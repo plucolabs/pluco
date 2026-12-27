@@ -13,12 +13,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { BrowserProvider, Contract, formatEther, JsonRpcProvider } from "ethers";
+import { BrowserProvider, Contract, formatEther } from "ethers";
 import { ArrowDownToLine, ArrowUpRight, Eye, EyeOff, Images, Loader2, Pause, Play, Plus, RefreshCw, Save, Settings2 } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isAddress, loadChainConfig } from "@/lib/chain-config";
-import { BASE_RPC_URL } from "@/lib/rpc";
+import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
+import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 import { shortAddress } from "@/lib/onchain";
 import { readCollectionMetadata, type CollectionMetadata } from "@/lib/collection-metadata";
 import { useCatalog } from "@/lib/market/use-catalog";
@@ -39,7 +40,8 @@ type StudioCollection = {
   symbol: string;
   category: string;
   metadataURI: string;
-  active: boolean;
+  /** Registry visibility; null = registry read failed (unknown, not active). */
+  active: boolean | null;
   owner: string;
   minted: number | null;
   supply: number | null;
@@ -140,7 +142,7 @@ export function CreatorStudio() {
       if (config.chainId !== BASE_MAINNET || !config.registry || !config.marketplace) {
         throw new Error("PLUCO's Base registry or marketplace is not configured.");
       }
-      const read = new JsonRpcProvider(BASE_RPC_URL, BASE_MAINNET, { staticNetwork: true });
+      const read = getBaseProvider();
       const registry = new Contract(config.registry, REGISTRY_ABI, read);
       const addresses = (await registry.collectionsByArtist(account)) as string[];
       const rows = await Promise.all(
@@ -166,7 +168,7 @@ export function CreatorStudio() {
             symbol: String(symbol),
             category: registered ? String(registered[3] ?? "") : "",
             metadataURI,
-            active: registered ? Boolean(registered[6]) : true,
+            active: registered ? Boolean(registered[6]) : null,
             owner: String(owner),
             minted: minted === null ? null : Number(minted),
             supply: supply === null ? null : Number(supply),
@@ -209,14 +211,16 @@ export function CreatorStudio() {
   }, [refresh]);
 
   const totals = useMemo(() => {
-    let items = 0;
-    let listed = 0;
+    // Unknowns stay unknown: a total is null when any input is unread,
+    // never a partial sum presented as the whole.
+    let items: number | null = 0;
+    let listed: number | null = catalog ? 0 : null;
     let sales = 0;
     let volume = 0;
     for (const row of collections) {
-      items += row.minted ?? 0;
+      items = items === null || row.minted === null ? null : items + row.minted;
       const summary = catalog?.collections.find((entry) => entry.key === row.address.toLowerCase());
-      listed += summary?.listedCount ?? 0;
+      if (listed !== null) listed = summary ? listed + summary.listedCount : null;
       const stats = statsFor(activityStats, row.address);
       sales += stats?.sales ?? 0;
       volume += stats?.volumeEth ?? 0;
@@ -243,7 +247,7 @@ export function CreatorStudio() {
       const tx = await action();
       setTxHash(tx.hash);
       setNotice("Transaction submitted. Waiting for Base confirmation…");
-      const receipt = await tx.wait();
+      const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Transaction did not confirm.");
       setNotice(done);
       await refresh(true);
@@ -290,7 +294,7 @@ export function CreatorStudio() {
       const tx = await registry.setMetadataURI(row.address, uri);
       setTxHash(tx.hash);
       setNotice("Profile published. Confirming the registry update on Base…");
-      const receipt = await tx.wait();
+      const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Registry update did not confirm.");
       setNotice("Collection profile updated. The collection page now shows the new logo, banner and links.");
       await refresh(true);
@@ -311,8 +315,8 @@ export function CreatorStudio() {
       setNotice("Royalty must be between 0% and 20% — 20% is the PLUCO UI cap.");
       return;
     }
-    if (!isAddress(royaltyReceiver.trim())) {
-      setNotice("Royalty receiver must be a valid address.");
+    if (!isAddress(royaltyReceiver.trim()) || royaltyReceiver.trim().toLowerCase() === "0x0000000000000000000000000000000000000000") {
+      setNotice("Royalty receiver must be a valid non-zero address — the zero address would burn every royalty.");
       return;
     }
     if (
@@ -348,7 +352,7 @@ export function CreatorStudio() {
     try {
       const config = await loadChainConfig();
       if (!config.registry) throw new Error("The PLUCO registry is not configured.");
-      const read = new JsonRpcProvider(BASE_RPC_URL, BASE_MAINNET, { staticNetwork: true });
+      const read = getBaseProvider();
       const registryRead = new Contract(config.registry, REGISTRY_ABI, read);
       if (await registryRead.isRegistered(target)) {
         const active = Boolean(await registryRead.isActive(target).catch(() => false));
@@ -368,7 +372,7 @@ export function CreatorStudio() {
       const tx = await registry.register(target, name, importCategory.trim() || "Digital Art", "");
       setTxHash(tx.hash);
       setNotice("Registration submitted. Waiting for Base confirmation…");
-      const receipt = await tx.wait();
+      const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Registration did not confirm.");
       setImportAddress("");
       setImportName("");
@@ -448,8 +452,8 @@ export function CreatorStudio() {
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Studio totals">
         {[
           { label: "Collections", value: compact(collections.length) },
-          { label: "Items minted", value: compact(totals.items) },
-          { label: "Listed now", value: compact(totals.listed) },
+          { label: "Items minted", value: totals.items === null ? "—" : compact(totals.items), hint: totals.items === null ? "some supplies unread" : undefined },
+          { label: "Listed now", value: totals.listed === null ? "—" : compact(totals.listed), hint: totals.listed === null ? "catalog scan unavailable" : "in catalog scan" },
           {
             label: "Recent sales",
             value: activityStats.available ? compact(totals.sales) : "—",
@@ -469,6 +473,7 @@ export function CreatorStudio() {
         ))}
       </section>
 
+      <p className="text-[11px] leading-5 text-faint">{ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}</p>
       <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7">
         <p className="eyebrow">Earnings</p>
         <h2 className="mt-2 text-xl">Marketplace proceeds</h2>
@@ -627,7 +632,7 @@ export function CreatorStudio() {
                           <h3 className="flex flex-wrap items-center gap-2 text-lg font-semibold">
                             <Link href={"/collections/" + row.address + "/"} className="hover:underline">{row.name}</Link>
                             <span className={cn("rounded-full border px-2 py-0.5 text-[10.5px] font-medium", row.active ? "border-emerald-500/30 text-emerald-300" : "border-line text-mute")}>
-                              {row.active ? "Listed in registry" : "Delisted"}
+                              {row.active === null ? "Registry status unknown" : row.active ? "Listed in registry" : "Delisted"}
                             </span>
                             {row.saleOpen !== null ? (
                               <span className={cn("rounded-full border px-2 py-0.5 text-[10.5px] font-medium", row.saleOpen ? "border-emerald-500/30 text-emerald-300" : "border-line text-mute")}>
@@ -648,7 +653,9 @@ export function CreatorStudio() {
                       <div className="flex flex-wrap items-center gap-2">
                         {(() => {
                           const soldOut = row.minted !== null && row.supply !== null && row.supply > 0 && row.minted >= row.supply;
-                          const gate = !row.active
+                          const gate = row.active === null
+                            ? "Registry status unknown — refresh before creating items"
+                            : !row.active
                             ? "Delisted — relist to create items"
                             : soldOut
                               ? "Sold out — supply reached"
@@ -776,7 +783,9 @@ export function CreatorStudio() {
                                   <EyeOff size={13} aria-hidden="true" /> Delist collection
                                 </button>
                               ) : null}
-                              {(!row.active || confirmDelist === row.address) ? (
+                              {row.active === null ? (
+                                <span className="text-[12px] text-gold">Registry status could not be read — refresh before changing visibility.</span>
+                              ) : (!row.active || confirmDelist === row.address) ? (
                               <button
                                 type="button"
                                 disabled={busy !== ""}

@@ -45,7 +45,7 @@ PRIVATE_KEY=0x... node deploy.mjs --supply 100 --price 0.005 --per-wallet 3
 
 The scripts print the addresses to set on the site:
 `NEXT_PUBLIC_VECTOLITH_REGISTRY`, `NEXT_PUBLIC_VECTOLITH_MARKETPLACE`,
-`NEXT_PUBLIC_VECTOLITH_ART_CONTRACT`, `NEXT_PUBLIC_VECTOLITH_CHAIN_ID`.
+`NEXT_PUBLIC_VECTOLITH_ART_CONTRACT`.
 
 ## Verify the declared Base deployment
 

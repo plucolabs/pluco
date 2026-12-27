@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BrowserProvider, Contract, Interface, JsonRpcProvider, keccak256, toUtf8Bytes } from "ethers";
+import { BrowserProvider, Contract, Interface, keccak256, toUtf8Bytes } from "ethers";
 import { ExternalLink, Flag, History, Loader2, RefreshCw } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
-import { BASE_RPC_URL } from "@/lib/rpc";
+import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
 
 const ABI = [
   "event CreatorClaimed(bytes32 indexed claimId,address indexed collection,uint256 indexed tokenId,address creator,bytes32 statementHash,bytes32 contentHash,uint64 validUntil,uint256 nonce,string evidenceURI)",
@@ -96,7 +96,7 @@ async function verifyReportEvidence(uri: string, reason: string): Promise<void> 
 }
 
 async function readWindow(address: string, fromBlock: number, toBlock: number): Promise<WindowResult> {
-    const provider = new JsonRpcProvider(BASE_RPC_URL, BASE_MAINNET);
+    const provider = getBaseProvider();
     const contract = new Contract(address, ABI, provider);
   const logs = await provider.getLogs({
     address,
@@ -220,7 +220,7 @@ function ReportForm({ claimId, contractAddress, onSubmitted }: {
       const reasonHash = keccak256(toUtf8Bytes(reason.trim()));
       await contract.reportClaim.staticCall(claimId, reasonHash, evidenceURI);
       const tx = await contract.reportClaim(claimId, reasonHash, evidenceURI);
-      const receipt = await tx.wait();
+      const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("The report transaction was not confirmed.");
       setMessage("Public report recorded on Base. It is an allegation, not a reviewed finding.");
       setReason("");
@@ -296,7 +296,7 @@ export function CreatorClaimHistory() {
     let live = true;
     void (async () => {
       try {
-            const provider = new JsonRpcProvider(BASE_RPC_URL, BASE_MAINNET);
+            const provider = getBaseProvider();
             const latest = await provider.getBlockNumber();
         const to = latest;
         const from = Math.max(configuration.startBlock!, latest - WINDOW + 1);

@@ -7,8 +7,8 @@
  * the next load and render whatever the chain actually holds.
  */
 
-import { Contract, Interface, JsonRpcProvider, formatEther } from "ethers";
-import { BASE_MAINNET, loadChainConfig } from "./chain-config";
+import { Contract, Interface, formatEther } from "ethers";
+import { loadChainConfig } from "./chain-config";
 import { BASE_RPC_URL, getBaseProvider } from "./rpc";
 
 export const BASE_RPC = BASE_RPC_URL;
@@ -246,7 +246,10 @@ export async function readListings(max = 24): Promise<ListingsResult> {
     const counts = await multicall(addresses.map((address) => ({ target: address, iface: marketIface, fragment: "listingCount", args: [] })));
     let total = 0;
     const scanned = await Promise.all(addresses.map(async (address, index) => {
-      const totalRaw = counts[index] ? BigInt(counts[index]![0] as bigint) : 0n;
+      if (!counts[index]) {
+        throw new Error("Could not read the marketplace listing count from Base; the number of listings is unknown, not zero.");
+      }
+      const totalRaw = BigInt(counts[index]![0] as bigint);
       if (totalRaw > 1_000_000n) throw new Error("Marketplace listing history exceeds the browser safety limit.");
       const count = Number(totalRaw);
       total += count;
@@ -284,10 +287,14 @@ export async function readListings(max = 24): Promise<ListingsResult> {
         ? multicall(collections.map((collection) => ({ target: config.registry, iface: registryIface, fragment: "get", args: [collection] })))
         : Promise.resolve(collections.map(() => null)),
     ]);
-    const infoByCollection = new Map<string, { name: string; category: string; active: boolean }>();
+    const infoByCollection = new Map<string, { name: string; category: string; active: boolean | null }>();
+    let registryUnknown = 0;
     collections.forEach((collection, i) => {
       const raw = registryRows[i]?.[0] as { name: string; category: string; active: boolean } | undefined;
-      infoByCollection.set(collection, raw ? { name: raw.name, category: raw.category, active: raw.active } : { name: "", category: "", active: true });
+      // A failed registry read is unknown, never assumed active: the
+      // listing is withheld and the gap is disclosed in the result error.
+      if (!raw && config.registry) registryUnknown += 1;
+      infoByCollection.set(collection, raw ? { name: raw.name, category: raw.category, active: raw.active } : { name: "", category: "", active: config.registry ? null : true });
     });
     const resolved = active.map((row, i) => {
       const [uri, owner, approved, approvedAll] = [0, 1, 2, 3].map((offset) => tokenRows[i * 4 + offset]?.[0]);
@@ -310,9 +317,16 @@ export async function readListings(max = 24): Promise<ListingsResult> {
       };
     });
     const listings = resolved
-      .filter((row) => row.registryActive && row.tradable)
+      .filter((row) => row.registryActive === true && row.tradable)
       .map(({ registryActive: _registryActive, tradable: _tradable, ...row }) => row);
-    return { data: listings, error: null, configured: true, total };
+    return {
+      data: listings,
+      error: registryUnknown
+        ? "Registry status could not be read for " + registryUnknown + " collection(s); their listings are withheld rather than assumed active."
+        : null,
+      configured: true,
+      total,
+    };
   } catch (err) {
     return { data: [], error: explain(err), configured: true, total: 0 };
   }

@@ -40,7 +40,8 @@ export type NftHolding = {
   name: string;
   symbol: string;
   count: number;
-  tokenIds: number[] | null;
+  /** Decimal strings: token ids can exceed Number.MAX_SAFE_INTEGER. */
+  tokenIds: string[] | null;
 };
 
 export function baseProvider(): JsonRpcProvider {
@@ -66,18 +67,18 @@ export async function readToken(address: string, owner: string, provider = baseP
 
 /** Read the holdings of an ERC-721 collection for an owner. */
 export async function readNfts(collection: string, owner: string, provider = baseProvider(), maxIds = 50): Promise<NftHolding> {
-  const nft = new Contract(collection, ERC721_ABI, provider);
+  const nft = new Contract(checkedContract(collection, "collection contract"), ERC721_ABI, provider);
   const [name, symbol, rawCount] = await Promise.all([
     nft.name() as Promise<string>,
     nft.symbol() as Promise<string>,
     nft.balanceOf(owner) as Promise<bigint>,
   ]);
   const count = Number(rawCount);
-  let tokenIds: number[] | null = null;
+  let tokenIds: string[] | null = null;
   try {
-    const ids: number[] = [];
+    const ids: string[] = [];
     for (let i = 0; i < Math.min(count, maxIds); i += 1) {
-      ids.push(Number(await (nft.tokenOfOwnerByIndex(owner, i) as Promise<bigint>)));
+      ids.push((await (nft.tokenOfOwnerByIndex(owner, i) as Promise<bigint>)).toString());
     }
     tokenIds = ids;
   } catch {
@@ -98,19 +99,33 @@ function checkedRecipient(to: string): string {
   return to.trim();
 }
 
+function checkedContract(address: string, label: string): string {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address.trim())) throw new Error("Enter a valid " + label + " address.");
+  return address.trim();
+}
+
+/**
+ * A wallet decrypted from the device store has no provider attached, and
+ * ethers cannot send without one. Connect it to Base before signing.
+ */
+function connected(wallet: HDNodeWallet): HDNodeWallet {
+  return wallet.provider ? wallet : (wallet.connect(baseProvider()) as HDNodeWallet);
+}
+
 /** Send any ERC-20 held by this wallet. */
 export async function sendToken(wallet: HDNodeWallet, tokenAddress: string, to: string, amount: string, decimals: number) {
-  const token = new Contract(tokenAddress, ERC20_ABI, wallet);
+  const token = new Contract(checkedContract(tokenAddress, "token contract"), ERC20_ABI, connected(wallet));
   return token.transfer(checkedRecipient(to), checkedAmount(amount, decimals));
 }
 
 /** Send ETH. */
 export async function sendEth(wallet: HDNodeWallet, to: string, amount: string) {
-  return wallet.sendTransaction({ to: checkedRecipient(to), value: checkedAmount(amount, 18) });
+  return connected(wallet).sendTransaction({ to: checkedRecipient(to), value: checkedAmount(amount, 18) });
 }
 
-/** Send an ERC-721 token the wallet owns. */
-export async function sendNft(wallet: HDNodeWallet, collection: string, to: string, tokenId: number) {
-  const nft = new Contract(collection, ERC721_ABI, wallet);
-  return nft.safeTransferFrom(await wallet.getAddress(), to, tokenId);
+/** Send an ERC-721 token the wallet owns. Token id is a decimal string. */
+export async function sendNft(wallet: HDNodeWallet, collection: string, to: string, tokenId: string) {
+  if (!/^\d+$/.test(tokenId.trim())) throw new Error("Enter a valid token id.");
+  const nft = new Contract(checkedContract(collection, "collection contract"), ERC721_ABI, connected(wallet));
+  return nft.safeTransferFrom(await wallet.getAddress(), checkedRecipient(to), BigInt(tokenId.trim()));
 }

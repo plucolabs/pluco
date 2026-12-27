@@ -58,3 +58,25 @@ export function explainRpcError(err: unknown): string {
   }
   return raw.length > 160 ? raw.slice(0, 160) + "…" : raw;
 }
+
+/** Confirmation wait with a bound, so a stuck receipt cannot spin forever. */
+export const TX_WAIT_TIMEOUT_MS = 180_000;
+
+export async function waitForReceipt<T extends { status: number | null; logs?: readonly { address: string; topics: readonly string[]; data: string }[] } | null>(
+  tx: { wait: (confirms?: number, timeout?: number) => Promise<T> },
+  label = "Transaction"
+): Promise<T> {
+  try {
+    return await tx.wait(1, TX_WAIT_TIMEOUT_MS);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timeout/i.test(message)) {
+      throw new Error(
+        label + " was submitted but no receipt arrived within " +
+          Math.round(TX_WAIT_TIMEOUT_MS / 1000) +
+          "s. It may still confirm — check the transaction on BaseScan before retrying."
+      );
+    }
+    throw error;
+  }
+}

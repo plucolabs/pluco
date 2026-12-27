@@ -11,7 +11,7 @@
  * in client code or the repo.
  */
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   PrivyProvider,
   useLogin,
@@ -22,7 +22,7 @@ import {
 import { BASE_CHAIN_ID, readChainId, type InjectedProvider } from "@/lib/injected-wallet";
 import { adaptProvider } from "@/lib/wallet-apps";
 
-export type PrivyLoginMethod = "email" | "google" | "apple" | "passkey";
+export type PrivyLoginMethod = "email" | "google" | "passkey";
 
 export type PrivyControls = {
   ready: boolean;
@@ -41,7 +41,7 @@ export type PrivyBridgeProps = {
   appId: string;
   onControls: (controls: PrivyControls | null) => void;
   onSession: (session: PrivySession | null) => void;
-  onLoginError: (message: string) => void;
+  onLoginError: (message: string, kind?: "login" | "wallet") => void;
   children: React.ReactNode;
 };
 
@@ -59,44 +59,95 @@ const baseChain = {
 
 /** Reject if Privy's wallet plumbing hangs, so the UI can offer a retry. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer = 0;
   return Promise.race([
     promise,
     new Promise<never>((_resolve, reject) => {
-      window.setTimeout(
+      timer = window.setTimeout(
         () => reject(new Error("Your email wallet took too long to load. Tap Continue again to retry.")),
         ms,
       );
     }),
-  ]);
+  ]).finally(() => window.clearTimeout(timer));
 }
 
 function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProps, "appId" | "children">) {
-  const { ready, authenticated, logout } = usePrivy();
+  const { ready, authenticated, logout, createWallet } = usePrivy();
   const { wallets } = useWallets();
   const { login } = useLogin({
     onError: (error) => {
       const code = typeof error === "string" ? error : "";
       onLoginError(code.includes("exited") || code.includes("cancel")
         ? "Wallet connection cancelled."
-        : "Sign-in did not complete. Try again.");
+        : "Sign-in did not complete. Try again.", "login");
     },
   });
   const reported = useRef<string | null>(null);
+  const autoCreateAttempted = useRef(false);
+  const loadAttempt = useRef<{ key: string; at: number; nonce: number } | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const embedded = wallets.find(
+    (wallet) => wallet.walletClientType === "privy" || wallet.walletClientType === "privy-v2",
+  );
+
+  // Authenticated but no embedded wallet: createOnLogin may have failed
+  // (or the account predates it). After a grace period for the automatic
+  // creation, try createWallet once; a later Continue tap retries it.
+  const attemptCreateWallet = useCallback(async () => {
+    try {
+      await withTimeout(createWallet(), 60000);
+      // useWallets updates with the new wallet and the session effect
+      // below reports it; nothing else to do here.
+    } catch {
+      // autoCreateAttempted stays set: no automatic retry loop. A manual
+      // Continue tap calls attemptCreateWallet again directly.
+      onLoginError(
+        "You are signed in, but your email wallet could not be created. Tap Continue to try again, or connect a wallet app below.",
+        "wallet",
+      );
+    }
+  }, [createWallet, onLoginError]);
+
+  useEffect(() => {
+    if (!ready || !authenticated || embedded) {
+      if (!authenticated || embedded) autoCreateAttempted.current = false;
+      return;
+    }
+    if (autoCreateAttempted.current) return;
+    const timer = window.setTimeout(() => {
+      if (autoCreateAttempted.current) return;
+      autoCreateAttempted.current = true;
+      void attemptCreateWallet();
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [ready, authenticated, embedded, attemptCreateWallet]);
 
   useEffect(() => {
     onControls({
       ready,
       authenticated,
-      login: (method = "email") => login({ loginMethods: [method] }),
+      login: (method = "email") => {
+        if (authenticated && !embedded) {
+          // Already signed in: a fresh login modal cannot help; retry
+          // creating the embedded wallet instead.
+          void attemptCreateWallet();
+          return;
+        }
+        if (authenticated && embedded) {
+          // Signed in with a wallet whose session load failed earlier:
+          // re-run the load instead of reopening the login modal.
+          loadAttempt.current = null;
+          setRetryNonce((nonce) => nonce + 1);
+          return;
+        }
+        login({ loginMethods: [method] });
+      },
       logout,
     });
-  }, [ready, authenticated, login, logout, onControls]);
+  }, [ready, authenticated, embedded, login, logout, onControls, attemptCreateWallet]);
 
   useEffect(() => () => onControls(null), [onControls]);
-
-  const embedded = wallets.find(
-    (wallet) => wallet.walletClientType === "privy" || wallet.walletClientType === "privy-v2",
-  );
 
   useEffect(() => {
     if (!ready) return;
@@ -109,28 +160,35 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     }
     const key = embedded.address + ":" + embedded.chainId;
     if (reported.current === key) return;
+    // A failed load must not retry in a tight loop just because the
+    // wallets array identity changed; explicit Continue taps bump the
+    // nonce and bypass this cooldown.
+    const last = loadAttempt.current;
+    if (last && last.key === key && last.nonce === retryNonce && Date.now() - last.at < 15000) return;
+    loadAttempt.current = { key, at: Date.now(), nonce: retryNonce };
     let live = true;
     void (async () => {
       try {
         if (embedded.chainId !== "eip155:" + BASE_CHAIN_ID) {
-          await withTimeout(embedded.switchChain(BASE_CHAIN_ID), 20000);
+          await withTimeout(embedded.switchChain(BASE_CHAIN_ID), 60000);
         }
-        const raw = await withTimeout(embedded.getEthereumProvider(), 20000);
+        const raw = await withTimeout(embedded.getEthereumProvider(), 60000);
         const provider = adaptProvider(raw as Parameters<typeof adaptProvider>[0]);
         const chainId = await readChainId(provider);
         if (!live) return;
         reported.current = key;
         onSession({ address: embedded.address, chainId, provider });
       } catch (error) {
-        // Allow a later retry to report this wallet again.
+        // Allow a later retry to report this wallet again. The failure is
+        // always surfaced to the provider, never swallowed here.
         reported.current = null;
         if (live) {
-          onLoginError(error instanceof Error ? error.message : "Could not load your email wallet.");
+          onLoginError(error instanceof Error ? error.message : "Could not load your email wallet.", "wallet");
         }
       }
     })();
     return () => { live = false; };
-  }, [ready, authenticated, embedded, onSession, onLoginError]);
+  }, [ready, authenticated, embedded, onSession, onLoginError, retryNonce]);
 
   return null;
 }

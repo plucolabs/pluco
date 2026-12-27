@@ -23,6 +23,8 @@ Digital art marketplace on Base. Creators launch collections and mint artwork; c
 - `contracts/`: Solidity sources, Foundry tests and deploy scripts.
 - `supabase/`: SQL migrations and the manual storage setup script.
 - `auth/`: account identity notes, plus an optional self-hosted Keycloak scaffold (not used by the deployed site).
+- `scripts/`: operator scripts (marketplace event indexer; see `.env.example` for its variables).
+- `.github/workflows/`: CI — build, contract CI, Solidity tests and dependency-lockfile refresh.
 - `tests/`: Node test suite for the shared libraries.
 - `docs/`: engineering and hosting documentation.
 
@@ -62,3 +64,9 @@ wallets. Details and custody/recovery honesty:
 - [Security review notes](docs/SECURITY_REVIEW_NOTES.md)
 - [Dependency and release remediation](docs/REMEDIATION.md)
 - [Auth identity](auth/README.md)
+- [Contracts](contracts/README.md)
+- [Security policy](SECURITY.md)
+
+Internal review notes (dated engineering/security reviews and test plans,
+not product documentation) live under `docs/engineering/` and
+`docs/security/` and are not indexed here.

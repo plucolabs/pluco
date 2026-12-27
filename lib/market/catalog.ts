@@ -245,7 +245,16 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       if (!Number.isSafeInteger(tokenId)) return null;
       try {
         const token = new Contract(collectionKey, ITEM_TOKEN_ABI, getProvider());
-        const owner = await token.ownerOf(tokenId);
+        let owner: unknown;
+        try {
+          owner = await token.ownerOf(tokenId);
+        } catch (cause) {
+          // A contract revert means the token does not exist; an RPC
+          // failure means unknown and must not render as "not found".
+          const code = (cause as { code?: string }).code;
+          if (code === "CALL_EXCEPTION") return null;
+          throw cause;
+        }
         if (!owner) return null;
         const uri = String(await token.tokenURI(tokenId));
         const meta = uri ? await readMetadata(uri) : { name: null, image: null, traits: [] };
@@ -268,7 +277,8 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
           rarityRank: null,
           source: "chain",
         };
-      } catch {
-        return null;
+      } catch (cause) {
+        if ((cause as { code?: string }).code === "CALL_EXCEPTION") return null;
+        throw cause;
       }
     }
