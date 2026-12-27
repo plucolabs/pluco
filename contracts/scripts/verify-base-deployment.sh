@@ -124,8 +124,18 @@ verify_runtime_bytecode() {
 
 verify_runtime_bytecode "registry" "$registry" \
   "$ROOT_DIR/contracts/out/VectolithRegistry.sol/VectolithRegistry.json"
-verify_runtime_bytecode "originals" "$originals" \
-  "$ROOT_DIR/contracts/out/VectolithOriginals.sol/VectolithOriginals.json"
+# Originals is the per-collection launch template and evolves for new
+# launches (e.g. contractURI). The deployed instance is immutable and
+# predates that, so pin its exact runtime hash from the manifest instead
+# of matching it against the current template artifact.
+originals_code="$(rpc eth_getCode "[\"$originals\",\"latest\"]" | tr -d '"')"
+originals_hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(bytes.fromhex(sys.argv[1].removeprefix("0x"))).hexdigest())' "$originals_code")"
+expected_originals_hash="$(manifest_value '.runtimeBytecodeSha256.originals')"
+if [[ "$originals_hash" != "$expected_originals_hash" ]]; then
+  echo "originals runtime bytecode hash mismatch: expected $expected_originals_hash, received $originals_hash" >&2
+  exit 1
+fi
+echo "Verified originals: deployed runtime matches pinned pre-contractURI template hash"
 verify_runtime_bytecode "marketplace" "$marketplace" \
   "$ROOT_DIR/contracts/out/VectolithMarketplace.sol/VectolithMarketplace.json"
 

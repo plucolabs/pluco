@@ -27,5 +27,9 @@
     "list": "0x64df9833c1db5a601900ed8564e15c526c2b12151818c5652342fcffb800df56",
     "buy": "0x5c1505b0fdd7281006b595648e03a659cbf6e65b4f7707f52766a20f98b4140a",
     "withdraw": "0x42eab1b0c3b4d9957009ca77a3e92b4a79e5eb4f27f897b3951aa0be0a0ff10d"
+  },
+  "runtimeBytecodeSha256": {
+    "originals": "89aef17760a15e881db406c879989768a56520efad653d002ff22c8d570ab88c",
+    "_note": "Originals is the per-collection launch template. The deployed instance predates contractURI (added for new launches); its runtime is pinned by hash instead of matched to the current template artifact. Registry and marketplace still match current artifacts."
   }
 }
