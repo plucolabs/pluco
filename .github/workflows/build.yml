@@ -2,8 +2,7 @@ name: Build check
 
 on:
   push:
-    branches:
-[main]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -104,7 +103,7 @@ jobs:
                   fi
                 fi
               done < <(grep -oE 'src="[^"]+\.js[^"]*"' "$trade_html" | cut -d '"' -f 2)
-          fi
+            fi
             if [ "$found_trading_gate" -eq 1 ]; then break; fi
             sleep 10
           done
