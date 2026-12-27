@@ -63,7 +63,7 @@ export function WalletButtons({ className = "" }: { className?: string }) {
       "privy",
       <Mail size={18} aria-hidden="true" />,
       "Continue with email",
-      privySub("One-time code · wallet created for you, synced across devices"),
+      privySub("One-time code · wallet created for you"),
       emailWallet !== "ready",
     )}
     {row(
