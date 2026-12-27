@@ -16,23 +16,23 @@ export const metadata: Metadata = {
     "PLUCO is where independent creators launch a collection, mint up to 200 pieces and earn royalties on every resale — onchain, on Base.",
 };
 
+const marqueeItems = [
+  "Launch a collection",
+  "Mint up to 200 pieces",
+  "Royalties on every resale",
+  "Built on Base mainnet",
+  "No listing fees",
+  "A wallet included",
+  "Your contract, your name",
+];
+
 export default function HomePage() {
   return (
-        <main>
-          <Hero />
-          <Marquee
-            items={[
-              "Launch a collection",
-              "Mint up to 200 pieces",
-              "Royalties on every resale",
-              "Built on Base mainnet",
-              "No listing fees",
-              "A wallet included",
-              "Your contract, your name",
-            ]}
-          />
+    <main>
+      <Hero />
+      <Marquee items={marqueeItems} />
 
-          <section className="border-b border-line">
+      <section className="border-b border-line">
         <div className="wrap py-12 sm:py-16">
           <div className="mx-auto max-w-[640px] text-center">
             <p className="eyebrow">Onchain, right now</p>
