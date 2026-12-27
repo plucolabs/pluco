@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Wallet, ChevronDown, LogOut, ExternalLink, AlertTriangle } from "lucide-react";
-import { useWallet, shortAddress } from "./wallet-provider";
-import { WalletButtons } from "./wallet-buttons";
-import { WalletAvatar } from "./wallet-avatar";
+import { useWallet, shortAddress } from "@/components/account/wallet-provider";
+import { WalletButtons } from "@/components/account/wallet-buttons";
+import { WalletAvatar } from "@/components/account/wallet-avatar";
 import { loadWallet } from "@/lib/wallet/embedded-wallet";
 import { cn } from "@/lib/cn";
 

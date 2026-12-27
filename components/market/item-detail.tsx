@@ -11,15 +11,15 @@ import { ethLabel, formatEth, shortAddress } from "@/lib/market/format";
 import { traitShare } from "@/lib/market/rarity";
 import { ActivityEvent, MarketItem } from "@/lib/market/types";
 import { readMarketActivity } from "@/lib/market/activity";
-import { OwnershipHistory } from "./ownership-history";
-import { ActivityTable } from "./activity-table";
-import { PriceSpark } from "./price-chart";
-import { useWallet } from "@/components/wallet-provider";
+import { OwnershipHistory } from "@/components/market/ownership-history";
+import { ActivityTable } from "@/components/market/activity-table";
+import { PriceSpark } from "@/components/market/price-chart";
+import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { basescanAddress } from "@/lib/onchain";
-import { ArtworkUnavailable } from "./generative-tile";
-import { ListingManager } from "./listing-manager";
-import { OfferPanel } from "./offer-panel";
+import { ArtworkUnavailable } from "@/components/market/generative-tile";
+import { ListingManager } from "@/components/market/listing-manager";
+import { OfferPanel } from "@/components/market/offer-panel";
 
 const marketInterface = new Interface(["function buy(uint256 listingId)"]);
 

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { PageHero } from "@/components/page-hero";
-import { Button } from "@/components/button";
-import { LiveListings } from "@/components/live-listings";
+import { PageHero } from "@/components/layout/page-hero";
+import { Button } from "@/components/ui/button";
+import { LiveListings } from "@/components/marketing/live-listings";
 
 export const metadata: Metadata = { title: "Marketplace" };
 

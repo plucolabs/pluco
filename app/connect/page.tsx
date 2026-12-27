@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { PageHero } from "@/components/page-hero";
-import { Button } from "@/components/button";
-import { AuthPanel } from "@/components/auth-panel";
-import { WalletHub } from "@/components/wallet-hub";
+import { PageHero } from "@/components/layout/page-hero";
+import { Button } from "@/components/ui/button";
+import { AuthPanel } from "@/components/account/auth-panel";
+import { WalletHub } from "@/components/account/wallet-hub";
 
 export const metadata: Metadata = { title: "Wallets and funding" };
 

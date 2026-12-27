@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BrowserProvider, Contract, Interface, JsonRpcProvider, keccak256, toUtf8Bytes } from "ethers";
-import { useWallet } from "@/components/wallet-provider";
+import { useWallet } from "@/components/account/wallet-provider";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 import { BASE_RPC_URL } from "@/lib/rpc";
 

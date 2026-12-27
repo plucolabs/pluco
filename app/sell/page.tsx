@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { BrowserProvider, Contract, parseEther } from "ethers";
-import { PageHero } from "@/components/page-hero";
-import { Button } from "@/components/button";
-import { useWallet } from "@/components/wallet-provider";
+import { PageHero } from "@/components/layout/page-hero";
+import { Button } from "@/components/ui/button";
+import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, isTokenId, loadChainConfig } from "@/lib/chain-config";
 
 const ERC721 = ["function ownerOf(uint256 tokenId) view returns(address)", "function approve(address to,uint256 tokenId)"];

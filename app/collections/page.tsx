@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { PageHero } from "@/components/page-hero";
-import { LiveCollections } from "@/components/live-collections";
+import { PageHero } from "@/components/layout/page-hero";
+import { LiveCollections } from "@/components/marketing/live-collections";
 
 export const metadata: Metadata = { title: "Collections" };
 

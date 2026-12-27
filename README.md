@@ -9,6 +9,22 @@ Digital art marketplace on Base. Creators launch collections and mint artwork; c
 
 [pluco.pages.dev](https://pluco.pages.dev)
 
+## Project layout
+
+- `app/`: Next.js App Router pages, one folder per route (static export to `out/`).
+- `components/layout/`: navbar, footer, logo, page hero, mobile bottom nav.
+- `components/marketing/`: landing page sections (hero, marquee, creator pitch, showcase, live listings, protocol stats).
+- `components/market/`: explore, item, collection, activity, profile and rankings views.
+- `components/account/`: wallet provider, wallet button/hub/panel, embedded wallet, account gate and auth panel.
+- `components/ui/`: shared primitives (button, art, token icon, charts, creator studio, uploader, reveal/motion).
+- `lib/`: chain config, Supabase, RPC, market data and wallet helpers.
+- `public/`: static brand, artwork, token and config assets.
+- `contracts/`: Solidity sources, Foundry tests and deploy scripts.
+- `supabase/`: SQL migrations and the manual storage setup script.
+- `auth/`: self-hosted auth realm (optional).
+- `tests/`: Node test suite for the shared libraries.
+- `docs/`: engineering and hosting documentation.
+
 ## Contracts (Base mainnet)
 
 | Contract | Address |

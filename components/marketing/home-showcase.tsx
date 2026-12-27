@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { cn } from "@/lib/cn";
-import { ItemCard } from "./market/item-card";
+import { ItemCard } from "../market/item-card";
 
 /** Home collection of currently indexed marketplace listings. */
 export function HomeShowcase({

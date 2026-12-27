@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
 import { ArrowLeft, Loader2 } from "lucide-react";
-import { Logo } from "./logo";
+import { Logo } from "../layout/logo";
 import { supabaseBrowser } from "@/lib/supabase";
 
 type Mode = "signin" | "signup";

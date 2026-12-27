@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrowserProvider, Contract, formatUnits, parseUnits, ZeroAddress, type Eip1193Provider } from "ethers";
 import { ArrowDownUp, AlertTriangle, Check, ChevronDown, ExternalLink, LoaderCircle, RefreshCw, Search, Wallet } from "lucide-react";
-import { useWallet } from "@/components/wallet-provider";
+import { useWallet } from "@/components/account/wallet-provider";
 
 const API = "https://li.quest/v1";
 const BASE = 8453;

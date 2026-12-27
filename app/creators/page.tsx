@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { PageHero } from "@/components/page-hero";
+import { PageHero } from "@/components/layout/page-hero";
 import {
   CreatorCta,
   CreatorFaq,
   CreatorFeatures,
   CreatorSteps,
-} from "@/components/creator-pitch";
+} from "@/components/marketing/creator-pitch";
 
 export const metadata: Metadata = {
   title: "Creators",

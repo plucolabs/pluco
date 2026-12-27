@@ -16,8 +16,8 @@ import { unlockEmbedded } from "@/lib/wallet/embedded-provider";
 import { readEthBalance, readToken, sendEth, sendToken, type TokenBalance } from "@/lib/wallet/assets";
 import { quoteBest, swap, WETH_BASE, type Quote } from "@/lib/wallet/swap";
 import { readEthUsd, tokenUsdValue } from "@/lib/wallet/portfolio";
-import { TokenIcon } from "@/components/token-icon";
-import { PortfolioChart } from "@/components/portfolio-chart";
+import { TokenIcon } from "@/components/ui/token-icon";
+import { PortfolioChart } from "@/components/ui/portfolio-chart";
 import { loadHistory, recordValue, type ValuePoint } from "@/lib/wallet/history";
 
 const TRADING_ENABLED = process.env.NEXT_PUBLIC_TRADING_ENABLED === "true";

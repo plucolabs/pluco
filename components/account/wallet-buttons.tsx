@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRight, Loader2, Wallet } from "lucide-react";
-import { useWallet } from "./wallet-provider";
+import { useWallet } from "@/components/account/wallet-provider";
 
 export function WalletButtons({ className = "" }: { className?: string }) {
   const { options, connect, connecting } = useWallet();

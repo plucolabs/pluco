@@ -1,4 +1,4 @@
-import { AppBottomNav } from "@/components/app-bottom-nav";
+import { AppBottomNav } from "@/components/layout/app-bottom-nav";
 
 export const metadata = { title: "Home" };
 

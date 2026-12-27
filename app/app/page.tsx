@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Compass, Users, Wallet } from "lucide-react";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { formatEth } from "@/lib/market/format";
-import { EthIcon } from "@/components/eth-icon";
+import { EthIcon } from "@/components/ui/eth-icon";
 
 export default function AppHome() {
   const { catalog } = useCatalog();

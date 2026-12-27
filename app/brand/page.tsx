@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { PageHero } from "@/components/page-hero";
-import { Reveal } from "@/components/reveal";
+import { PageHero } from "@/components/layout/page-hero";
+import { Reveal } from "@/components/ui/reveal";
 
 export const metadata: Metadata = { title: "Brand" };
 

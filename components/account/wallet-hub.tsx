@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ArrowDownToLine, Copy, ExternalLink, Loader2, RefreshCw, Wallet } from "lucide-react";
-import { WalletButtons } from "@/components/wallet-buttons";
-import { useWallet } from "@/components/wallet-provider";
+import { WalletButtons } from "@/components/account/wallet-buttons";
+import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth, loadChainConfig } from "@/lib/chain-config";
 
 export function WalletHub() {

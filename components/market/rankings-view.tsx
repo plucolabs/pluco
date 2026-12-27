@@ -7,7 +7,7 @@ import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth } from "@/lib/market/format";
 import { CollectionSummary } from "@/lib/market/types";
 import { cn } from "@/lib/cn";
-import { EthIcon } from "@/components/eth-icon";
+import { EthIcon } from "@/components/ui/eth-icon";
 
 type SortField = "floor" | "change" | "volume" | "topOffer" | "listed" | "items" | "owners" | "name";
 

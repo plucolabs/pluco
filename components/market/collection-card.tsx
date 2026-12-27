@@ -5,8 +5,8 @@ import { BadgeCheck } from "lucide-react";
 import { CollectionSummary } from "@/lib/market/types";
 import { compact, formatEth } from "@/lib/market/format";
 import { cn } from "@/lib/cn";
-import { EthIcon } from "@/components/eth-icon";
-import { PriceSpark } from "./price-chart";
+import { EthIcon } from "@/components/ui/eth-icon";
+import { PriceSpark } from "@/components/market/price-chart";
 
 export function ChangeBadge({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined) return <span className="num text-[12px] text-faint">—</span>;

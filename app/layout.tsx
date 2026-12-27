@@ -2,11 +2,11 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import "./glass.css";
-import { Navbar } from "@/components/navbar";
-import { SiteFooter } from "@/components/site-footer";
-import { MotionProvider } from "@/components/motion-provider";
-import { WalletProvider } from "@/components/wallet-provider";
-import { AccountGate } from "@/components/account-gate";
+import { Navbar } from "@/components/layout/navbar";
+import { SiteFooter } from "@/components/layout/site-footer";
+import { MotionProvider } from "@/components/ui/motion-provider";
+import { WalletProvider } from "@/components/account/wallet-provider";
+import { AccountGate } from "@/components/account/account-gate";
 import { asset } from "@/lib/asset";
 
 const body = localFont({

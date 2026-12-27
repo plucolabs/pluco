@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { PageHero } from "@/components/page-hero";
-import { Button } from "@/components/button";
+import { PageHero } from "@/components/layout/page-hero";
+import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = { title: "Contact" };
 

@@ -1,5 +1,5 @@
-import { WalletPanel } from "@/components/wallet-panel";
-import { EmbeddedWalletSetup } from "@/components/embedded-wallet-setup";
+import { WalletPanel } from "@/components/account/wallet-panel";
+import { EmbeddedWalletSetup } from "@/components/account/embedded-wallet-setup";
 
 export const metadata = { title: "Wallet" };
 

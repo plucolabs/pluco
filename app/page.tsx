@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
-import { Hero } from "@/components/hero";
-import { Marquee } from "@/components/marquee";
+import { Hero } from "@/components/marketing/hero";
+import { Marquee } from "@/components/marketing/marquee";
 import {
   CreatorCta,
   CreatorFaq,
   CreatorFeatures,
   CreatorSteps,
-} from "@/components/creator-pitch";
-import { ProtocolStats } from "@/components/protocol-stats";
-import { LiveCollections } from "@/components/live-collections";
-import { HomeShowcase } from "@/components/home-showcase";
+} from "@/components/marketing/creator-pitch";
+import { ProtocolStats } from "@/components/marketing/protocol-stats";
+import { LiveCollections } from "@/components/marketing/live-collections";
+import { HomeShowcase } from "@/components/marketing/home-showcase";
 
 export const metadata: Metadata = {
   description:

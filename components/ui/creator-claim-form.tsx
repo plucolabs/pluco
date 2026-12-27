@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { BrowserProvider, Contract, isAddress, keccak256, toUtf8Bytes, ZeroHash } from "ethers";
 import { ExternalLink, Loader2 } from "lucide-react";
-import { useWallet } from "@/components/wallet-provider";
+import { useWallet } from "@/components/account/wallet-provider";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 import { mismatchEvidence, resolveEvidenceUri, validateClaimDraft } from "@/lib/claim-validation";
 

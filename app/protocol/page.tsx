@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { PageHero } from "@/components/page-hero";
-import { ProtocolStats } from "@/components/protocol-stats";
-import { Button } from "@/components/button";
+import { PageHero } from "@/components/layout/page-hero";
+import { ProtocolStats } from "@/components/marketing/protocol-stats";
+import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = { title: "How it works" };
 

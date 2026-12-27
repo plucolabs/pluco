@@ -6,7 +6,7 @@ import Link from "next/link";
 import { BrowserProvider, Contract, Interface, parseEther } from "ethers";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { ChainListing, readListings, shortAddress } from "@/lib/onchain";
-import { useWallet } from "@/components/wallet-provider";
+import { useWallet } from "@/components/account/wallet-provider";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 
 const marketInterface = new Interface([

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { BrowserProvider, Contract, formatEther, JsonRpcProvider } from "ethers";
-import { useWallet } from "@/components/wallet-provider";
+import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { BASE_RPC_URL } from "@/lib/rpc";
 import { shortAddress } from "@/lib/onchain";

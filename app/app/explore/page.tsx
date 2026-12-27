@@ -5,8 +5,8 @@ import Link from "next/link";
 import { Search } from "lucide-react";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { formatEth } from "@/lib/market/format";
-import { EthIcon } from "@/components/eth-icon";
-import { TokenMarketList } from "@/components/token-market-list";
+import { EthIcon } from "@/components/ui/eth-icon";
+import { TokenMarketList } from "@/components/ui/token-market-list";
 
 type Row = { id: string; name: string; image: string; priceEth: number | null; changePct?: number };
 

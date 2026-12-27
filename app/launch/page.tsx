@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import { Interface, type InterfaceAbi } from "ethers";
 import Link from "next/link";
-import { PageHero } from "@/components/page-hero";
-import { useWallet } from "@/components/wallet-provider";
-import { WalletButtons } from "@/components/wallet-buttons";
+import { PageHero } from "@/components/layout/page-hero";
+import { useWallet } from "@/components/account/wallet-provider";
+import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isAddress, loadChainConfig, networkFor, parseEth } from "@/lib/chain-config";
 
 type Artifact = { abi: InterfaceAbi; bytecode: string };

@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Interface, type InterfaceAbi } from "ethers";
 import Link from "next/link";
-import { PageHero } from "@/components/page-hero";
-import { ArtworkUploader } from "@/components/artwork-uploader";
-import { WalletButtons } from "@/components/wallet-buttons";
-import { useWallet } from "@/components/wallet-provider";
+import { PageHero } from "@/components/layout/page-hero";
+import { ArtworkUploader } from "@/components/ui/artwork-uploader";
+import { WalletButtons } from "@/components/account/wallet-buttons";
+import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth, loadChainConfig, networkFor, short, type ChainConfig } from "@/lib/chain-config";
 import { verifyPublicTokenMetadata } from "@/lib/metadata-validation";
 import { verifyMintReceipt } from "@/lib/mint-receipt";

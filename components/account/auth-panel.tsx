@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, ExternalLink, LogOut } from "lucide-react";
-import { useWallet, shortAddress } from "./wallet-provider";
-import { WalletButtons } from "./wallet-buttons";
+import { useWallet, shortAddress } from "@/components/account/wallet-provider";
+import { WalletButtons } from "@/components/account/wallet-buttons";
 export function AuthPanel() {
   const { account, chainId, error, onBase, activeName, disconnect, switchToBase } = useWallet();
 

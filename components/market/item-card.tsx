@@ -5,8 +5,8 @@ import { Plus, Check } from "lucide-react";
 import { ethLabel, formatEth } from "@/lib/market/format";
 import { MarketItem } from "@/lib/market/types";
 import { cn } from "@/lib/cn";
-import { EthIcon } from "@/components/eth-icon";
-import { ArtworkUnavailable } from "./generative-tile";
+import { EthIcon } from "@/components/ui/eth-icon";
+import { ArtworkUnavailable } from "@/components/market/generative-tile";
 
 const ACCENTS = [
   "from-neutral-400/40 via-neutral-200 to-ink",

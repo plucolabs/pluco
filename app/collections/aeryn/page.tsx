@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Image from "next/image";
-import { PageHero } from "@/components/page-hero";
-import { Button } from "@/components/button";
-import { Reveal } from "@/components/reveal";
+import { PageHero } from "@/components/layout/page-hero";
+import { Button } from "@/components/ui/button";
+import { Reveal } from "@/components/ui/reveal";
 import { asset } from "@/lib/asset";
 
 export const metadata: Metadata = {

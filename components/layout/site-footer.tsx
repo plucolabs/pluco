@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { Footer } from "./footer";
+import { Footer } from "@/components/layout/footer";
 
 /** The site footer; the app pages do not show it. */
 export function SiteFooter() {

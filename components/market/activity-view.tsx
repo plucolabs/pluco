@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { ActivityTable } from "./activity-table";
-import { Segmented } from "./toolbar";
+import { ActivityTable } from "@/components/market/activity-table";
+import { Segmented } from "@/components/market/toolbar";
 import { readMarketActivity, MarketActivityPage } from "@/lib/market/activity";
 import { explainRpcError } from "@/lib/rpc";
 import { ActivityEvent } from "@/lib/market/types";

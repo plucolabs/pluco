@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { BrowserProvider, Contract, parseEther } from "ethers";
 import { Loader2, Pencil, X } from "lucide-react";
-import { useWallet } from "@/components/wallet-provider";
+import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 
 const ABI = [

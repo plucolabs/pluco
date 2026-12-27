@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { TokenIcon } from "@/components/token-icon";
+import { TokenIcon } from "@/components/ui/token-icon";
 
 type Token = { symbol: string; name: string; id: string; address?: string };
 

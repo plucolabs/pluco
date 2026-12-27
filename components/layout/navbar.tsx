@@ -14,11 +14,11 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { Logo } from "./logo";
-import { WalletButton } from "./wallet-button";
-import { WalletAvatar } from "./wallet-avatar";
+import { Logo } from "@/components/layout/logo";
+import { WalletButton } from "../account/wallet-button";
+import { WalletAvatar } from "../account/wallet-avatar";
 import { loadWallet } from "@/lib/wallet/embedded-wallet";
-import { useWallet } from "./wallet-provider";
+import { useWallet } from "../account/wallet-provider";
 
 const primary = [
   ["Explore", "/explore"],
