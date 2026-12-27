@@ -18,7 +18,7 @@ export default function ConnectPage() {
         <div>
           <div className="border-t border-line">
             {[
-              ["Continue with email, Google, Apple or passkey", "Sign-up creates your wallet automatically. The same wallet syncs across your devices, like OpenSea."],
+              ["Continue with email, Google or passkey", "Sign-up creates your wallet automatically. The same wallet syncs across your devices, like OpenSea."],
               ["Or connect a wallet app", "Coinbase Wallet and MetaMask connect directly; WalletConnect pairs Bitget, Trust, Rainbow and other wallet apps."],
               ["Import safely", "If you have a recovery phrase or private key, import it inside your wallet app. PLUCO never receives or stores it."],
               ["Fund with ETH", "Send ETH on Base to your wallet address, or use the Buy feature inside your wallet app."],
