@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { BaseTokenMarket } from "@/components/ui/base-token-market";
+import { BaseTokenMarket } from "@/components/market/base-token-market";
 
 export const metadata: Metadata = {
   title: "Token market",

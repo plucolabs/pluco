@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { CreatorStudio } from "@/components/ui/creator-studio";
+import { CreatorStudio } from "@/components/creator/creator-studio";
 
 export const metadata: Metadata = {
   title: "Creator Studio",

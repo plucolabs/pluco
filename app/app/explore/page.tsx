@@ -6,7 +6,7 @@ import { Search } from "lucide-react";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { formatEth } from "@/lib/market/format";
 import { EthIcon } from "@/components/ui/eth-icon";
-import { TokenMarketList } from "@/components/ui/token-market-list";
+import { TokenMarketList } from "@/components/market/token-market-list";
 
 type Row = { id: string; name: string; image: string; priceEth: number | null; changePct?: number };
 

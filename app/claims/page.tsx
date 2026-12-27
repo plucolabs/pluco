@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { PageHero } from "@/components/layout/page-hero";
-import { CreatorClaimForm } from "@/components/ui/creator-claim-form";
-import { CreatorClaimHistory } from "@/components/ui/creator-claim-history";
+import { CreatorClaimForm } from "@/components/creator/creator-claim-form";
+import { CreatorClaimHistory } from "@/components/creator/creator-claim-history";
 
 export const metadata: Metadata = {
   title: "Creator claims",
