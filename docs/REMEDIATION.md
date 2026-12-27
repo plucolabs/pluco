@@ -19,7 +19,7 @@ The refreshed lockfiles are committed on `main`. The dependency refresh workflow
 - Application: `npm ci`, `npm audit --audit-level=low`, `npm test`, `npm run lint`, `npm run typecheck`, and `npm run build`.
 - Contract tooling: `npm --prefix contracts ci`, `npm --prefix contracts audit --audit-level=low`, and `npm --prefix contracts run compile`.
 - Contracts: Foundry compilation and tests, deployment-verifier syntax and runtime-verifier tests, then public Base RPC verification against the deployment manifest.
-- Deployment: repeat the application gates before publishing GitHub Pages, then smoke-test the published homepage, JavaScript and CSS assets, and Supabase Auth health/configuration.
+- Deployment: repeat the application gates before deploying to Cloudflare Workers (see `hosting.md`), then smoke-test the published homepage, JavaScript and CSS assets, and Supabase Auth health/configuration.
 
 ## Latest successful evidence
 
@@ -27,7 +27,7 @@ All of the following runs completed successfully on `main` revision `4469f1cfb62
 
 - [Dependency lockfile refresh](https://github.com/vectolith/pluco/actions/runs/51561845045) — both dependency audits, tests, lint, TypeScript, Next.js build and Solidity artifact compilation.
 - [Application build check](https://github.com/vectolith/pluco/actions/runs/51562063339) — dependency audit, tests, lint, TypeScript and production build.
-- [GitHub Pages deployment](https://github.com/vectolith/pluco/actions/runs/51562066819) — all pre-deployment gates, publication and deployment smoke test.
+- Historical GitHub Pages deployment run 51562066819 — all pre-deployment gates, publication and deployment smoke test, from before the move to Cloudflare Workers.
 - [Contract verification](https://github.com/vectolith/pluco/actions/runs/51562070187) — contract dependency audit, Solidity compilation and Foundry tests, verifier checks and public Base deployment/runtime verification.
 
 ## Remaining release limitations

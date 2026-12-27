@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { readMarketActivity } from "./activity";
 import {
   activityStatsByCollection,
-  EMPTY_ACTIVITY_STATS,
   type CollectionActivityStats,
 } from "./collection-stats";
 
@@ -54,10 +53,15 @@ export function useActivityStats(): ActivityStatsState {
   return state;
 }
 
+/**
+ * Stats for one collection, or null when unknown. A collection absent from
+ * the activity read is unknown (no sale was read for it in the window), not
+ * a measured zero, so callers render a dash rather than 0.
+ */
 export function statsFor(
   state: ActivityStatsState,
   collectionKey: string
 ): CollectionActivityStats | null {
   if (!state.available) return null;
-  return state.byCollection.get(collectionKey.toLowerCase()) ?? EMPTY_ACTIVITY_STATS;
+  return state.byCollection.get(collectionKey.toLowerCase()) ?? null;
 }

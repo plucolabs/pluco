@@ -52,7 +52,7 @@ Verification evidence for the code revision `5f70f9a918f0e7e6cb26c6f1e3ac44432d3
 - Foundry: 154 passed, 0 failed, 0 skipped.
 - Application audit, tests, lint, typecheck and production build: passed.
 - Contract verification and public Base deployment/runtime checks: passed.
-- GitHub Pages publication and smoke test: passed.
+- Publication and smoke test passed at the time (the site has since moved from GitHub Pages to Cloudflare Workers; see `../hosting.md`).
 
 This is an internal engineering correction and regression test, not an independent audit. The V2 contracts remain undeployed and are not authorized for production use. Ownership interfaces are external dependencies: collections that renounce ownership or stop returning a valid `owner()` response cannot exercise controller-only registry functions; the registry owner can still force-delist them.
 

@@ -5,15 +5,27 @@ import { Download } from "lucide-react";
 import { Circuitry } from "@/components/ui/circuitry";
 import { asset } from "@/lib/asset";
 
-export const metadata: Metadata = { title: "Brand" };
+export const metadata: Metadata = {
+  title: "Brand",
+  description:
+    "The PLUCO identity: wordmark, alien glyph circuitry, black-and-white palette and type system, with downloadable assets.",
+  alternates: { canonical: "/brand/" },
+  openGraph: {
+    title: "Brand | PLUCO",
+    description: "The PLUCO wordmark, palette and type system.",
+    url: "/brand/",
+  },
+};
 
+// The actual design tokens from app/globals.css — keep these in step.
 const swatches = [
-  { name: "Obsidian", value: "#050505" },
-  { name: "Charcoal", value: "#181818" },
-  { name: "Graphite", value: "#242424" },
-  { name: "White", value: "#FFFFFF" },
-  { name: "Ivory", value: "#F5F4F2" },
-  { name: "Mist", value: "#A6A6A6" },
+  { name: "Ink", value: "#050505" },
+  { name: "Surface", value: "#0B0B0C" },
+  { name: "Surface 2", value: "#141416" },
+  { name: "Paper", value: "#F5F5F3" },
+  { name: "Body", value: "#D0D0CE" },
+  { name: "Mute", value: "#B8B8B5" },
+  { name: "Faint", value: "#8F8F8D" },
 ];
 
 export default function BrandPage() {
@@ -22,7 +34,7 @@ export default function BrandPage() {
       <PageHero
         eyebrow="Brand"
         title="Identity, restrained."
-        body="The PLUCO wordmark, alien glyph circuitry, palette and type system. Downloadable assets live under /public/brand."
+        body="The PLUCO wordmark, alien glyph circuitry, palette and type system — black and white only, dark by design."
       />
       <section className="px-5 sm:px-6 pb-24">
         <div className="mx-auto grid max-w-7xl gap-5 lg:grid-cols-[1.2fr_.8fr]">
@@ -51,15 +63,15 @@ export default function BrandPage() {
           <div className="rounded-none border border-line bg-[#111] p-8">
             <p className="text-xs uppercase tracking-[.2em] text-paper">Typography</p>
             <p className="mt-8 text-5xl font-semibold">Space Grotesk</p>
-            <p className="mt-2 text-sm text-body">Headings, tight tracking (-.045em).</p>
+            <p className="mt-2 text-sm text-body">Headings, tight tracking (-0.035em).</p>
             <p className="mt-10 text-3xl">Inter</p>
             <p className="mt-2 text-sm text-body">Body, interface and UI labels.</p>
           </div>
           <div className="rounded-none border border-line bg-[#111] p-8">
             <p className="text-xs uppercase tracking-[.2em] text-paper">Asset</p>
-            <p className="mt-8 text-xl font-semibold">pluco-wordmark-white.png</p>
+            <p className="mt-8 text-xl font-semibold">Official wordmark</p>
             <p className="mt-3 text-sm leading-6 text-body">
-              Official wordmark: /public/brand/pluco-wordmark-white.png (white on transparent) and /public/brand/pluco-wordmark-black.png (black on transparent). The alien glyph circuitry identity layer is /public/brand/alien-glyph-circuitry.webp — straight traces, spread with blended opacity, black and white only.
+              White on transparent for dark surfaces, black on transparent for light ones — download the PNG below. The alien glyph circuitry identity layer runs behind it: straight traces, spread with blended opacity, black and white only.
             </p>
             <a href={asset("/brand/pluco-wordmark-white.png")} download className="focus-ring mt-8 inline-block rounded-full border border-paper/20 bg-paper/[.06] px-6 py-3 text-sm font-semibold hover:border-paper/40">
               <span className="inline-flex items-center gap-2"><Download size={14} aria-hidden="true" /> Download PNG</span>

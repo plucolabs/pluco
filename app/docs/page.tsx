@@ -1,4 +1,18 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+
+export const metadata: Metadata = {
+  title: "Docs and help",
+  description:
+    "PLUCO help centre: getting started, collecting, creating and selling artwork, wallets and payments, ownership and safety on Base.",
+  alternates: { canonical: "/docs/" },
+  openGraph: {
+    title: "Docs and help | PLUCO",
+    description:
+      "Guides for discovering, collecting, creating and selling artwork on PLUCO.",
+    url: "/docs/",
+  },
+};
 import { ArrowUpRight, BookOpen, CircleHelp, Compass, Gem, Plus, ShieldCheck, Wallet } from "lucide-react";
 
 const guides = [

@@ -3,7 +3,7 @@ import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
 import { WalletHub } from "@/components/account/wallet-hub";
 
-export const metadata: Metadata = { title: "Wallets and funding" };
+export const metadata: Metadata = { title: "Log in, sign up and wallet" };
 
 export default function ConnectPage() {
   return (

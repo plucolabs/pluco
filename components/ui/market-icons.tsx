@@ -4,8 +4,11 @@
  * One mapping per concept, so a sale, a floor price or a category looks the
  * same everywhere it appears: activity kinds, stat labels and category chips
  * all resolve through here instead of each view picking its own glyph.
- * Decorative icons are aria-hidden; the verified badge is the one icon that
- * carries meaning on its own, so it exposes a label.
+ * Decorative icons are aria-hidden; the registered badge is the one icon that
+ * carries meaning on its own, so it exposes a label. It means only that the
+ * collection is registry-active onchain — never that artwork, identity or
+ * provenance was verified — and callers render it only when the data they
+ * hold actually says so; where registry status is unknown, no badge.
  */
 
 import {
@@ -117,8 +120,10 @@ export const STAT_ICONS = {
 } as const;
 
 /**
- * Registered/verified mark. Rendered as an image with a label because the
- * badge itself is the information; the glyph inside stays decorative.
+ * Registered-collection mark. Rendered as an image with a label because the
+ * badge itself is the information; the glyph inside stays decorative. The
+ * label is always a registry claim ("Registered collection"), never a
+ * verification claim.
  */
 export function VerifiedBadge({
   label = "Registered collection",
@@ -135,6 +140,9 @@ export function VerifiedBadge({
     </span>
   );
 }
+
+/** Preferred name; VerifiedBadge is kept for existing imports. */
+export const RegisteredBadge = VerifiedBadge;
 
 /** Empty state: icon, optional heading, explanation and any actions. */
 export function EmptyState({

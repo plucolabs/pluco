@@ -8,7 +8,7 @@ import { ExternalLink } from "lucide-react";
 
 export const metadata: Metadata = {
   title: "AERYN GEM MT",
-  description: "AERYN GEM MT — graded-card artwork issued on Base.",
+  description: "AERYN GEM MT — archived showcase of four graded-card pieces issued on Base; current listings live on OpenSea.",
 };
 
 const CONTRACT = "0xb51639e0489cbd7d5dfb60c552db3ba6ce6e6992";
@@ -20,32 +20,24 @@ const pieces = [
     title: "Aeryn #001/200 — Obsidian Black",
     side: "Trainer front",
     image: "/aeryn/1.jpg",
-    price: "$0.94",
-    held: true,
   },
   {
     id: 2,
     title: "Aeryn #002/200 — Pure White",
     side: "Trainer front",
     image: "/aeryn/2.jpg",
-    price: "$0.94",
-    held: true,
   },
   {
     id: 3,
     title: "Aeryn #003/200 — Obsidian Black",
     side: "Trainer back",
     image: "/aeryn/3.jpg",
-    price: "$0.94",
-    held: true,
   },
   {
     id: 5,
     title: "Aeryn #005/200 — Pure White",
     side: "Trainer back",
     image: "/aeryn/5.jpg",
-    price: "$0.94",
-    held: true,
   },
 ];
 
@@ -53,16 +45,16 @@ export default function AerynPage() {
   return (
     <main>
       <PageHero
-        eyebrow="Live on Base"
+        eyebrow="Archived showcase · Base"
         title="AERYN GEM MT"
-        body="Graded-card artwork issued on Base. Five pieces exist today, each a single slab with its own grade and print side. Trade happens on OpenSea."
+        body="Graded-card artwork issued on Base. Four pieces are shown here — #001, #002, #003 and #005; #004 is not part of this showcase. This page is a static archive, not a live listing: current availability and prices are on OpenSea."
       />
 
       <section className="px-5 sm:px-6 pb-16">
         <div className="mx-auto grid max-w-7xl gap-px border border-line bg-paper/[.06] sm:grid-cols-3">
           {[
-            ["Pieces", "5"],
-            ["Edition", "#/200"],
+            ["Pieces shown", "4"],
+            ["Edition numbering", "#/200"],
             ["Chain", "Base"],
           ].map(([k, v]) => (
             <div key={k} className="bg-surface px-6 py-6">
@@ -76,7 +68,7 @@ export default function AerynPage() {
       <section className="px-5 sm:px-6 pb-20">
         <div className="mx-auto max-w-[1132px]">
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
-            <h2 className="text-sm uppercase tracking-[.25em] text-body">Pieces</h2>
+            <h2 className="text-sm uppercase tracking-[.25em] text-body">Four pieces shown</h2>
             <a
               href={COLLECTION}
               target="_blank"
@@ -108,7 +100,7 @@ export default function AerynPage() {
                   <div className="border-t border-line px-4 py-4">
                     <p className="text-[10px] uppercase tracking-[.2em] text-faint">{p.side}</p>
                     <p className="mt-2 text-sm leading-5 text-paper">{p.title}</p>
-                    <p className="mt-3 text-xs text-body">Listed {p.price}</p>
+                    <p className="mt-3 text-xs text-body">Archived showcase — see OpenSea for current price and availability</p>
                   </div>
                 </a>
               </Reveal>
@@ -124,7 +116,8 @@ export default function AerynPage() {
             <p className="mt-4 text-sm leading-6 text-body">
               Each token is one card. Nothing is fractional, nothing is duplicated, and no piece is
               minted twice. Copies carrying the same face differ by grade and print side, which is
-              what the four listed pieces are.
+              what the four pieces shown here are. No price is quoted on this page because any
+              earlier listing price would be stale; OpenSea carries the live state.
             </p>
           </div>
           <dl className="grid gap-4 text-sm">
@@ -134,7 +127,7 @@ export default function AerynPage() {
             </div>
             <div className="flex justify-between gap-6 border-b border-line pb-4">
               <dt className="text-faint">Creator</dt>
-              <dd>Unverified</dd>
+              <dd>Not stated on this page</dd>
             </div>
             <div className="flex justify-between gap-6 border-b border-line pb-4">
               <dt className="text-faint">Contract</dt>
@@ -143,7 +136,7 @@ export default function AerynPage() {
               </dd>
             </div>
             <div className="flex justify-between gap-6 border-b border-line pb-4">
-              <dt className="text-faint">Marketplace</dt>
+              <dt className="text-faint">Live marketplace</dt>
               <dd>OpenSea</dd>
             </div>
             <div className="flex justify-between gap-6">

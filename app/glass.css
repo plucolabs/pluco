@@ -61,9 +61,10 @@ form[role="search"] button {
   padding: 0 !important;
 }
 
+/* 44px minimum touch target, desktop and mobile alike. */
 .btn,
 .btn-secondary {
-  min-height: 2.45rem;
+  min-height: 44px;
 }
 
 /* The dotted grid reads clearly on black. */
@@ -119,7 +120,7 @@ form[role="search"] button {
 
   .btn,
   .btn-secondary {
-    min-height: 2.2rem;
+    min-height: 44px;
     font-size: 13px;
   }
 }

@@ -8,17 +8,20 @@ import { EmptyState } from "@/components/ui/market-icons";
 import { ActiveChips, FilterRail } from "@/components/market/filter-rail";
 import { CollectionCard } from "@/components/market/collection-card";
 import { ItemGrid } from "@/components/market/item-card";
-import { Segmented, Toolbar } from "@/components/market/toolbar";
+import { Toolbar } from "@/components/market/toolbar";
 import { SweepTray } from "@/components/market/sweep-tray";
 import { applyFilters, defaultFilters, priceExtent, traitFacets } from "@/lib/market/filters";
 import { compact, formatEth } from "@/lib/market/format";
-import { FilterState, StatusFilter } from "@/lib/market/types";
+import { FilterState } from "@/lib/market/types";
 import { useCatalog } from "@/lib/market/use-catalog";
+import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
+import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
 
 const PAGE_SIZE = 36;
 
 export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
   const { loading, catalog, error } = useCatalog();
+  const activityStats = useActivityStats();
   const searchParams = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
   const [filters, setFilters] = useState<FilterState>({ ...defaultFilters(), query: initialQuery || urlQuery });
@@ -71,21 +74,27 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
 
   const filtered = useMemo(() => applyFilters(items, filters), [items, filters]);
   const extent = useMemo(() => priceExtent(filtered), [filtered]);
-  const selected = useMemo(() => filtered.filter((item) => basket.includes(item.id)), [filtered, basket]);
+  // Basket holds every selected item, even ones the current filters hide.
+  const selected = useMemo(() => items.filter((item) => basket.includes(item.id)), [items, basket]);
 
   function toggleBasket(id: string) {
     setBasket((current) => (current.includes(id) ? current.filter((value) => value !== id) : [...current, id]));
   }
 
       const listedCount = items.filter((item) => item.priceEth !== null).length;
-      const chainCount = catalog?.chainItems ?? 0;
+      const registeredCount = catalog?.registeredCollections ?? null;
       const trending = useMemo(
         () =>
           [...collections]
-            .filter((collection) => collection.floorEth !== null)
-            .sort((a, b) => (b.volumeEth ?? 0) - (a.volumeEth ?? 0) || (b.listedCount ?? 0) - (a.listedCount ?? 0))
+            .filter((collection) => collection.listedCount > 0)
+            .sort((a, b) => {
+              const volumeA = statsFor(activityStats, a.key)?.volumeEth ?? a.volumeEth ?? null;
+              const volumeB = statsFor(activityStats, b.key)?.volumeEth ?? b.volumeEth ?? null;
+              const byVolume = volumeA === null && volumeB === null ? 0 : volumeA === null ? 1 : volumeB === null ? -1 : volumeB - volumeA;
+              return byVolume || b.listedCount - a.listedCount || a.name.localeCompare(b.name);
+            })
             .slice(0, 6),
-        [collections]
+        [collections, activityStats]
       );
 
   if (loading) {
@@ -100,10 +109,10 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
     <div className="market-enter pb-20">
           <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {[
-              { label: "Listed now", value: compact(listedCount), icon: ListChecks },
-              { label: "Lowest ask", value: extent ? formatEth(extent.min) + " ETH" : "—", icon: Tag },
-              { label: "Collections", value: compact(collections.length), icon: Layers },
-              { label: "On Base", value: compact(chainCount) + " items", icon: Landmark },
+              { label: "Listed in scan", value: compact(listedCount), icon: ListChecks },
+              { label: "Lowest ask in scan", value: extent ? formatEth(extent.min) + " ETH" : "—", icon: Tag },
+              { label: "Collections in catalog", value: compact(collections.length), icon: Layers },
+              { label: "Registered collections", value: registeredCount === null ? "—" : compact(registeredCount), icon: Landmark },
             ].map(({ label, value, icon: Icon }) => (
               <div key={label} className="rounded-xl border border-line bg-surface px-3 py-2.5">
                 <p className="flex items-center gap-1.5 text-[11px] text-faint"><Icon size={14} aria-hidden="true" />{label}</p>
@@ -111,12 +120,14 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
               </div>
             ))}
           </div>
+          <p className="-mt-3 mb-5 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE}</p>
 
           {trending.length ? (
             <section className="mb-6">
               <div className="mb-2.5 flex items-end justify-between gap-4">
                     <div>
                       <h2 className="flex items-center gap-2 text-[18px] sm:text-[20px]"><Flame size={18} aria-hidden="true" className="text-mute" />Trending collections</h2>
+                      <p className="mt-1 text-[11px] leading-5 text-faint">Ranked by sale volume in the recent activity window, then listed count. {ACTIVITY_STATS_NOTE}</p>
                     </div>
                     <Link href="/rankings" className="link-underline inline-flex items-center gap-1.5 text-[12px] text-mute hover:text-paper"><Trophy size={14} aria-hidden="true" />All rankings</Link>
                   </div>
@@ -135,20 +146,22 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
         </p>
       ) : null}
 
-      <div className="mb-4">
-        <Segmented<StatusFilter>
-          label="Listing status"
-          value={filters.status}
-          onChange={(status) => setFilters({ ...filters, status })}
-          options={[
-            { key: "all", label: "All", count: items.length, icon: LayoutGrid },
-            { key: "buy-now", label: "Buy now", count: items.filter((item) => item.priceEth !== null).length, icon: ShoppingBag },
-          ]}
-        />
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {/* The catalog holds listed items only, so "All" and "Buy now" would be
+            the same set; one honest label instead of two identical tabs. */}
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-paper px-3.5 py-1.5 text-[12px] font-semibold text-ink">
+          <ShoppingBag size={14} aria-hidden="true" /> Listed
+          <span className="num font-normal opacity-70">{items.length}</span>
+        </span>
+        <span className="text-[11.5px] text-faint">Listed items only — unlisted tokens are not in this catalog.</span>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[208px_minmax(0,1fr)]">
         <div className={railOpen ? "block" : "hidden lg:block"}>
+          <p className="mb-3 text-[11px] leading-5 text-faint">
+            Trait filters pool traits across listed collections, showing the top 8 values per trait.
+            Rarity rank is among listed items in the same collection, not the whole supply.
+          </p>
           <FilterRail
             filters={filters}
             onChange={setFilters}
@@ -180,7 +193,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
                   <p className="eyebrow mt-4">Live marketplace</p>
               <h2 className="mt-3 text-[20px]">No active listings on Base yet.</h2>
               <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-mute">PLUCO only shows listings read from the deployed marketplace contract. No sample tokens, prices or seller wallets are substituted.</p>
-              <div className="mt-5 flex flex-wrap gap-3"><Link href="/collections" className="btn btn-secondary text-[12px]"><LayoutGrid size={14} aria-hidden="true" />Browse registered collections</Link><Link href="/mint" className="btn text-[12px]"><Sparkles size={14} aria-hidden="true" />Mint a piece</Link></div>
+              <div className="mt-5 flex flex-wrap gap-3"><Link href="/collections" className="btn btn-secondary text-[12px]"><LayoutGrid size={14} aria-hidden="true" />Browse collections</Link><Link href="/mint" className="btn text-[12px]"><Sparkles size={14} aria-hidden="true" />Mint a piece</Link></div>
             </EmptyState>
           ) : filtered.length === 0 ? (
                 <EmptyState icon={SearchX} className="mt-6 items-start rounded-2xl border border-line bg-surface p-10 text-left">
@@ -207,7 +220,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
 
           <p className="mt-6 flex items-center gap-2 text-[11px] leading-5 text-faint">
             <Info size={14} aria-hidden="true" className="shrink-0" />
-            Only active listings and registered collections read from Base are shown. Historical sales and offers are not fabricated.
+            Only active listings read from Base are shown; a listing does not by itself prove registry status. Historical sales and offers are not fabricated. {CATALOG_SCAN_NOTE}
             <Link href="/collections" className="link-underline inline-flex shrink-0 items-center gap-1 text-mute"><LayoutGrid size={14} aria-hidden="true" />Collections</Link>
           </p>
         </div>

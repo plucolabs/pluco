@@ -91,12 +91,17 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const generation = useRef(0);
   const restoreAttempts = useRef(new Set<InjectedProvider>());
   const walletConnectProjectId = useRef("");
+  const [privyReady, setPrivyReady] = useState(false);
   const privyControls = useRef<PrivyControls | null>(null);
+  const privyTimeout = useRef<number | null>(null);
   const privySession = useRef<PrivySession | null>(null);
   const pendingPrivy = useRef(false);
   const intentionalDisconnect = useRef(false);
   const selectedRef = useRef<SelectedWallet | null>(null);
   useEffect(() => { selectedRef.current = selected; }, [selected]);
+  useEffect(() => () => {
+    if (privyTimeout.current !== null) window.clearTimeout(privyTimeout.current);
+  }, []);
 
   // Public config: WalletConnect project id + Privy App ID (both public).
   useEffect(() => {
@@ -111,7 +116,16 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     return () => { live = false; };
   }, []);
 
+  const clearPrivyTimeout = useCallback(() => {
+    if (privyTimeout.current !== null) {
+      window.clearTimeout(privyTimeout.current);
+      privyTimeout.current = null;
+    }
+  }, []);
+
   const selectSession = useCallback((wallet: SelectedWallet, address: string, chain: number) => {
+    clearPrivyTimeout();
+    pendingPrivy.current = false;
     setSelected(wallet);
     setAccount(address);
     setChainId(chain);
@@ -119,7 +133,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     clearLegacySession();
     setConnecting(false);
     setError(null);
-  }, []);
+  }, [clearPrivyTimeout]);
 
   // Restore a direct SDK session (Coinbase / MetaMask / WalletConnect) without prompting.
   useEffect(() => {
@@ -210,6 +224,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     generation.current++;
     intentionalDisconnect.current = true;
     pendingPrivy.current = false;
+    clearPrivyTimeout();
     storeWallet(null);
     clearLegacySession();
     const current = selectedRef.current;
@@ -225,7 +240,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setChainId(null);
     setConnecting(false);
     setError(null);
-  }, []);
+  }, [clearPrivyTimeout]);
 
   // Provider events for the selected wallet, whichever SDK supplied it.
   useEffect(() => {
@@ -260,6 +275,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   const onPrivyControls = useCallback((controls: PrivyControls | null) => {
     privyControls.current = controls;
+    setPrivyReady(Boolean(controls?.ready));
   }, []);
 
   const onPrivySession = useCallback((session: PrivySession | null) => {
@@ -286,9 +302,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const onPrivyLoginError = useCallback((message: string) => {
     if (!pendingPrivy.current) return;
     pendingPrivy.current = false;
+    clearPrivyTimeout();
     setConnecting(false);
     setError(message);
-  }, []);
+  }, [clearPrivyTimeout]);
 
   const connect = useCallback(async (id?: string) => {
     const target = id ?? (privyAppId ? "privy" : "walletconnect");
@@ -316,6 +333,20 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       pendingPrivy.current = true;
       setConnecting(true);
       setError(null);
+      clearPrivyTimeout();
+      // A login that produces no wallet within 20s must not leave the UI
+      // stuck on "Connecting…": clear the pending state so the user can
+      // retry. If they did finish signing in after this fires, tapping
+      // Continue again picks up the existing Privy session above.
+      privyTimeout.current = window.setTimeout(() => {
+        privyTimeout.current = null;
+        if (!pendingPrivy.current) return;
+        pendingPrivy.current = false;
+        setConnecting(false);
+        setError(
+          "Sign-in is taking too long and no wallet arrived. If you finished signing in, tap Continue again; otherwise retry or connect a wallet app below.",
+        );
+      }, 20000);
       privyControls.current.login(method);
       return;
     }
@@ -373,7 +404,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     } finally {
       if (generation.current === currentGeneration) setConnecting(false);
     }
-  }, [options, privyAppId, selectSession]);
+  }, [options, privyAppId, selectSession, clearPrivyTimeout]);
 
   const switchChain = useCallback(async (target: number) => {
     if (target !== BASE_CHAIN_ID) throw new Error("Only Base mainnet is supported.");
@@ -393,7 +424,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, [selected]);
 
   const switchToBase = useCallback(() => switchChain(BASE_CHAIN_ID), [switchChain]);
-  const emailWallet: EmailWalletStatus = privyAppId === null ? "loading" : privyAppId ? "ready" : "setup";
+  // "ready" only once Privy itself reports ready; before that the buttons
+  // honestly say sign-in is still loading instead of failing on tap.
+  const emailWallet: EmailWalletStatus =
+    privyAppId === null ? "loading" : !privyAppId ? "setup" : privyReady ? "ready" : "loading";
   const value = useMemo<WalletState>(() => ({
     account,
     provider: selected?.provider ?? null,

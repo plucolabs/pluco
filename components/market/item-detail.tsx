@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { BrowserProvider, Contract, Interface } from "ethers";
+import { BrowserProvider, Contract, Interface, formatEther } from "ethers";
 import { Activity, ArrowLeft, ArrowUpRight, ChartLine, Check, CheckCheck, ChevronRight, Compass, Copy, ExternalLink, Gem, Hash, Info, Landmark, Layers, Loader2, ScrollText, SearchX, Share2, Shapes, ShoppingBag, Tag, TriangleAlert, Users, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
@@ -17,7 +17,9 @@ import { ActivityTable } from "@/components/market/activity-table";
 import { PriceSpark } from "@/components/market/price-chart";
 import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
-import { basescanAddress } from "@/lib/onchain";
+import { basescanAddress, readMarketFee } from "@/lib/onchain";
+import { getBaseProvider } from "@/lib/rpc";
+import { ACTIVITY_WINDOW_LABEL, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { ListingManager } from "@/components/market/listing-manager";
 import { OfferPanel } from "@/components/market/offer-panel";
@@ -40,7 +42,7 @@ function TraitGrid({ item, siblings }: { item: MarketItem; siblings: MarketItem[
               <div key={trait.type + trait.value} className="rounded-xl border border-line bg-surface px-4 py-3 transition hover:border-accent/50">
             <p className="text-[10px] uppercase tracking-[.16em] text-faint">{trait.type}</p>
             <p className="mt-1 truncate text-[13px] text-paper">{trait.value}</p>
-            <p className="num mt-0.5 flex items-center gap-1 text-[11px] text-mute"><Users size={14} aria-hidden="true" className="text-faint" />{share === null ? "—" : share.toFixed(1) + "% have this"}</p>
+            <p className="num mt-0.5 flex items-center gap-1 text-[11px] text-mute"><Users size={14} aria-hidden="true" className="text-faint" />{share === null ? "—" : share.toFixed(1) + "% of listed in this collection"}</p>
           </div>
         );
       })}
@@ -51,7 +53,7 @@ function TraitGrid({ item, siblings }: { item: MarketItem; siblings: MarketItem[
 export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   const params = useSearchParams();
   const id = (idProp || params.get("id") || "").trim();
-  const { loading, catalog, error } = useCatalog();
+  const { loading, catalog, error, reload } = useCatalog();
   const { account, provider, switchChain } = useWallet();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -88,7 +90,11 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       );
   const [events, setEvents] = useState<ActivityEvent[]>([]);
   const [activityError, setActivityError] = useState("");
+  const [activityNonce, setActivityNonce] = useState(0);
+  const [activityLoadedKey, setActivityLoadedKey] = useState("");
   const itemId = item?.id;
+  const activityKey = itemId ? itemId + ":" + activityNonce : "";
+  const activityLoading = Boolean(itemId) && activityLoadedKey !== activityKey;
 
   useEffect(() => {
     if (!itemId) return;
@@ -101,9 +107,41 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       if (!live) return;
       setEvents([]);
       setActivityError(cause instanceof Error ? cause.message : "Recent onchain activity is unavailable.");
+    }).finally(() => {
+      if (live) setActivityLoadedKey(activityKey);
     });
     return () => { live = false; };
-  }, [itemId]);
+  }, [itemId, activityNonce, activityKey]);
+
+  // Price breakdown from live contract reads: marketplace feeBps on the
+  // listing's own marketplace, and EIP-2981 royaltyInfo for this token.
+  // Unknowns stay null and render as dashes, never estimates.
+  const [breakdown, setBreakdown] = useState<{ forId: string; feeBps: number | null; royaltyWei: string | null } | null>(null);
+  const priceWeiForBreakdown = item?.priceWei ?? null;
+  const listingMarketplace = item?.listingMarketplace ?? null;
+  const collectionKeyForBreakdown = item?.collectionKey ?? null;
+  const tokenIdForBreakdown = item?.tokenId ?? null;
+  useEffect(() => {
+    if (!itemId || !priceWeiForBreakdown || !collectionKeyForBreakdown || tokenIdForBreakdown === null) return;
+    let live = true;
+    const provider = getBaseProvider();
+    const feePromise = listingMarketplace
+      ? new Contract(listingMarketplace, ["function feeBps() view returns (uint96)"], provider).feeBps()
+          .then((bps: bigint) => Number(bps))
+          .catch(() => null)
+      : readMarketFee().then((percent) => (percent === null ? null : Math.round(percent * 100))).catch(() => null);
+    const royaltyPromise = new Contract(
+      collectionKeyForBreakdown,
+      ["function royaltyInfo(uint256 tokenId, uint256 salePrice) view returns (address receiver, uint256 amount)"],
+      provider
+    ).royaltyInfo(tokenIdForBreakdown, BigInt(priceWeiForBreakdown))
+      .then((row: [string, bigint]) => (row[0] === "0x0000000000000000000000000000000000000000" ? "0" : BigInt(row[1]).toString()))
+      .catch(() => null);
+    void Promise.all([feePromise, royaltyPromise]).then(([feeBps, royaltyWei]) => {
+      if (live) setBreakdown({ forId: itemId, feeBps, royaltyWei });
+    });
+    return () => { live = false; };
+  }, [itemId, priceWeiForBreakdown, listingMarketplace, collectionKeyForBreakdown, tokenIdForBreakdown]);
 
   // Navigating to another item clears purchase feedback during render, which
   // avoids a state-resetting effect.
@@ -115,8 +153,11 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
     setPurchaseComplete(false);
   }
 
+  const isOwnListing = Boolean(item?.seller && account && item.seller.toLowerCase() === account.toLowerCase());
+
   async function buy() {
     if (!item || item.listingId === null || item.priceWei === null) return;
+    if (isOwnListing) { setNotice("You listed this item, so you cannot buy it from yourself."); return; }
     if (!provider || !account) { setNotice("Connect a wallet to buy this piece."); return; }
     setBusy(true);
     setNotice("");
@@ -148,6 +189,10 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       if (!receipt || receipt.status !== 1) throw new Error("Purchase transaction was not confirmed successfully.");
       setPurchaseComplete(true);
       setNotice("Purchase confirmed.");
+      // Re-read catalog + activity so the sold listing and sale event
+      // replace the pre-purchase state instead of lingering.
+      reload();
+      setActivityNonce((value) => value + 1);
     } catch (err) {
       const code = (err as { code?: number }).code;
       setNotice(code === 4001 ? "Transaction cancelled in wallet." : err instanceof Error ? err.message : "Transaction failed.");
@@ -199,7 +244,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
           <div className="mt-8">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-[15px] font-medium"><Shapes size={16} aria-hidden="true" className="text-mute" />Traits</h2>
-              {item.rarityRank !== null ? <p className="num inline-flex items-center gap-1.5 text-[11.5px] text-faint"><Gem size={14} aria-hidden="true" />Rarity rank {item.rarityRank} of {siblings.length}</p> : null}
+              {item.rarityRank !== null ? <p className="num inline-flex items-center gap-1.5 text-[11.5px] text-faint"><Gem size={14} aria-hidden="true" />Rarity rank {item.rarityRank} of {siblings.length} listed in this collection</p> : null}
             </div>
             <div className="mt-3"><TraitGrid item={item} siblings={siblings} /></div>
           </div>
@@ -208,8 +253,16 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
 
           <div className="mt-8">
             <h2 className="flex items-center gap-2 text-[15px] font-medium"><Activity size={16} aria-hidden="true" className="text-mute" />Recent activity</h2>
+            <p className="mt-1 text-[11px] leading-5 text-faint">Marketplace events for this token in the {ACTIVITY_WINDOW_LABEL}. Older events are in the full activity feed.</p>
             <div className="mt-3">
-              {activityError ? <p role="alert" className="mb-3 flex items-center gap-2 text-xs text-mute"><TriangleAlert size={14} aria-hidden="true" />{activityError}</p> : null}<ActivityTable events={events} empty="No recent onchain events for this token. See the full activity feed for older records." />
+              {activityLoading ? (
+                <p role="status" className="flex items-center gap-2 border border-line bg-surface px-4 py-6 text-[12.5px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" />Reading recent activity from Base…</p>
+              ) : (
+                <>
+                  {activityError ? <p role="alert" className="mb-3 flex items-center gap-2 text-xs text-mute"><TriangleAlert size={14} aria-hidden="true" />{activityError}</p> : null}
+                  <ActivityTable events={events} empty="No marketplace events for this token in the recent activity window. See the full activity feed for older records." />
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -226,7 +279,26 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
               <div className="mt-5 rounded-2xl border border-line bg-surface p-5">
                 <p className="flex items-center gap-1.5 text-[11px] text-faint"><Tag size={14} aria-hidden="true" />Current price</p>
                 <p className="num mt-1 text-[30px] font-semibold text-paper">{item.priceEth === null ? "Not listed" : formatEth(item.priceEth) + " ETH"}</p>
-            {item.seller ? <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-faint"><Wallet size={14} aria-hidden="true" />seller {shortAddress(item.seller)}</p> : null}
+            {item.seller ? <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-faint"><Wallet size={14} aria-hidden="true" />seller {shortAddress(item.seller)}{isOwnListing ? <span className="font-sans text-mute">(you)</span> : null}</p> : null}
+            {item.priceWei ? (() => {
+              const priceWei = BigInt(item.priceWei);
+              const current = breakdown && breakdown.forId === item.id ? breakdown : null;
+              const feeWei = current && current.feeBps !== null ? (priceWei * BigInt(current.feeBps)) / 10000n : null;
+              const royaltyRaw = current && current.royaltyWei !== null ? BigInt(current.royaltyWei) : null;
+              const royaltyWei = royaltyRaw !== null && feeWei !== null && royaltyRaw > priceWei - feeWei ? priceWei - feeWei : royaltyRaw;
+              const sellerWei = feeWei !== null && royaltyWei !== null ? priceWei - feeWei - royaltyWei : null;
+              const eth = (wei: bigint | null) => wei === null ? "—" : formatEth(Number(formatEther(wei))) + " ETH";
+              const pct = (wei: bigint | null) => wei === null || priceWei === 0n ? "" : " (" + (Number((wei * 10000n) / priceWei) / 100).toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "%)";
+              return (
+                <dl className="mt-4 space-y-1.5 border-t border-line pt-3 text-[12px]" aria-label="Price breakdown">
+                  <div className="flex justify-between gap-3"><dt className="text-faint">Price</dt><dd className="num text-paper">{eth(priceWei)}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-faint">Marketplace fee{current && current.feeBps !== null ? " (" + (current.feeBps / 100) + "%)" : ""}</dt><dd className="num text-body">{current ? eth(feeWei) : "Reading…"}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-faint">Creator royalty{pct(royaltyWei)}</dt><dd className="num text-body">{current ? eth(royaltyWei) : "Reading…"}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-faint">Seller receives</dt><dd className="num text-paper">{current ? eth(sellerWei) : "Reading…"}</dd></div>
+                  <p className="pt-1 text-[11px] leading-5 text-faint">Fee and royalty are read from the contracts at display time and deducted from the price. Gas is paid separately by the buyer and is not included.</p>
+                </dl>
+              );
+            })() : null}
 
             <div className="mt-4 flex flex-col gap-2">
               {item.priceEth === null ? (
@@ -240,14 +312,24 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   <span>This token has no active marketplace listing and cannot be purchased here.</span>
                 </p>
               ) : (
-                <button type="button" onClick={() => void buy()} disabled={busy || purchaseComplete} className="btn justify-center text-[12.5px] disabled:opacity-50">
-                  {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now</>}
+                <button type="button" onClick={() => void buy()} disabled={busy || purchaseComplete || isOwnListing} className="btn justify-center text-[12.5px] disabled:opacity-50">
+                  {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : isOwnListing ? <><Wallet size={14} aria-hidden="true" />You listed this item</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now</>}
                 </button>
               )}
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => { void navigator.clipboard?.writeText(item.id); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+                  onClick={() => {
+                    void (async () => {
+                      try {
+                        await navigator.clipboard.writeText(item.id);
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1500);
+                      } catch {
+                        setNotice("Copy failed — your browser blocked clipboard access.");
+                      }
+                    })();
+                  }}
                   className="btn-secondary flex flex-1 items-center justify-center gap-1.5 text-[11.5px]"
                 >
                   {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />} {copied ? "Copied" : "Copy id"}
@@ -257,13 +339,21 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   aria-label="Share this item"
                   onClick={() => {
                     const url = window.location.href;
-                    if (navigator.share) {
-                      void navigator.share({ title: item.name, url }).catch(() => undefined);
-                    } else {
-                      void navigator.clipboard?.writeText(url);
-                      setShared(true);
-                      setTimeout(() => setShared(false), 1500);
-                    }
+                    void (async () => {
+                      try {
+                        if (navigator.share) {
+                          await navigator.share({ title: item.name, url });
+                        } else {
+                          await navigator.clipboard.writeText(url);
+                          setShared(true);
+                          setTimeout(() => setShared(false), 1500);
+                        }
+                      } catch (cause) {
+                        if ((cause as { name?: string })?.name !== "AbortError") {
+                          setNotice("Share failed — copy the address bar link instead.");
+                        }
+                      }
+                    })();
                   }}
                   className="btn-secondary flex flex-1 items-center justify-center gap-1.5 text-[11.5px]"
                 >
@@ -306,7 +396,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
               { label: "Token ID", value: String(item.tokenId), icon: Hash },
               { label: "Chain", value: "Base (8453)", icon: Landmark },
               { label: "Standard", value: "ERC-721", icon: Layers },
-              { label: "Collection floor", value: collection?.floorEth != null ? ethLabel(collection.floorEth) : "—", icon: Tag },
+              { label: "Collection floor (scan)", value: collection?.floorEth != null ? ethLabel(collection.floorEth) : "—", icon: Tag },
             ].map(({ label, value, icon: Icon }) => (
               <div key={label} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                 <dt className="flex items-center gap-1.5 text-faint"><Icon size={14} aria-hidden="true" />{label}</dt>
@@ -315,6 +405,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
             ))}
           </dl>
 
+          <p className="mt-3 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE}</p>
           <div className="mt-4 flex items-center justify-between text-[11.5px] text-faint">
             <span className="inline-flex items-center gap-1.5"><Layers size={14} aria-hidden="true" />Collection</span>
             {collection?.address ? (

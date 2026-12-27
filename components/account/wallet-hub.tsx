@@ -1,17 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDownToLine, Copy, ExternalLink, Loader2, LogOut, RefreshCw, TriangleAlert, Wallet } from "lucide-react";
+import { ArrowDownToLine, Copy, ExternalLink, LogOut, RefreshCw, TriangleAlert, Wallet } from "lucide-react";
 import { BaseIcon } from "@/components/ui/brand-icons";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth } from "@/lib/chain-config";
 
 export function WalletHub() {
-  const { account, provider, onBase, connecting, options, error, connect, switchToBase, disconnect } = useWallet();
+  const { account, provider, onBase, connecting, options, error, switchToBase, disconnect } = useWallet();
   const [balance, setBalance] = useState<string | null>(null);
   const [balanceError, setBalanceError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const refreshBalance = useCallback(async () => {
     if (!account || !provider) {
@@ -19,24 +20,31 @@ export function WalletHub() {
       return;
     }
     setBalanceError(null);
+    setRefreshing(true);
     try {
       const raw = await provider.request({ method: "eth_getBalance", params: [account, "latest"] });
       if (typeof raw !== "string" || !/^0x[0-9a-f]+$/i.test(raw)) throw new Error("The wallet returned an invalid balance.");
       setBalance(formatEth(BigInt(raw)));
     } catch (cause) {
+      setBalance(null);
       setBalanceError(cause instanceof Error ? cause.message : "Could not read the wallet balance.");
+    } finally {
+      setRefreshing(false);
     }
   }, [account, provider]);
 
-  useEffect(() => { queueMicrotask(() => void refreshBalance()); }, [refreshBalance]);
+  useEffect(() => {
+    queueMicrotask(() => {
+      setBalance(null);
+      void refreshBalance();
+    });
+  }, [refreshBalance]);
 
   async function openFunding() {
     // No hosted onramp: funding happens in the user's own wallet app or by
-    // sending ETH on Base to the connected address.
-    if (!account) {
-      await connect("privy");
-      return;
-    }
+    // sending ETH on Base to the connected address. Only offered once an
+    // account is connected — disconnected, WalletButtons above is the way in.
+    if (!account) return;
     await copyAddress();
     setNotice("Address copied. Send ETH on Base to it, or use the Buy feature inside your wallet app. PLUCO does not sell crypto.");
   }
@@ -56,10 +64,11 @@ export function WalletHub() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="eyebrow">Wallet</p>
-          <h2 className="mt-2 text-[24px]">Your wallet, your assets.</h2>
+          <h2 className="mt-2 text-[24px]">{account ? "Your wallet, your assets." : "Log in or sign up"}</h2>
           <p className="mt-2 max-w-[560px] text-[13px] leading-6 text-mute">
-            Connect a wallet you already own, then fund it with ETH on Base to purchase NFTs.
-            PLUCO never asks for your recovery phrase or private key.
+            {account
+              ? "Fund this wallet with ETH on Base to purchase NFTs. PLUCO never asks for your recovery phrase or private key."
+              : "Continue with email, Google or a passkey and a wallet is created for you, synced across devices — or connect a wallet app you already own. PLUCO never asks for your recovery phrase or private key."}
           </p>
         </div>
         {account ? (
@@ -86,10 +95,13 @@ export function WalletHub() {
             </div>
           </div>
           <div className="rounded-xl border border-line bg-ink p-4 sm:min-w-[190px]">
-            <p className="text-[11px] text-faint">Available balance</p>
-            <p className="num mt-2 text-[25px] text-paper">{balance === null ? "—" : Number(balance).toLocaleString("en-US", { maximumFractionDigits: 6 }) + " ETH"}</p>
-            <button type="button" onClick={() => void refreshBalance()} className="mt-3 inline-flex items-center gap-2 text-[12px] text-body hover:text-paper">
-              <RefreshCw size={12} /> Refresh
+            <p className="text-[11px] text-faint">{onBase ? "Balance on Base" : "Balance on wrong network (not Base)"}</p>
+            {/* formatEth output is exact — no Number() rounding that would hide tiny balances. */}
+            <p className="num mt-2 break-all text-[25px] leading-tight text-paper">
+              {refreshing && balance === null ? "…" : balance === null ? "— ETH" : balance + " ETH"}
+            </p>
+            <button type="button" onClick={() => void refreshBalance()} disabled={refreshing} className="mt-3 inline-flex items-center gap-2 text-[12px] text-body hover:text-paper disabled:opacity-60">
+              <RefreshCw size={12} aria-hidden="true" className={refreshing ? "animate-spin" : undefined} /> Refresh
             </button>
             {balanceError && <p role="alert" className="mt-2 text-[11px] text-gold">{balanceError}</p>}
           </div>
@@ -99,8 +111,8 @@ export function WalletHub() {
           <div className="flex items-center gap-3">
             <div className="grid h-10 w-10 place-items-center rounded-full bg-surface-2"><Wallet size={18} /></div>
             <div>
-              <p className="text-[14px] font-medium text-paper">Connect an existing wallet</p>
-              <p className="mt-1 text-[12px] text-mute">Continue with email and a wallet is created for you, or connect a wallet app you already use.</p>
+              <p className="text-[14px] font-medium text-paper">Log in or sign up</p>
+              <p className="mt-1 text-[12px] text-mute">Email, Google or passkey first — your wallet is created for you. Wallet apps are below.</p>
             </div>
           </div>
           <div className="mt-4">
@@ -110,24 +122,20 @@ export function WalletHub() {
         </div>
       )}
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
-        <button type="button" onClick={() => void openFunding()} disabled={connecting} className="btn h-12 w-full">
-          {connecting ? <Loader2 size={15} className="animate-spin" /> : <ArrowDownToLine size={15} />}
-          {account ? "Copy address to fund" : "Continue with email"}
-        </button>
-        {account && !onBase ? (
-          <button type="button" onClick={() => void switchToBase().catch(() => undefined)} className="btn-secondary h-12 w-full">
-            <TriangleAlert size={15} aria-hidden="true" /> Switch to Base
+      {account ? (
+        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          <button type="button" onClick={() => void openFunding()} disabled={connecting} className="btn h-12 w-full">
+            <ArrowDownToLine size={15} aria-hidden="true" />
+            Copy address to fund
           </button>
-        ) : account ? (
           <button type="button" onClick={disconnect} className="btn-secondary h-12 w-full"><LogOut size={15} aria-hidden="true" /> Disconnect wallet</button>
-        ) : (
-          <button type="button" onClick={() => void connect("walletconnect")} disabled={connecting} className="btn-secondary h-12 w-full">
-            {connecting ? <Loader2 size={15} className="animate-spin" /> : <Wallet size={15} />}
-            WalletConnect — other wallet apps
-          </button>
-        )}
-      </div>
+          {!onBase ? (
+            <button type="button" onClick={() => void switchToBase().catch(() => undefined)} className="btn-secondary h-12 w-full text-gold sm:col-span-2">
+              <TriangleAlert size={15} aria-hidden="true" /> Wrong network — switch to Base
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {account && error ? <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{error}</p> : null}
       {notice && <p role="status" className="mt-3 text-[12px] leading-5 text-mute">{notice}</p>}
       <div className="mt-5 border-t border-line pt-4">

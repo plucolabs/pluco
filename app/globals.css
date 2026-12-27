@@ -110,7 +110,7 @@ main { display: block; padding-top: 64px; }
 }
 .num { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .focus-ring:focus-visible,
-:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+:where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--paper);
   outline-offset: 3px;
 }

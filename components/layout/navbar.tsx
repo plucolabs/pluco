@@ -5,21 +5,24 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  AlertTriangle,
   BookOpen,
   Brush,
+  Check,
   CircleUser,
   Compass,
+  Copy,
   Gift,
   Info,
   LayoutGrid,
+  LogIn,
+  LogOut,
   Menu,
   Palette,
   Plus,
   ScrollText,
   Search,
   Settings,
-  Sparkles,
-  Star,
   Trophy,
   Wallet,
   X,
@@ -28,6 +31,7 @@ import { Logo } from "@/components/layout/logo";
 import { WalletButton } from "../account/wallet-button";
 import { WalletAvatar } from "../account/wallet-avatar";
 import { useWallet } from "../account/wallet-provider";
+import { supabaseBrowser } from "@/lib/supabase";
 
 const primary = [
   { label: "Explore", href: "/explore", icon: Compass },
@@ -44,12 +48,12 @@ const siteLinks = [
   { label: "Docs", href: "/docs", icon: BookOpen },
 ] as const;
 
+// Explore/Activity already live in the primary nav and mobile menu, so the
+// account drawer stays account-only, in this order.
 const accountLinks = [
   { label: "Profile", href: "/profile/view", icon: CircleUser },
   { label: "Creator Studio", href: "/studio", icon: Brush },
-  { label: "Wallets", href: "/app/wallet", icon: Wallet },
-  { label: "Explore", href: "/explore", icon: Star },
-  { label: "Activity", href: "/activity", icon: Activity },
+  { label: "Portfolio", href: "/app/wallet", icon: Wallet },
   { label: "Community", href: "/community", icon: Gift },
   { label: "Account", href: "/connect", icon: Settings },
 ];
@@ -58,7 +62,11 @@ export function Navbar() {
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const { account } = useWallet();
+  const { account, activeName, onBase, switchToBase, disconnect } = useWallet();
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [accountEmail, setAccountEmail] = useState<string | null>(null);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -68,6 +76,7 @@ export function Navbar() {
     event.preventDefault();
     const value = query.trim();
     setOpen(false);
+    setMenuOpen(false);
     router.push(value ? "/explore/?q=" + encodeURIComponent(value) : "/explore/");
   }
 
@@ -94,9 +103,54 @@ export function Navbar() {
         return () => document.removeEventListener("keydown", onKeyDown);
       }, [menuOpen]);
 
+      useEffect(() => {
+        const supabase = supabaseBrowser();
+        let live = true;
+        void supabase.auth.getSession()
+          .then(({ data }) => { if (live) setAccountEmail(data.session?.user.email ?? null); })
+          .catch(() => { if (live) setAccountEmail(null); });
+        const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+          if (live) setAccountEmail(session?.user.email ?? null);
+        });
+        return () => {
+          live = false;
+          sub.subscription.unsubscribe();
+        };
+      }, []);
+
+      async function copyAddress() {
+        if (!address) return;
+        setCopyFailed(false);
+        try {
+          await navigator.clipboard.writeText(address);
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 2000);
+        } catch {
+          setCopyFailed(true);
+        }
+      }
+
+      async function signOutAccount() {
+        setSignOutError(null);
+        try {
+          const { error } = await supabaseBrowser().auth.signOut();
+          if (error) {
+            setSignOutError(error.message);
+            return;
+          }
+          setAccountEmail(null);
+          setOpen(false);
+        } catch {
+          setSignOutError("Could not sign out. Check your connection and try again.");
+        }
+      }
+
       return (
         <>
-          <header className="fixed inset-x-0 top-0 z-50 border-b border-line bg-ink/95 backdrop-blur-xl">
+          {/* z-[90] lifts the whole header stacking context (including the
+              wallet panel inside it) above hero z-10 wrappers; the account
+              drawer below sits higher still at z-[110]. */}
+          <header className="fixed inset-x-0 top-0 z-[90] border-b border-line bg-ink/95 backdrop-blur-xl">
         <div className="wrap relative flex h-[64px] items-center gap-3 sm:gap-5">
           <div className="flex min-w-0 items-center">
             <Logo small />
@@ -151,13 +205,6 @@ export function Navbar() {
                 >
                   {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
                 </button>
-                <Link
-                  href="/app"
-                  className="glass focus-ring hidden h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold text-paper sm:inline-flex"
-                >
-                  <Sparkles size={14} aria-hidden="true" />
-                  Join
-                </Link>
             {address ? (
               <button
                 type="button"
@@ -177,7 +224,7 @@ export function Navbar() {
       </header>
 
           {menuOpen && (
-            <div className="fixed inset-x-0 top-[64px] z-40 border-b border-line bg-ink/95 px-6 pb-5 pt-2 backdrop-blur-xl lg:hidden">
+            <div className="fixed inset-x-0 top-[52px] z-[80] max-h-[calc(100dvh-52px)] overflow-y-auto overscroll-contain border-b border-line bg-ink/95 px-6 pb-5 pt-2 backdrop-blur-xl sm:top-[64px] sm:max-h-[calc(100dvh-64px)] lg:hidden">
               <form onSubmit={search} className="relative mb-3 md:hidden" role="search">
                 <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
                 <input data-bare value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search collections, items and creators" aria-label="Search collections, items and creators" className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-faint" />
@@ -207,20 +254,22 @@ export function Navbar() {
                     {label}
                   </Link>
                 ))}
-                <Link
-                  href="/app"
-                  onClick={() => setMenuOpen(false)}
-                  className="btn btn-light mt-3 h-11 text-[13px]"
-                >
-                  <Sparkles size={16} aria-hidden="true" />
-                  Join PLUCO
-                </Link>
+                {!address ? (
+                  <Link
+                    href="/connect"
+                    onClick={() => setMenuOpen(false)}
+                    className="focus-ring mt-3 flex h-11 items-center justify-center gap-2 rounded-full bg-paper text-[13px] font-semibold text-ink transition hover:bg-paper/85"
+                  >
+                    <LogIn size={15} aria-hidden="true" />
+                    Log in / Sign up
+                  </Link>
+                ) : null}
               </nav>
             </div>
           )}
 
           {open && (
-            <div className="fixed inset-0 z-[60]">
+            <div className="fixed inset-0 z-[110]">
           <button
             type="button"
             aria-label="Close account drawer"
@@ -229,16 +278,17 @@ export function Navbar() {
           />
           <aside
             aria-label="Account"
-            className="fixed bottom-0 right-0 top-0 z-[61] flex w-[min(100%,320px)] flex-col border-l border-line bg-surface px-6 py-6 shadow-2xl"
+            className="fixed bottom-0 right-0 top-0 z-[111] flex w-[min(100%,320px)] flex-col overflow-y-auto overscroll-contain border-l border-line bg-ink px-6 py-6 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <WalletAvatar address={address ?? ""} size={40} />
-                <div>
-                  <p className="text-[15px] font-semibold text-paper">pluco</p>
-                  <p className="mt-0.5 font-mono text-[11px] text-mute">
+                <div className="min-w-0">
+                  <p className="truncate text-[15px] font-semibold text-paper">{activeName || "Wallet"}</p>
+                  <p className="mt-0.5 truncate font-mono text-[11px] text-mute" title={address ?? undefined}>
                     {address ? address.slice(0, 6) + "…" + address.slice(-4) : "No wallet yet"}
                   </p>
+                  <p className="mt-0.5 text-[11px] text-faint">{address ? (onBase ? "Base" : "Wrong network") : ""}</p>
                 </div>
               </div>
               <button
@@ -251,19 +301,86 @@ export function Navbar() {
               </button>
             </div>
 
-            <nav className="mt-8 grid gap-1" aria-label="Account">
-              {accountLinks.map((item) => (
-                <Link
-                  key={item.label}
-                  href={item.href}
-                  onClick={() => setOpen(false)}
-                  className="flex items-center gap-3 rounded-xl px-2 py-3 text-[15px] text-paper transition hover:bg-paper/[.05]"
+            {address ? (
+              <div className="mt-5 min-w-0">
+                <p className="break-all font-mono text-[11px] leading-5 text-mute">{address}</p>
+                <button
+                  type="button"
+                  onClick={() => void copyAddress()}
+                  className="focus-ring mt-2 inline-flex h-9 items-center gap-2 rounded-full border border-line-strong px-3.5 text-[12px] font-medium text-paper transition hover:bg-paper/[.06]"
                 >
-                  <item.icon size={18} strokeWidth={1.6} aria-hidden="true" />
-                  {item.label}
-                </Link>
-              ))}
+                  {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  {copied ? "Copied" : "Copy address"}
+                </button>
+                {copyFailed ? (
+                  <p role="alert" className="mt-2 text-[11px] leading-5 text-gold">
+                    Copy is unavailable in this browser. Select the address above to copy it manually.
+                  </p>
+                ) : null}
+                {!onBase ? (
+                  <button
+                    type="button"
+                    onClick={() => void switchToBase().catch(() => undefined)}
+                    className="focus-ring mt-3 flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-3 text-left text-[14px] text-gold transition hover:bg-paper/[.05]"
+                  >
+                    <AlertTriangle size={17} aria-hidden="true" className="shrink-0" />
+                    Wrong network — switch to Base
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <nav className="mt-6 grid gap-1" aria-label="Account">
+              {accountLinks.map((item) => {
+                const active = pathname === item.href || pathname.startsWith(item.href + "/");
+                return (
+                  <Link
+                    key={item.label}
+                    href={item.href}
+                    onClick={() => setOpen(false)}
+                    aria-current={active ? "page" : undefined}
+                    className="flex min-w-0 items-center gap-3 rounded-xl px-2 py-3 text-[15px] text-paper transition hover:bg-paper/[.05]"
+                  >
+                    <item.icon size={18} strokeWidth={1.6} aria-hidden="true" className="shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
             </nav>
+
+            <div className="mt-auto border-t border-line pt-4">
+              {address ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    disconnect();
+                    setOpen(false);
+                  }}
+                  className="focus-ring flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-3 text-left text-[14px] text-body transition hover:bg-paper/[.05] hover:text-paper"
+                >
+                  <LogOut size={17} aria-hidden="true" className="shrink-0" />
+                  Disconnect wallet
+                </button>
+              ) : null}
+              {accountEmail ? (
+                <div className="mt-1 border-t border-line pt-3">
+                  <p className="truncate px-2 text-[11px] text-mute" title={accountEmail}>
+                    PLUCO account · {accountEmail}
+                  </p>
+                  {signOutError ? (
+                    <p role="alert" className="px-2 pt-1 text-[11px] leading-5 text-gold">{signOutError}</p>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => void signOutAccount()}
+                    className="focus-ring flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-3 text-left text-[14px] text-body transition hover:bg-paper/[.05] hover:text-paper"
+                  >
+                    <LogOut size={17} aria-hidden="true" className="shrink-0" />
+                    Sign out of PLUCO account
+                  </button>
+                </div>
+              ) : null}
+            </div>
           </aside>
         </div>
       )}

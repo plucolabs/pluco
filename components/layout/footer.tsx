@@ -1,41 +1,85 @@
+"use client";
+
 import Link from "next/link";
-import {
-  Activity,
-  BookOpen,
-  Compass,
-  LayoutGrid,
-  Plus,
-  Trophy,
-} from "lucide-react";
+import { usePathname } from "next/navigation";
 import { Circuitry } from "@/components/ui/circuitry";
 
-const LINKS = [
-  { label: "Explore", href: "/explore", icon: Compass },
-  { label: "Collections", href: "/collections", icon: LayoutGrid },
-  { label: "Rankings", href: "/rankings", icon: Trophy },
-  { label: "Activity", href: "/activity", icon: Activity },
-  { label: "Create", href: "/studio", icon: Plus },
-  { label: "Docs", href: "/docs", icon: BookOpen },
+const COLUMNS = [
+  {
+    heading: "Marketplace",
+    links: [
+      { label: "Explore", href: "/explore" },
+      { label: "Collections", href: "/collections" },
+      { label: "Rankings", href: "/rankings" },
+      { label: "Activity", href: "/activity" },
+    ],
+  },
+  {
+    heading: "Create",
+    links: [
+      { label: "Creator Studio", href: "/studio" },
+      { label: "Launch", href: "/launch" },
+      { label: "Mint", href: "/mint" },
+      { label: "Sell", href: "/sell" },
+    ],
+  },
+  {
+    heading: "Company",
+    links: [
+      { label: "About", href: "/about" },
+      { label: "Creators", href: "/creators" },
+      { label: "Protocol", href: "/protocol" },
+      { label: "Brand", href: "/brand" },
+    ],
+  },
+  {
+    heading: "Support",
+    links: [
+      { label: "Docs", href: "/docs" },
+      { label: "Contact", href: "/contact" },
+      { label: "Legal", href: "/legal" },
+      { label: "Community", href: "/community" },
+    ],
+  },
 ] as const;
 
 export function Footer() {
+  const pathname = usePathname();
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+
   return (
     <footer className="relative mt-auto overflow-hidden border-t border-line">
       <Circuitry variant="footer" />
-      <div className="wrap relative z-10 flex flex-col items-center justify-center gap-3 py-5 text-center text-[11px] text-faint">
-        <nav aria-label="Footer" className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-          {LINKS.map(({ label, href, icon: Icon }) => (
-            <Link
-              key={href}
-              href={href}
-              className="focus-ring inline-flex items-center gap-1.5 text-[12px] text-mute transition hover:text-paper"
-            >
-              <Icon size={14} aria-hidden="true" />
-              {label}
-            </Link>
+      <div className="wrap relative z-10 py-10 text-[11px] text-faint">
+        <nav aria-label="Footer" className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4">
+          {COLUMNS.map((column) => (
+            <div key={column.heading} className="min-w-0">
+              <h2 className="text-[10px] font-semibold uppercase tracking-[.22em] text-faint">
+                {column.heading}
+              </h2>
+              <ul className="mt-3 grid gap-2">
+                {column.links.map(({ label, href }) => {
+                  const active = path === href || path.startsWith(href + "/");
+                  return (
+                    <li key={href}>
+                      <Link
+                        href={href}
+                        aria-current={active ? "page" : undefined}
+                        className={
+                          "focus-ring inline-block rounded text-[12.5px] transition hover:text-paper " +
+                          (active ? "font-semibold text-paper" : "text-mute")
+                        }
+                      >
+                        {label}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           ))}
         </nav>
-        <div className="flex flex-col items-center justify-center gap-1 sm:flex-row sm:gap-3">
+        <div className="mt-10 flex flex-col items-center justify-center gap-1 border-t border-line pt-5 text-center sm:flex-row sm:gap-3">
           <span>© 2026 VECTOLITH</span>
           <span aria-hidden="true" className="hidden sm:inline">·</span>
           <span>Built for art and the people who collect it.</span>

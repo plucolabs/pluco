@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Interface, type InterfaceAbi } from "ethers";
 import Link from "next/link";
-import { ExternalLink, Loader2, Pause, Play, Plus, RefreshCw, Rocket } from "lucide-react";
+import { ExternalLink, Loader2, Pause, Play, Plus, RefreshCw, Rocket, TriangleAlert } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
-import { BASE_MAINNET, isAddress, loadChainConfig, networkFor, parseEth } from "@/lib/chain-config";
+import { BASE_MAINNET, isAddress, loadChainConfig, networkFor, parseEth, short } from "@/lib/chain-config";
 import {
   CollectionProfileFields,
   EMPTY_PROFILE_FORM,
@@ -21,16 +21,62 @@ const CATEGORIES = ["Digital Art", "Photography", "Music", "Gaming", "PFPs", "Ge
 type Artifact = { abi: InterfaceAbi; bytecode: string };
 
 const TREASURY_DEFAULT = "0xcaEC37D3AdcE9a141BF5d78895cb3074Fae77AD9";
-const REGISTRY_INTERFACE = new Interface(["function register(address collection, string name, string category, string metadataURI) returns (bool)"]);
+const REGISTRY_INTERFACE = new Interface([
+  "function register(address collection, string name, string category, string metadataURI) returns (bool)",
+  "function isRegistered(address collection) view returns (bool)",
+  "function isActive(address collection) view returns (bool)",
+]);
+const SALE_INTERFACE = new Interface(["function saleOpen() view returns (bool)"]);
+const PENDING_REGISTRATION_KEY = "pluco:pending-registration:v1";
+
+type PendingRegistration = {
+  address: string;
+  name: string;
+  category: string;
+  metadataURI: string;
+  owner: string;
+  deployTx: string;
+  createdAt: number;
+  summary: {
+    symbol: string;
+    supply: string;
+    price: string;
+    perWallet: string;
+    feeBps: string;
+    treasury: string;
+    royaltyReceiver: string;
+  };
+};
+
+function loadPendingRegistration(): PendingRegistration | null {
+  try {
+    const raw = window.localStorage.getItem(PENDING_REGISTRATION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingRegistration;
+    if (!parsed || !isAddress(parsed.address) || typeof parsed.name !== "string") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function storePendingRegistration(pending: PendingRegistration | null) {
+  try {
+    if (pending) window.localStorage.setItem(PENDING_REGISTRATION_KEY, JSON.stringify(pending));
+    else window.localStorage.removeItem(PENDING_REGISTRATION_KEY);
+  } catch {
+    // Storage blocked: the in-page recovery button still works this session.
+  }
+}
 
 export default function LaunchPage() {
-  const { account, provider, switchChain, error: walletError } = useWallet();
+  const { account, provider, switchChain, onBase, error: walletError } = useWallet();
   const [artifact, setArtifact] = useState<Artifact | null>(null);
   const [artifactError, setArtifactError] = useState("");
   const [artifactNonce, setArtifactNonce] = useState(0);
   const chainId = BASE_MAINNET;
-  const [name, setName] = useState("PLUCO Originals");
-  const [symbol, setSymbol] = useState("PLUCO");
+  const [name, setName] = useState("");
+  const [symbol, setSymbol] = useState("");
   const [supply, setSupply] = useState("100");
   const [price, setPrice] = useState("0.005");
   const [perWallet, setPerWallet] = useState("3");
@@ -41,13 +87,15 @@ export default function LaunchPage() {
   const [status, setStatus] = useState("");
   const [address, setAddress] = useState("");
   const [txHash, setTxHash] = useState("");
-  const [saleOpen, setSaleOpen] = useState(false);
+  const [saleOpen, setSaleOpen] = useState<boolean | null>(null);
   const [registryAddress, setRegistryAddress] = useState("");
   const [registrationHash, setRegistrationHash] = useState("");
   const [registrationComplete, setRegistrationComplete] = useState(false);
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [profile, setProfile] = useState<CollectionProfileForm>(EMPTY_PROFILE_FORM);
   const [metadataUri, setMetadataUri] = useState("");
+  const [pending, setPending] = useState<PendingRegistration | null>(null);
+  const [registering, setRegistering] = useState(false);
 
   const net = networkFor(chainId);
   const logoPreview = useMemo(
@@ -69,6 +117,14 @@ export default function LaunchPage() {
 
   useEffect(() => {
     void loadChainConfig().then((config) => setRegistryAddress(config.registry));
+    const saved = loadPendingRegistration();
+    if (saved) {
+      queueMicrotask(() => {
+        setPending(saved);
+        setAddress(saved.address);
+        setTxHash(saved.deployTx || "");
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -119,18 +175,120 @@ export default function LaunchPage() {
     return null;
   }
 
+
+  /** Read the real sale state from the collection contract; never assume it. */
+  async function readSaleOpen(collection: string): Promise<boolean | null> {
+    if (!provider) return null;
+    try {
+      const result = (await provider.request({
+        method: "eth_call",
+        params: [{ to: collection, data: SALE_INTERFACE.encodeFunctionData("saleOpen") }, "latest"],
+      })) as string;
+      const [open] = SALE_INTERFACE.decodeFunctionResult("saleOpen", result);
+      return Boolean(open);
+    } catch {
+      return null;
+    }
+  }
+
+  async function refreshSaleOpen(collection: string) {
+    const open = await readSaleOpen(collection);
+    setSaleOpen(open);
+    return open;
+  }
+
+  /** Idempotent registration: checks the registry before sending anything. */
+  async function registerCollection(record: PendingRegistration): Promise<boolean> {
+    if (!provider || !account) throw new Error("Connect the wallet that deployed this collection before registering it.");
+    if (record.owner && account.toLowerCase() !== record.owner.toLowerCase()) {
+      throw new Error("This collection was deployed by " + short(record.owner) + ". Connect that wallet to register it.");
+    }
+    const activeRegistry = registryAddress || (await loadChainConfig()).registry;
+    if (!activeRegistry) throw new Error("The registry address is not configured, so registration cannot be sent yet. The deployed collection is saved below for recovery.");
+    await switchChain(chainId);
+    const check = async (fn: "isRegistered" | "isActive") => {
+      const result = (await provider.request({
+        method: "eth_call",
+        params: [{ to: activeRegistry, data: REGISTRY_INTERFACE.encodeFunctionData(fn, [record.address]) }, "latest"],
+      })) as string;
+      return Boolean(REGISTRY_INTERFACE.decodeFunctionResult(fn, result)[0]);
+    };
+    if (await check("isRegistered")) {
+      const active = await check("isActive").catch(() => false);
+      storePendingRegistration(null);
+      setPending(null);
+      setRegistrationComplete(active);
+      setStatus(active
+        ? "This collection is already registered and active in PLUCO’s public directory — nothing was sent again."
+        : "This collection is already registered but currently delisted, so it is hidden from discovery. Relist it in Creator Studio; registering again would revert.");
+      return active;
+    }
+    setStatus("Confirm the registry registration in your wallet…");
+    const registrationData = REGISTRY_INTERFACE.encodeFunctionData("register", [record.address, record.name, record.category, record.metadataURI]);
+    const registerHash = String(await provider.request({
+      method: "eth_sendTransaction",
+      params: [{ from: account, to: activeRegistry, data: registrationData }],
+    }));
+    setRegistrationHash(registerHash);
+    setStatus("Registration submitted. Waiting for Base confirmation…");
+    const receipt = await waitFor(registerHash);
+    if (!receipt) {
+      setStatus("Registry registration is still pending. Verify the registration transaction before retrying — the recovery record below is kept either way.");
+      return false;
+    }
+    if (receipt.status !== "0x1") {
+      setStatus("Registry registration reverted. The collection itself is deployed and saved below — use “Register this collection” to retry; it checks the registry first so it cannot double-register.");
+      return false;
+    }
+    storePendingRegistration(null);
+    setPending(null);
+    setRegistrationComplete(true);
+    setStatus("Collection deployed and registered on Base. You can now create a piece from this collection.");
+    return true;
+  }
+
+  async function retryRegistration() {
+    if (!pending || registering || busy) return;
+    setRegistering(true);
+    try {
+      await registerCollection(pending);
+      await refreshSaleOpen(pending.address);
+    } catch (error) {
+      const code = (error as { code?: number }).code;
+      setStatus(code === 4001
+        ? "Registration was rejected in your wallet. The deployed collection is saved below — nothing is lost; use “Register this collection” when ready."
+        : (error instanceof Error ? error.message : "Registration failed.") + " The deployed collection is saved below for recovery.");
+    } finally {
+      setRegistering(false);
+    }
+  }
+
+  function formMatchesPending(record: PendingRegistration): boolean {
+    return (
+      name.trim() === record.name &&
+      symbol.trim().toUpperCase() === record.summary.symbol &&
+      supply === record.summary.supply &&
+      price === record.summary.price &&
+      perWallet === record.summary.perWallet &&
+      feeBps === record.summary.feeBps &&
+      treasury.toLowerCase() === record.summary.treasury.toLowerCase() &&
+      royaltyAddress.toLowerCase() === record.summary.royaltyReceiver.toLowerCase() &&
+      category === record.category
+    );
+  }
+
   async function deploy() {
     setStatus("");
-    setTxHash("");
-    setRegistrationHash("");
-    setRegistrationComplete(false);
-    setAddress("");
     if (!artifact) {
       setStatus(artifactError || "The collection contract is still loading. Wait a moment, then try again.");
       return;
     }
-    if (!account) {
+    if (!account || !provider) {
       setStatus("Connect a wallet to deploy your collection.");
+      return;
+    }
+    if (pending && formMatchesPending(pending)) {
+      setStatus("A collection with exactly these settings is already deployed at " + pending.address + " but not yet registered. Redeploying would create a duplicate — register that collection below instead, or change the form if you really want a second, different collection.");
       return;
     }
     const supplyNum = Number(supply);
@@ -138,11 +296,11 @@ export default function LaunchPage() {
     const fee = Number(feeBps);
     if (!name.trim() || !symbol.trim()) return setStatus("Give the collection a name and a symbol.");
     if (!/^\d+$/.test(supply) || !Number.isInteger(supplyNum) || supplyNum < 1 || supplyNum > 100000)
-      return setStatus("Supply must be a whole number between 1 and 100000.");
-    if (!/^\d+$/.test(perWallet) || !Number.isInteger(perWalletNum) || perWalletNum < 0 || perWalletNum > supplyNum) return setStatus("Per-wallet limit must be a whole number between 0 and the supply.");
+      return setStatus("Supply must be a whole number between 1 and 100,000.");
+    if (!/^\d+$/.test(perWallet) || !Number.isInteger(perWalletNum) || perWalletNum < 0 || perWalletNum > supplyNum) return setStatus("Per-wallet limit must be a whole number between 0 and the supply (0 = no per-wallet limit).");
     if (!isAddress(royaltyAddress)) return setStatus("Royalty receiver must be a valid address.");
     if (!isAddress(treasury)) return setStatus("Treasury must be a valid address.");
-    if (!/^\d+$/.test(feeBps) || !Number.isInteger(fee) || fee < 0 || fee > 1000) return setStatus("Mint fee must be 0–1000 basis points (10% max).");
+    if (!/^\d+$/.test(feeBps) || !Number.isInteger(fee) || fee < 0 || fee > 1000) return setStatus("Mint fee must be 0–1000 basis points (0–10%).");
     let priceWei: bigint;
     try {
       priceWei = parseEth(price);
@@ -151,15 +309,30 @@ export default function LaunchPage() {
     }
 
     setBusy(true);
+    setTxHash("");
+    setRegistrationHash("");
+    setRegistrationComplete(false);
     try {
+      // Preflight before anything is uploaded or signed: connected, on Base,
+      // and holding some ETH for gas.
+      if (!onBase) {
+        setStatus("Switching your wallet to " + net.name + "…");
+        await switchChain(chainId);
+      }
+      const liveChain = (await provider.request({ method: "eth_chainId" })) as string;
+      if (parseInt(liveChain, 16) !== BASE_MAINNET) {
+        throw new Error("Your wallet is not on Base mainnet (chain 8453). Switch networks in your wallet, then deploy — nothing was sent.");
+      }
+      const balanceHex = (await provider.request({ method: "eth_getBalance", params: [account, "latest"] })) as string;
+      if (BigInt(balanceHex) <= BigInt(0)) {
+        throw new Error("This wallet holds 0 ETH on Base, so it cannot pay deployment gas. Fund it on Base first — nothing was sent.");
+      }
       let profileUri = metadataUri;
       if (profileFormHasContent(profile) && !profileUri) {
         setStatus("Publishing collection logo, banner and links…");
         profileUri = await publishCollectionProfile(name.trim(), profile);
         setMetadataUri(profileUri);
       }
-      setStatus("Switching your wallet to " + net.name + "…");
-      await switchChain(chainId);
       setStatus("Confirm the deployment in your wallet…");
       const originalsInterface = new Interface(artifact.abi);
       const constructorData = originalsInterface.encodeDeploy([
@@ -179,7 +352,7 @@ export default function LaunchPage() {
       setStatus("Deploying — waiting for the block…");
       const receipt = await waitFor(hash);
       if (!receipt) {
-        setStatus("Still pending. Check the transaction on the explorer; the address appears there once it confirms.");
+        setStatus("Deployment still pending. Check the transaction on the explorer; do not redeploy the same form until you know whether it confirmed — a second deploy would create a duplicate collection.");
         return;
       }
       if (receipt.status !== "0x1") {
@@ -188,41 +361,60 @@ export default function LaunchPage() {
       }
       const deployed = receipt.contractAddress || "";
       if (!deployed || !isAddress(deployed)) {
-        setStatus("The deployment confirmed, but the wallet did not return a contract address. Open the deployment transaction on BaseScan to retrieve it.");
+        setStatus("The deployment confirmed, but the wallet did not return a contract address. Open the deployment transaction on BaseScan to retrieve it, then register it from Creator Studio.");
         return;
       }
       setAddress(deployed);
-      const activeRegistry = registryAddress || (await loadChainConfig()).registry;
-      if (!activeRegistry) {
-        setStatus("Collection deployed. The registry address is not configured, so the collection was not added to the public directory.");
-        return;
-      }
+      // Persist recovery BEFORE the separate registration transaction, so a
+      // rejection or closed tab can never orphan the deployed collection.
+      const record: PendingRegistration = {
+        address: deployed,
+        name: name.trim(),
+        category,
+        metadataURI: profileUri,
+        owner: account,
+        deployTx: hash,
+        createdAt: Date.now(),
+        summary: {
+          symbol: symbol.trim().toUpperCase(),
+          supply,
+          price,
+          perWallet,
+          feeBps,
+          treasury,
+          royaltyReceiver: royaltyAddress,
+        },
+      };
+      storePendingRegistration(record);
+      setPending(record);
+      await refreshSaleOpen(deployed);
       setStatus("Collection deployed. Confirm the separate registry registration in your wallet…");
-      const registrationData = REGISTRY_INTERFACE.encodeFunctionData("register", [deployed, name.trim(), category, profileUri]);
-      const registerHash = String(await provider!.request({
-        method: "eth_sendTransaction",
-        params: [{ from: account, to: activeRegistry, data: registrationData }],
-      }));
-      setRegistrationHash(registerHash);
-      const registerReceipt = await waitFor(registerHash);
-      if (!registerReceipt) {
-        setStatus("Collection deployed, but registry registration is still pending. Verify the registration transaction before retrying.");
-        return;
+      try {
+        await registerCollection(record);
+      } catch (error) {
+        const code = (error as { code?: number }).code;
+        setStatus(code === 4001
+          ? "Collection deployed at " + deployed + ", but registration was rejected in your wallet. It is saved below — use “Register this collection” to finish; do not redeploy."
+          : "Collection deployed at " + deployed + ", but registration did not complete: " + (error instanceof Error ? error.message : "unknown error") + " It is saved below — use “Register this collection” to retry.");
       }
-      if (registerReceipt.status !== "0x1") {
-        setStatus("Collection deployed, but registry registration reverted. You can still create pieces from the collection page; register it separately after checking the transaction.");
-        return;
-      }
-      setRegistrationComplete(true);
-      setStatus("Collection deployed and registered on Base. You can now create a piece from this collection.");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Deployment failed.");
+      const code = (error as { code?: number }).code;
+      setStatus(code === 4001 ? "Deployment was rejected in your wallet. Nothing was deployed." : error instanceof Error ? error.message : "Deployment failed.");
     } finally {
       setBusy(false);
     }
   }
 
   async function toggleSale(open: boolean) {
+    if (saleOpen === null && address) {
+      setBusy(true);
+      const current = await refreshSaleOpen(address);
+      setBusy(false);
+      setStatus(current === null
+        ? "The sale state could not be read from the contract. Check your connection and try again before changing it."
+        : "Sale is currently " + (current ? "open" : "closed") + " (read from the contract).");
+      return;
+    }
     if (!provider || !account || !address) {
       setStatus("Reconnect the wallet that deployed this collection before changing the sale.");
       return;
@@ -246,8 +438,12 @@ export default function LaunchPage() {
         setStatus("The sale-state transaction failed onchain. The sale state was not updated.");
         return;
       }
-      setSaleOpen(open);
-      setStatus(open ? "Sale is open. The mint page will take payments now." : "Sale closed.");
+      const confirmed = await refreshSaleOpen(address);
+      setStatus(confirmed === null
+        ? "The sale-state transaction confirmed, but the new state could not be read back. Refresh before assuming the sale is " + (open ? "open" : "closed") + "."
+        : confirmed
+          ? "Sale is open (read from the contract). The mint page will take payments now."
+          : "Sale is closed (read from the contract).");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not change the sale state.");
     } finally {
@@ -267,12 +463,44 @@ export default function LaunchPage() {
         <div className="grid gap-px border border-line bg-paper/[.06] lg:grid-cols-[1.05fr_.95fr]">
           <div className="bg-surface p-8">
             <p className="eyebrow">Collection</p>
+            {pending ? (
+              <div role="alert" className="mt-5 border border-line bg-ink/40 p-4">
+                <p className="flex items-center gap-1.5 text-sm font-medium text-paper"><TriangleAlert size={15} aria-hidden="true" />Registration pending for a deployed collection</p>
+                <p className="mt-2 text-xs leading-5 text-body">
+                  “{pending.name}” ({pending.summary.symbol}) · supply {pending.summary.supply} · {pending.summary.price} ETH ·
+                  per-wallet {pending.summary.perWallet === "0" ? "no limit" : pending.summary.perWallet} · deployed by {short(pending.owner)}.
+                </p>
+                <p className="mt-1 break-all font-mono text-[11px] text-faint">{pending.address}</p>
+                <p className="mt-2 text-xs leading-5 text-faint">
+                  This collection is already on Base but not confirmed in PLUCO’s public directory. Registering checks the
+                  registry first, so it cannot double-register. Do not redeploy the same form — that would create a duplicate.
+                  {account && pending.owner && account.toLowerCase() !== pending.owner.toLowerCase()
+                    ? " Connect the deploying wallet (" + short(pending.owner) + ") to register it."
+                    : ""}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void retryRegistration()} disabled={registering || busy || !account}
+                    className="focus-ring inline-flex items-center gap-2 rounded-full bg-paper px-4 py-2.5 text-xs font-semibold text-ink disabled:opacity-50">
+                    {registering ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Rocket size={13} aria-hidden="true" />}
+                    {registering ? "Registering…" : "Register this collection"}
+                  </button>
+                  <button type="button" disabled={registering || busy}
+                    onClick={() => { storePendingRegistration(null); setPending(null); setStatus("Recovery record forgotten on this device. The collection contract itself is unchanged and can still be registered from Creator Studio."); }}
+                    className="btn-secondary text-xs disabled:opacity-50">
+                    Forget this recovery record
+                  </button>
+                </div>
+                {!account ? <p className="mt-2 text-[11px] text-faint">Connect the deploying wallet to register.</p> : null}
+              </div>
+            ) : null}
+            <fieldset disabled={busy || registering} className="min-w-0">
 
             <div className="mt-6 grid gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className="text-xs text-body">Name</span>
                 <input
                   value={name}
+                  placeholder="e.g. My Originals"
                   maxLength={100}
                   onChange={(e) => setName(e.target.value)}
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
@@ -282,6 +510,7 @@ export default function LaunchPage() {
                 <span className="text-xs text-body">Symbol</span>
                 <input
                   value={symbol}
+                  placeholder="e.g. ORIG"
                   maxLength={12}
                   onChange={(e) => setSymbol(e.target.value)}
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
@@ -307,7 +536,7 @@ export default function LaunchPage() {
                 />
               </label>
               <label className="block">
-                <span className="text-xs text-body">Supply</span>
+                <span className="text-xs text-body">Supply <span className="text-faint">(1–100,000)</span></span>
                 <input
                   value={supply}
                   onChange={(e) => setSupply(e.target.value)}
@@ -325,7 +554,7 @@ export default function LaunchPage() {
                 />
               </label>
               <label className="block">
-                <span className="text-xs text-body">Max per wallet</span>
+                <span className="text-xs text-body">Max per wallet <span className="text-faint">(0 = no per-wallet limit)</span></span>
                 <input
                   value={perWallet}
                   onChange={(e) => setPerWallet(e.target.value)}
@@ -334,7 +563,7 @@ export default function LaunchPage() {
                 />
               </label>
               <label className="block">
-                <span className="text-xs text-body">Mint fee (bps)</span>
+                <span className="text-xs text-body">Mint fee (bps){/^\d+$/.test(feeBps) ? " · " + (Number(feeBps) / 100) + "%" : ""}</span>
                 <input
                   value={feeBps}
                   onChange={(e) => setFeeBps(e.target.value)}
@@ -343,11 +572,12 @@ export default function LaunchPage() {
                 />
               </label>
               <label className="block sm:col-span-2">
-                <span className="text-xs text-body">Royalty receiver</span>
+                <span className="text-xs text-body">Royalty receiver <span className="text-faint">(initial royalty 7.5%; empty = your wallet)</span></span>
                 <input
-                  value={royaltyAddress}
+                  value={royalty}
                   onChange={(e) => setRoyalty(e.target.value)}
-                  placeholder="defaults to your wallet"
+                  placeholder={account ? "Leave empty to use your wallet (" + short(account) + ")" : "Leave empty to use your connected wallet"}
+                  spellCheck={false}
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper"
                 />
               </label>
@@ -356,8 +586,17 @@ export default function LaunchPage() {
                 <input
                   value={treasury}
                   onChange={(e) => setTreasury(e.target.value)}
+                  spellCheck={false}
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper"
                 />
+                {treasury.toLowerCase() !== TREASURY_DEFAULT.toLowerCase() ? (
+                  <span role="alert" className="mt-2 flex items-start gap-1.5 text-[11px] leading-5 text-gold">
+                    <TriangleAlert size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
+                    Treasury changed from the PLUCO default ({short(TREASURY_DEFAULT)}). Mint fees will go to the address above instead — double-check it before deploying; a wrong treasury sends every mint fee there.
+                  </span>
+                ) : (
+                  <span className="mt-2 block text-[11px] text-faint">PLUCO default treasury. Change only if mint fees should go elsewhere.</span>
+                )}
               </label>
             </div>
 
@@ -411,6 +650,7 @@ export default function LaunchPage() {
               </div>
             )}
 
+            </fieldset>
             {status ? <p role="status" className="mt-4 text-sm leading-6 text-paper">{status}</p> : null}
             {account && walletError ? <p role="alert" className="mt-4 text-sm leading-6 text-gold">{walletError}</p> : null}
             {txHash ? (
@@ -449,7 +689,14 @@ export default function LaunchPage() {
                 <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3 text-center">
                   <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Supply</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{supply || "—"}</dd></div>
                   <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Mint price</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{price || "—"} ETH</dd></div>
-                  <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Royalty</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">7.5%</dd></div>
+                  <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Royalty (initial)</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">7.5%</dd></div>
+                  <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Mint fee</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{/^\d+$/.test(feeBps) ? (Number(feeBps) / 100) + "%" : "—"}</dd></div>
+                  <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Per wallet</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{perWallet === "0" ? "No limit" : perWallet || "—"}</dd></div>
+                  <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Sale at deploy</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{address ? (saleOpen === null ? "Unknown — check" : saleOpen ? "Open" : "Closed") : "Closed"}</dd></div>
+                </dl>
+                <dl className="mt-3 space-y-1.5 border-t border-line pt-3 text-[11px] leading-5">
+                  <div className="flex justify-between gap-3"><dt className="text-faint">Treasury (mint fees)</dt><dd className="break-all font-mono text-body">{isAddress(treasury) ? short(treasury) : treasury || "—"}{treasury.toLowerCase() === TREASURY_DEFAULT.toLowerCase() ? " (PLUCO default)" : ""}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-faint">Royalty receiver</dt><dd className="break-all font-mono text-body">{royaltyAddress ? short(royaltyAddress) : "your wallet"}</dd></div>
                 </dl>
               </div>
             </div>
@@ -458,7 +705,7 @@ export default function LaunchPage() {
               <li>One-of-one tokens, each with its own metadata URI. No editions.</li>
               <li>7.5% EIP-2981 royalty that follows every resale.</li>
               <li>
-                {feeBps || "0"} bps of every primary mint paid straight to treasury, capped at 1000.
+                {/^\d+$/.test(feeBps) ? (Number(feeBps) / 100) + "%" : feeBps} ({feeBps || "0"} bps) of every primary mint paid straight to the treasury above, capped at 1000 bps (10%).
               </li>
               <li>Price and supply fixed at deploy, so nobody can move them mid-drop.</li>
               <li>Owner reserve: you can mint pieces to yourself without paying.</li>
@@ -480,11 +727,11 @@ export default function LaunchPage() {
                   <button
                     type="button"
                     className="link-underline inline-flex items-center gap-1 text-body hover:text-paper disabled:opacity-50"
-                    onClick={() => void toggleSale(!saleOpen)}
+                    onClick={() => void toggleSale(saleOpen !== true)}
                     disabled={busy}
                   >
-                    {saleOpen ? <Pause size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
-                    {saleOpen ? "Close the sale" : "Open the sale"}
+                    {saleOpen === null ? <RefreshCw size={12} aria-hidden="true" /> : saleOpen ? <Pause size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
+                    {saleOpen === null ? "Check sale state" : saleOpen ? "Close the sale" : "Open the sale"}
                   </button>
                   <Link className="link-underline inline-flex items-center gap-1 text-paper hover:text-white" href={`/mint?collection=${address}`}>
                     <Plus size={12} aria-hidden="true" /> Create a piece in this collection
@@ -496,10 +743,20 @@ export default function LaunchPage() {
                   </a>
                 ) : null}
                 <p className="mt-3 text-[11px] leading-5 text-faint">
+                  Sale state: {saleOpen === null ? "unknown (not read yet — use “Check sale state”)" : saleOpen ? "open" : "closed"}, read from the contract.
+                </p>
+                <p className="mt-2 text-[11px] leading-5 text-faint">
                   {registrationComplete
                     ? "The collection is registered on Base and available in PLUCO’s public directory. No site configuration edit or redeployment is required."
-                    : "The collection deployment is confirmed. Public directory registration is not yet confirmed; check the registration transaction before assuming it is listed."}
+                    : "The collection deployment is confirmed. Public directory registration is not yet confirmed; use the recovery banner to register it — do not redeploy."}
                 </p>
+                {pending && pending.address.toLowerCase() === address.toLowerCase() ? (
+                  <button type="button" onClick={() => void retryRegistration()} disabled={registering || busy || !account}
+                    className="focus-ring mt-3 inline-flex items-center gap-2 rounded-full bg-paper px-4 py-2.5 text-xs font-semibold text-ink disabled:opacity-50">
+                    {registering ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Rocket size={13} aria-hidden="true" />}
+                    {registering ? "Registering…" : "Register this collection"}
+                  </button>
+                ) : null}
               </div>
             ) : (
               <p className="mt-8 text-xs leading-5 text-faint">

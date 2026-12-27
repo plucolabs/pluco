@@ -57,6 +57,19 @@ const baseChain = {
   },
 };
 
+/** Reject if Privy's wallet plumbing hangs, so the UI can offer a retry. */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      window.setTimeout(
+        () => reject(new Error("Your email wallet took too long to load. Tap Continue again to retry.")),
+        ms,
+      );
+    }),
+  ]);
+}
+
 function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProps, "appId" | "children">) {
   const { ready, authenticated, logout } = usePrivy();
   const { wallets } = useWallets();
@@ -100,15 +113,17 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     void (async () => {
       try {
         if (embedded.chainId !== "eip155:" + BASE_CHAIN_ID) {
-          await embedded.switchChain(BASE_CHAIN_ID);
+          await withTimeout(embedded.switchChain(BASE_CHAIN_ID), 20000);
         }
-        const raw = await embedded.getEthereumProvider();
+        const raw = await withTimeout(embedded.getEthereumProvider(), 20000);
         const provider = adaptProvider(raw as Parameters<typeof adaptProvider>[0]);
         const chainId = await readChainId(provider);
         if (!live) return;
         reported.current = key;
         onSession({ address: embedded.address, chainId, provider });
       } catch (error) {
+        // Allow a later retry to report this wallet again.
+        reported.current = null;
         if (live) {
           onLoginError(error instanceof Error ? error.message : "Could not load your email wallet.");
         }

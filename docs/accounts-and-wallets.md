@@ -1,60 +1,68 @@
 # Accounts and wallets
 
-Every account gets a wallet address the moment they sign up, and can still connect any
-external wallet (MetaMask, Coinbase, Rabby, a hardware wallet) with the existing connect
-button. Both kinds of account can mint, list and buy.
+PLUCO has three ways to hold a wallet, plus PLUCO email/password accounts.
+They are separate identities: signing in does not by itself prove ownership
+of an external wallet, and every transaction is signed by the wallet the
+user chooses. PLUCO never holds user keys or funds in any of them.
 
-## New account: passkey smart account
+## Privy embedded wallet (email / Google / passkey)
 
-The address is an ERC-4337 smart account, created on the user's first visit (counterfactual
-address computed at sign-up, deployed on first action).
+The main sign-in path. "Continue with email", Google or a passkey runs
+through Privy (`@privy-io/react-auth`, bridged in
+`components/account/privy-bridge.tsx`), which auto-creates a self-custodial
+embedded EVM wallet for the account.
 
-- The key that controls it is a passkey on the user's device (Face ID, Touch ID, security
-  key). pluco never holds a key and cannot move funds on its own.
-- Transactions are signed as a user operation, approved by the passkey prompt.
-- The user funds the wallet themselves on Base with ETH or any stablecoin on Base (USDC,
-  USDT, DAI and the rest) and pays their own gas from the wallet's ETH (on Base that is
-  cents). No sponsored gas: pluco pays nothing for user transactions.
-- The balance shows the wallet's own ETH and stablecoin balances; the buy/mint button asks
-  for the amount in the currency the price is set in, and accepts payment in ETH or any
-  stablecoin.
-- The account is controlled by its passkey plus an exportable recovery key, so the user can
-  back it up whichever way they prefer (below).
+- Custody: the wallet is Privy's embedded wallet, controlled through the
+  user's Privy sign-in. PLUCO never sees or holds its keys, and only the
+  public Privy App ID is configured in the browser
+  (`NEXT_PUBLIC_PRIVY_APP_ID` or `privyAppId` in `public/config.json`) —
+  no app secret.
+- Recovery: through the sign-in method itself — the email one-time code,
+  the Google account, or the passkey. Losing access to all of those means
+  losing access to the wallet; PLUCO cannot reset it for you.
+- The user funds the wallet themselves on Base (ETH for gas and purchases)
+  and pays their own gas. No sponsored gas: PLUCO pays nothing for user
+  transactions.
+- The bridge is dynamically imported only when a Privy App ID is
+  configured, so the SDK stays out of the initial bundle otherwise.
 
-## Backup
+## External wallets (direct SDKs)
 
-The user picks a backup method at sign-up and can add more later from settings. Any one of
-them restores the wallet on a new device.
+Coinbase Wallet, MetaMask and WalletConnect connect through their direct
+SDKs in `lib/wallet-apps.ts` (`@coinbase/wallet-sdk`,
+`@metamask/connect-evm`, `@walletconnect/universal-provider` with PLUCO's
+own pairing modal in `components/account/walletconnect-modal.tsx`). There
+is no Reown/AppKit integration. The connected wallet is used for the
+session and signs its own transactions; custody and recovery are entirely
+that wallet's.
 
-- Seed phrase, written down: 12 words generated on the device, shown once, never sent to
-  pluco. Restoring with it on a new device recovers the smart account and replaces the
-  passkey.
-- Cloud keychain: the recovery key is encrypted with a key held in the device's secure
-  storage (iCloud Keychain / Google Password Manager), so a new device signed into the same
-  account restores it without typing words.
-- Second passkey: a backup authenticator (another phone, a hardware key) added as an
-  approver.
-- Hardware wallet: a Ledger-style key added as an approver for users who have one.
+## Legacy device wallet (recovery only)
 
-## External wallet
+Earlier PLUCO created a wallet on the device itself: a seed phrase shown
+once for backup, stored encrypted with a user passphrase in the browser
+(`components/account/embedded-wallet-setup.tsx`, `lib/wallet/`). It is now
+a recovery path, not how new wallets are created:
 
-The connect button stays as it is. The connected wallet is used for the session; the smart
-account is not involved unless the user switches to it.
+- Unlock an existing device wallet with its passphrase, or restore one from
+  its 12/24-word seed phrase to recover funds.
+- Custody honesty: the encrypted wallet lives in that browser's storage.
+  PLUCO does not know the passphrase and cannot reset it. Clearing browser
+  storage, or replacing the wallet on the device, removes access there —
+  only the written-down seed phrase restores it. Funds stay at the old
+  address, never move to a new wallet on their own.
+- Never enter that seed phrase anywhere except this restore flow, and never
+  share it; nobody from PLUCO will ever ask for it.
+
+## PLUCO accounts (Supabase Auth)
+
+Email/password accounts run through Supabase Auth (`lib/supabase.ts`,
+`components/account/account-gate.tsx`) and gate creator uploads. See
+`auth/README.md`. An account is not a wallet: it does not hold funds or
+authorize transactions.
 
 ## Security rules
 
-- No private key, seed or session key in the database, logs or email.
-- Passkey prompts for any transaction that moves value; no silent signing.
-- Session expiry, and re-auth for address changes and wallet export.
-- Rate limits on account creation, per account and per IP.
-- The export path (private key or passkey export) is available from settings; a user can
-  leave with their wallet.
-- Custody note: with passkey accounts pluco does not hold user funds and holds no keys.
-
-## Configuration
-
-| Setting | Purpose |
-| --- | --- |
-| Bundler URL | Sends user operations |
-| WebAuthn relying party ID | Ties passkeys to pluco.vectolith.workers.dev |
-| Smart account factory address | Per chain, with the contracts |
+- No private key, seed phrase or session key in the database, logs or email.
+- No silent signing: value-moving transactions prompt in the wallet.
+- The site is server-rendered on Cloudflare Workers (see `hosting.md`);
+  wallet connections and signing happen browser-side.

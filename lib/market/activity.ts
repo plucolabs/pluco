@@ -4,6 +4,7 @@ import { Contract, Interface, JsonRpcProvider, formatEther } from "ethers";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 import { getBaseProvider } from "@/lib/rpc";
 import { ActivityEvent } from "./types";
+import { ACTIVITY_WINDOW_BLOCKS } from "./collection-stats";
 
 const ABI = [
   "event Listed(uint256 indexed listingId,address indexed collection,uint256 indexed tokenId,address seller,uint256 price)",
@@ -19,7 +20,7 @@ const ABI = [
 
 const iface = new Interface(ABI);
 const TOPICS = ["Listed", "PriceUpdated", "Delisted", "Sold", "OfferMade", "OfferAccepted"].map((name) => iface.getEvent(name)!.topicHash);
-const WINDOW_SIZE = 2000;
+const WINDOW_SIZE = ACTIVITY_WINDOW_BLOCKS;
 
 type ListingDetails = { seller: string; collection: string; tokenId: bigint; price: bigint };
 
@@ -73,7 +74,7 @@ export async function readMarketActivity(toBlock?: number): Promise<MarketActivi
     }
     const fromBlock = Math.max(receipt.blockNumber, end - WINDOW_SIZE + 1);
     if (fromBlock > end) {
-      return { events: [] as ActivityEvent[], fromBlock, deploymentBlock: receipt.blockNumber };
+      return { events: [] as { blockNumber: number; logIndex: number; event: ActivityEvent }[], fromBlock, deploymentBlock: receipt.blockNumber };
     }
 
     const logs = await provider.getLogs({
@@ -99,7 +100,7 @@ export async function readMarketActivity(toBlock?: number): Promise<MarketActivi
       return pending;
     }
 
-    const events = await Promise.all(logs.map(async (log): Promise<ActivityEvent | null> => {
+    const events = await Promise.all(logs.map(async (log): Promise<{ blockNumber: number; logIndex: number; event: ActivityEvent } | null> => {
       const parsed = iface.parseLog({ topics: [...log.topics], data: log.data });
       if (!parsed) return null;
       const name = parsed.name;
@@ -160,6 +161,9 @@ export async function readMarketActivity(toBlock?: number): Promise<MarketActivi
         blockTime(log.blockNumber),
       ]);
       return {
+        blockNumber: log.blockNumber,
+        logIndex: log.index,
+        event: {
         id: log.transactionHash + ":" + log.index,
         kind,
         itemId: collection.toLowerCase() + ":" + tokenId.toString(),
@@ -170,18 +174,24 @@ export async function readMarketActivity(toBlock?: number): Promise<MarketActivi
         to: buyer,
         at: timestamp || null,
         source: "chain",
+        },
       };
     }));
 
     return {
-      events: events.filter((event): event is ActivityEvent => event !== null),
+      events: events.filter((row): row is { blockNumber: number; logIndex: number; event: ActivityEvent } => row !== null),
       fromBlock,
       deploymentBlock: receipt.blockNumber,
     };
   }));
 
   return {
-    events: pages.flatMap((page) => page.events).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)),
+    // Newest first by block, then log index within the block — the exact
+    // onchain order, not the coarser block timestamp.
+    events: pages
+      .flatMap((page) => page.events)
+      .sort((a, b) => b.blockNumber - a.blockNumber || b.logIndex - a.logIndex)
+      .map((row) => row.event),
     fromBlock: Math.min(...pages.map((page) => page.fromBlock)),
     toBlock: end,
     deploymentBlock: Math.min(...pages.map((page) => page.deploymentBlock)),

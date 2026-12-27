@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ChartColumn, Tag, TrendingDown, TrendingUp } from "lucide-react";
-import { VerifiedBadge } from "@/components/ui/market-icons";
+import { ListChecks, Tag, TrendingDown, TrendingUp } from "lucide-react";
 import { CollectionSummary } from "@/lib/market/types";
 import { compact, formatEth } from "@/lib/market/format";
 import { cn } from "@/lib/cn";
@@ -24,7 +23,7 @@ export function ChangeBadge({ value }: { value: number | null | undefined }) {
   );
 }
 
-/** One collection as a list row: cover, name and floor on the left; volume and change on the right. */
+/** One collection as a list row: cover, name and floor on the left; listed count on the right. No registry badge: the summary carries no registry-active flag, so none is claimed. */
 export function CollectionCard({ collection }: { collection: CollectionSummary }) {
   const href = collection.address
     ? "/collections/" + collection.address + "/"
@@ -42,7 +41,6 @@ export function CollectionCard({ collection }: { collection: CollectionSummary }
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-1 text-[14px] font-semibold text-paper">
           <span className="truncate">{collection.name}</span>
-          <VerifiedBadge size={14} className="text-accent-2" />
         </p>
         <p className="num flex items-center gap-1 truncate text-[12px] text-mute">
           <Tag size={14} aria-hidden="true" className="shrink-0 text-faint" />
@@ -59,11 +57,11 @@ export function CollectionCard({ collection }: { collection: CollectionSummary }
 
       <div className="shrink-0 text-right">
         <p className="num flex items-center justify-end gap-1 text-[13px] font-medium text-paper">
-          <ChartColumn size={14} aria-hidden="true" className="text-faint" />
-          <span className="sr-only">Volume</span>
-          {collection.volumeEth == null ? "—" : compact(collection.volumeEth)}
+          <ListChecks size={14} aria-hidden="true" className="text-faint" />
+          <span className="sr-only">Listed</span>
+          {compact(collection.listedCount)}
         </p>
-        <ChangeBadge value={collection.floorChange7d} />
+        <p className="text-[11px] text-faint">listed</p>
       </div>
     </Link>
   );

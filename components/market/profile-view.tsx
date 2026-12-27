@@ -13,7 +13,7 @@ import { compact, formatEth, shortAddress } from "@/lib/market/format";
 import { isAddress } from "@/lib/chain-config";
 import type { ActivityEvent, MarketItem } from "@/lib/market/types";
 import { readMarketActivity } from "@/lib/market/activity";
-import { readOwnedItems, type OwnedItemsResult } from "@/lib/market/owned";
+import { mergeOwnedWithListings, readOwnedItems, type OwnedItemsResult } from "@/lib/market/owned";
 
 type Tab = "collected" | "listed" | "created" | "activity";
 
@@ -33,13 +33,15 @@ export function ProfileView() {
   const { account } = useWallet();
   const address = (params.get("address") || account || "").trim().toLowerCase();
   const ownProfile = Boolean(account && account.toLowerCase() === address);
-  const { loading: catalogLoading, catalog } = useCatalog();
+  const { loading: catalogLoading, catalog, error: catalogError } = useCatalog();
   const [tab, setTab] = useState<Tab>("collected");
   const [owned, setOwned] = useState<OwnedItemsResult | null>(null);
   const [ownedLoading, setOwnedLoading] = useState(false);
   const [ownedError, setOwnedError] = useState("");
   const [events, setEvents] = useState<ActivityEvent[]>([]);
   const [activityError, setActivityError] = useState("");
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityWindow, setActivityWindow] = useState<{ fromBlock: number; toBlock: number } | null>(null);
 
   const listed = useMemo(
     () => catalog ? catalog.items.filter((item) => item.seller?.toLowerCase() === address) : [],
@@ -64,12 +66,16 @@ export function ProfileView() {
       byKey.set(item.collectionKey, shelf);
     };
     for (const item of owned?.items ?? []) add(item, true);
-    for (const item of listed) add(item, false);
+    for (const item of listed) {
+      add(item, false);
+      // Shelf "listed" is this owner's listed count, not the whole collection's.
+      const shelf = byKey.get(item.collectionKey);
+      if (shelf) shelf.listedCount += 1;
+    }
     for (const shelf of byKey.values()) {
       const summary = catalog?.collections.find((row) => row.key === shelf.key);
       if (summary) {
         shelf.floorEth = summary.floorEth;
-        shelf.listedCount = summary.listedCount;
         shelf.itemCount = summary.itemCount;
         shelf.name = summary.name;
       }
@@ -83,6 +89,14 @@ export function ProfileView() {
   );
 
   useEffect(() => {
+    // Address changed: clear the previous profile's data before reading anew.
+    queueMicrotask(() => {
+      setOwned(null);
+      setOwnedError("");
+      setEvents([]);
+      setActivityError("");
+      setActivityWindow(null);
+    });
     if (!isAddress(address)) return;
     let live = true;
     queueMicrotask(() => {
@@ -106,14 +120,19 @@ export function ProfileView() {
   useEffect(() => {
     if (!isAddress(address)) return;
     let live = true;
+    queueMicrotask(() => { if (live) setActivityLoading(true); });
     void readMarketActivity().then((page) => {
       if (!live) return;
       setEvents(page.events.filter((event) => event.from?.toLowerCase() === address || event.to?.toLowerCase() === address));
+      setActivityWindow({ fromBlock: page.fromBlock, toBlock: page.toBlock });
       setActivityError("");
     }).catch((cause: unknown) => {
       if (!live) return;
       setEvents([]);
+      setActivityWindow(null);
       setActivityError(cause instanceof Error ? cause.message : "Recent marketplace activity is unavailable.");
+    }).finally(() => {
+      if (live) setActivityLoading(false);
     });
     return () => { live = false; };
   }, [address]);
@@ -135,7 +154,8 @@ export function ProfileView() {
 
   if (!isAddress(address)) return <p role="alert" className="flex items-center gap-2 text-[13px] text-gold"><TriangleAlert size={16} aria-hidden="true" />That is not a valid wallet address.</p>;
 
-  const collected: MarketItem[] = owned?.items ?? [];
+  const collected: MarketItem[] = mergeOwnedWithListings(owned?.items ?? [], listed);
+  const unlistedOwned = collected.filter((item) => item.listingId === null && item.priceEth === null);
   const activeTabItems = tab === "collected" ? collected : listed;
   const loadingItems = tab === "collected" ? ownedLoading : catalogLoading;
 
@@ -161,17 +181,39 @@ export function ProfileView() {
         </div>
         <div className="relative mt-7 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
           {[
-            { label: "Collected", value: ownedLoading ? "—" : String(collected.length), icon: Grid2X2 },
-            { label: "Listed", value: catalogLoading ? "—" : String(listed.length), icon: Tag },
-            { label: "Created", value: catalogLoading ? "—" : String(created.length), icon: Palette },
-            { label: "Activity", value: String(events.length), icon: Activity },
+            { label: "Collected", value: ownedLoading ? "—" : String(collected.length), hint: owned?.partial ? "partial scan — may miss tokens" : "", icon: Grid2X2 },
+            { label: "Listed", value: catalogLoading ? "—" : catalogError && !catalog ? "—" : String(listed.length), hint: catalogError && !catalog ? "listings unavailable" : "", icon: Tag },
+            { label: "Created", value: catalogLoading ? "—" : catalogError && !catalog ? "—" : String(created.length), hint: "", icon: Palette },
+            {
+              label: "Recent activity",
+              value: activityLoading ? "—" : activityError ? "—" : String(events.length),
+              hint: activityLoading
+                ? "loading recent window…"
+                : activityError
+                  ? "activity unavailable"
+                  : activityWindow
+                    ? "blocks " + activityWindow.fromBlock.toLocaleString() + "–" + activityWindow.toBlock.toLocaleString()
+                    : "recent window only",
+              icon: Activity,
+            },
           ].map((stat) => (
             <div key={stat.label} className="rounded-xl border border-line bg-surface/80 px-3 py-3 sm:px-4">
               <p className="flex items-center gap-1.5 text-[10px] text-mute"><stat.icon size={14} aria-hidden="true" />{stat.label}</p>
               <p className="num mt-1 text-[21px] font-semibold tracking-tight">{stat.value}</p>
+              {stat.hint ? <p className="mt-0.5 text-[10px] leading-4 text-faint">{stat.hint}</p> : null}
             </div>
           ))}
         </div>
+        {owned && (owned.partial || owned.unsupportedCollections > 0) ? (
+          <p role="alert" className="relative mt-3 flex items-start gap-1.5 text-[11.5px] leading-5 text-gold">
+            <TriangleAlert size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <span>
+              Partial ownership scan: some registered collections exceed the direct-scan limit
+              {owned.unsupportedCollections > 0 ? " and " + owned.unsupportedCollections + " collection(s) could not be enumerated" : ""},
+              so “Collected” may not include every token this address owns.
+            </span>
+          </p>
+        ) : null}
       </section>
 
       <section className="mt-7">
@@ -194,8 +236,15 @@ export function ProfileView() {
 
         {tab === "activity" ? (
           <div className="mt-4">
+            <p className="mb-3 text-[11.5px] leading-5 text-faint">
+              Recent marketplace window only{activityWindow ? " (Base blocks " + activityWindow.fromBlock.toLocaleString() + "–" + activityWindow.toBlock.toLocaleString() + ")" : ""} — older activity is not shown.
+            </p>
             {activityError ? <p role="alert" className="mb-3 flex items-center gap-2 text-xs text-mute"><TriangleAlert size={14} aria-hidden="true" />{activityError}</p> : null}
-            <ActivityTable events={events} empty="No recent onchain marketplace events involve this address." />
+            {activityLoading ? (
+              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading recent marketplace activity…</div>
+            ) : (
+              <ActivityTable events={events} empty="No recent onchain marketplace events involve this address." />
+            )}
           </div>
         ) : tab === "created" ? (
           <div className="mt-4">
@@ -256,7 +305,7 @@ export function ProfileView() {
                       <span className="num mt-0.5 block text-[12px] text-mute">
                         {compact(shelf.count)} owned
                         {shelf.floorEth !== null ? " · floor " + formatEth(shelf.floorEth) + " ETH" : ""}
-                        {" · "}{compact(shelf.listedCount)} listed
+                        {" · "}{compact(shelf.listedCount)} listed by {ownProfile ? "you" : "owner"}
                       </span>
                     </span>
                   </Link>
@@ -267,8 +316,32 @@ export function ProfileView() {
           <div className="mt-4">
             {loadingItems ? (
               <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading verified ownership from Base…</div>
+            ) : tab === "listed" && catalogError && !catalog ? (
+              <p role="alert" className="flex items-center gap-2 py-12 text-[13px] text-gold">
+                <TriangleAlert size={14} aria-hidden="true" /> Listings could not be read from Base, so this is unknown — not “no listings”. {catalogError}
+              </p>
             ) : activeTabItems.length ? (
-              <ItemGrid items={activeTabItems} />
+              <>
+                <ItemGrid items={activeTabItems} />
+                {tab === "collected" && ownProfile && unlistedOwned.length ? (
+                  <div className="mt-5 border border-line bg-surface p-4">
+                    <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.14em] text-faint"><Tag size={13} aria-hidden="true" />Sell an owned piece</p>
+                    <ul className="mt-2 divide-y divide-line">
+                      {unlistedOwned.map((item) => (
+                        <li key={item.id} className="flex items-center justify-between gap-3 py-2.5">
+                          <span className="min-w-0 truncate text-[12.5px] text-body">{item.name} <span className="text-faint">· {item.collectionName} #{item.tokenId}</span></span>
+                          <Link href={"/sell?collection=" + item.collectionKey + "&tokenId=" + item.tokenId} className="btn-secondary shrink-0 text-[11px]">
+                            <Tag size={12} aria-hidden="true" /> Sell
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {tab === "collected" && collected.some((item) => item.listingId !== null) ? (
+                  <p className="mt-3 text-[11px] leading-5 text-faint">Owned pieces with a price above are currently listed by this address at that price.</p>
+                ) : null}
+              </>
             ) : (
               <EmptyState icon={tab === "collected" ? PackageOpen : Tag} className="rounded-2xl border border-line bg-surface px-5 py-12">
                 <p className="mt-4 text-[14px] font-medium">{tab === "collected" ? "No collected NFTs found" : "No active listings"}</p>

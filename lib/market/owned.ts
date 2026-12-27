@@ -188,3 +188,25 @@ export async function readOwnedItems(address: string): Promise<OwnedItemsResult>
     error: null,
   };
 }
+
+/**
+ * Merge active listing state into owned items so an owned-but-listed token
+ * shows its listed price instead of "not listed". Ownership metadata (name,
+ * image, traits) stays from the owned scan; only listing fields are copied.
+ */
+export function mergeOwnedWithListings(owned: MarketItem[], listed: MarketItem[]): MarketItem[] {
+  if (!listed.length) return owned;
+  const byId = new Map(listed.map((item) => [item.id.toLowerCase(), item]));
+  return owned.map((item) => {
+    const listing = byId.get(item.id.toLowerCase());
+    if (!listing) return item;
+    return {
+      ...item,
+      priceEth: listing.priceEth,
+      priceWei: listing.priceWei,
+      listingId: listing.listingId,
+      listingMarketplace: listing.listingMarketplace,
+      seller: listing.seller,
+    };
+  });
+}

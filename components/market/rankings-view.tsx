@@ -3,36 +3,32 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, ChevronsUpDown, Hash, Layers, Loader2, Shapes, Trophy, type LucideIcon } from "lucide-react";
-import { CategoryIcon, EmptyState, STAT_ICONS, VerifiedBadge } from "@/components/ui/market-icons";
-import { ChangeBadge } from "@/components/market/collection-card";
+import { CategoryIcon, EmptyState, STAT_ICONS } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth } from "@/lib/market/format";
 import { CollectionSummary } from "@/lib/market/types";
 import { cn } from "@/lib/cn";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
-import { listedPercent } from "@/lib/market/collection-stats";
+import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE, listedPercent } from "@/lib/market/collection-stats";
 
-type SortField = "floor" | "change" | "volume" | "sales" | "topOffer" | "listed" | "items" | "owners" | "name";
+type SortField = "floor" | "volume" | "sales" | "listed" | "items" | "owners" | "name";
 
-function numeric(row: CollectionSummary, field: SortField): number {
+/** Sort value, or null when unknown — unknowns rank last in both directions. */
+function numeric(row: CollectionSummary, field: SortField): number | null {
   switch (field) {
     case "floor":
-      return row.floorEth ?? Number.NEGATIVE_INFINITY;
-    case "change":
-      return row.floorChange7d ?? Number.NEGATIVE_INFINITY;
+      return row.floorEth;
     case "volume":
-      return row.volumeEth ?? Number.NEGATIVE_INFINITY;
-    case "topOffer":
-      return row.topOfferEth ?? Number.NEGATIVE_INFINITY;
+      return row.volumeEth ?? null;
     case "listed":
       return row.listedCount;
     case "items":
-      return row.itemCount ?? 0;
+      return row.itemCount;
     case "owners":
-      return row.ownerCount ?? Number.NEGATIVE_INFINITY;
+      return row.ownerCount;
     default:
-      return 0;
+      return null;
   }
 }
 
@@ -50,25 +46,48 @@ function avatarFor(key: string): string {
 }
 
 export function RankingsView() {
-  const { loading, catalog } = useCatalog();
+  const { loading, catalog, error, reload } = useCatalog();
   const activityStats = useActivityStats();
-  const [field, setField] = useState<SortField>("floor");
+  // Default: recent-window volume, not floor — a high floor alone is not activity.
+  const [field, setField] = useState<SortField>("volume");
   const [descending, setDescending] = useState(true);
 
   const rows = useMemo(() => {
     const list = [...(catalog?.collections ?? [])];
-    const value = (row: CollectionSummary) => {
+    const value = (row: CollectionSummary): number | null => {
       if (field === "volume") return statsFor(activityStats, row.key)?.volumeEth ?? numeric(row, field);
-      if (field === "sales") return statsFor(activityStats, row.key)?.sales ?? Number.NEGATIVE_INFINITY;
+      if (field === "sales") return statsFor(activityStats, row.key)?.sales ?? null;
       return numeric(row, field);
     };
     list.sort((a, b) => {
       if (field === "name") return a.name.localeCompare(b.name) * (descending ? -1 : 1);
-      const diff = value(a) - value(b);
+      const va = value(a);
+      const vb = value(b);
+      // Unknowns last whichever direction is chosen.
+      if (va === null && vb === null) return a.name.localeCompare(b.name);
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      const diff = va - vb;
       return (diff === 0 ? a.name.localeCompare(b.name) : diff) * (descending ? -1 : 1);
     });
     return list;
   }, [catalog, field, descending, activityStats]);
+
+  // Tie-aware ranks: equal sort values share a rank (1, 2, 2, 4).
+  const ranks = useMemo(() => {
+    const value = (row: CollectionSummary): number | null => {
+      if (field === "volume") return statsFor(activityStats, row.key)?.volumeEth ?? numeric(row, field);
+      if (field === "sales") return statsFor(activityStats, row.key)?.sales ?? null;
+      return numeric(row, field);
+    };
+    return rows.map((row, index) => {
+      if (field === "name" || index === 0) return index + 1;
+      return value(row) === value(rows[index - 1]) ? -1 : index + 1;
+    }).reduce<number[]>((acc, rank, index) => {
+      acc.push(rank === -1 ? acc[index - 1] : rank);
+      return acc;
+    }, []);
+  }, [rows, field, activityStats]);
 
   if (loading) {
     return <div className="flex items-center gap-3 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Ranking collections…</div>;
@@ -83,18 +102,26 @@ export function RankingsView() {
   const headers: { key: SortField; label: string; numeric?: boolean; icon: LucideIcon }[] = [
     { key: "name", label: "Collection", icon: Layers },
     { key: "floor", label: "Floor", numeric: true, icon: STAT_ICONS.floor },
-    { key: "change", label: "7d change", numeric: true, icon: STAT_ICONS.change },
-    { key: "volume", label: "Recent volume", numeric: true, icon: STAT_ICONS.volume },
-    { key: "sales", label: "Sales", numeric: true, icon: STAT_ICONS.sales },
-    { key: "topOffer", label: "Top offer", numeric: true, icon: STAT_ICONS.bestOffer },
+    { key: "volume", label: "Volume (window)", numeric: true, icon: STAT_ICONS.volume },
+    { key: "sales", label: "Sales (window)", numeric: true, icon: STAT_ICONS.sales },
     { key: "listed", label: "Listed", numeric: true, icon: STAT_ICONS.listed },
     { key: "items", label: "Items", numeric: true, icon: STAT_ICONS.items },
     { key: "owners", label: "Owners", numeric: true, icon: STAT_ICONS.owners },
   ];
 
   return (
+    <div>
+      <p className="mb-3 text-[11px] leading-5 text-faint">
+        Ranked by sale volume in the recent activity window by default; equal values share a rank and unknowns sort last. {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}
+      </p>
+      {error ? (
+        <p role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-[12.5px] text-mute">
+          <span className="min-w-0 flex-1">{error}</span>
+          <button type="button" onClick={reload} className="btn-secondary h-8 px-3 text-[12px]">Retry</button>
+        </p>
+      ) : null}
     <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
-      <table className="w-full min-w-[980px] border-collapse text-left">
+      <table className="w-full min-w-[860px] border-collapse text-left">
         <thead>
           <tr className="border-b border-line text-[11px] text-faint">
             <th scope="col" className="px-5 py-3.5 font-medium"><span className="inline-flex items-center gap-1"><Hash size={14} aria-hidden="true" /><span className="sr-only">Rank</span></span></th>
@@ -124,10 +151,9 @@ export function RankingsView() {
         </thead>
         <tbody>
           {rows.map((row, index) => {
-            const change = row.floorChange7d;
             return (
               <tr key={row.key} className="border-b border-line/60 transition last:border-0 hover:bg-paper/[.03]">
-                <td className="num px-5 py-3 text-[12px] text-faint">{index + 1}</td>
+                <td className="num px-5 py-3 text-[12px] text-faint">{ranks[index]}</td>
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-3">
                     {(() => { const cover = (catalog?.items ?? []).find((i) => i.collectionKey === row.key && i.image)?.image; return cover ? (
@@ -144,7 +170,6 @@ export function RankingsView() {
                       ) : (
                         <Link href={"/collections/" + row.key} className="truncate text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
                       )}
-                      <VerifiedBadge size={14} className="text-mute" />
                     </span>
                   </div>
                 </td>
@@ -153,12 +178,8 @@ export function RankingsView() {
                     <span className="inline-flex items-center gap-1.5"><EthIcon size={9} className="text-accent-2" />{formatEth(row.floorEth)}</span>
                   )}
                 </td>
-                <td className="num px-4 py-3 text-right text-[12.5px] font-medium">
-                  <ChangeBadge value={change} />
-                </td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{(() => { const volume = statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? "—" : formatEth(volume); })()}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{statsFor(activityStats, row.key) === null ? "—" : compact(statsFor(activityStats, row.key)!.sales)}</td>
-                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.topOfferEth == null ? "—" : formatEth(row.topOfferEth)}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{compact(row.listedCount)}{listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercent(row.listedCount, row.itemCount)!.toFixed(0)}%</span> : null}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.itemCount === null ? "—" : compact(row.itemCount)}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.ownerCount == null ? "—" : compact(row.ownerCount)}</td>
@@ -173,6 +194,7 @@ export function RankingsView() {
           })}
         </tbody>
       </table>
+    </div>
     </div>
   );
 }

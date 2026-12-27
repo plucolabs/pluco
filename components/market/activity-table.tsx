@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Activity, ArrowUpRight, Clock, Image as ImageIcon, Tag, User } from "lucide-react";
+import { Activity, ArrowUpRight, Clock, ExternalLink, Image as ImageIcon, ReceiptText, Tag, User, Users } from "lucide-react";
 import { ACTIVITY_KIND_ICONS, EmptyState } from "@/components/ui/market-icons";
 import { ethLabel, shortAddress, timeAgo } from "@/lib/market/format";
 import { ActivityEvent } from "@/lib/market/types";
@@ -27,14 +27,16 @@ export function ActivityTable({ events, empty }: { events: ActivityEvent[]; empt
 
   return (
     <div className="overflow-x-auto border border-line">
-      <table className="w-full min-w-[620px] border-collapse text-left">
+      <table className="w-full min-w-[820px] border-collapse text-left">
         <thead>
           <tr className="border-b border-line text-[10px] uppercase tracking-[.16em] text-faint">
                 <th scope="col" className="px-4 py-2.5 font-normal"><span className="inline-flex items-center gap-1.5"><Activity size={14} aria-hidden="true" />Event</span></th>
                 <th scope="col" className="px-4 py-2.5 font-normal"><span className="inline-flex items-center gap-1.5"><ImageIcon size={14} aria-hidden="true" />Item</span></th>
                 <th scope="col" className="px-4 py-2.5 font-normal"><span className="inline-flex items-center gap-1.5"><Tag size={14} aria-hidden="true" />Price</span></th>
                 <th scope="col" className="px-4 py-2.5 font-normal"><span className="inline-flex items-center gap-1.5"><User size={14} aria-hidden="true" />From</span></th>
+                <th scope="col" className="px-4 py-2.5 font-normal"><span className="inline-flex items-center gap-1.5"><Users size={14} aria-hidden="true" />To</span></th>
                 <th scope="col" className="px-4 py-2.5 font-normal"><span className="inline-flex items-center gap-1.5"><Clock size={14} aria-hidden="true" />Time</span></th>
+                <th scope="col" className="px-4 py-2.5 font-normal"><span className="inline-flex items-center gap-1.5"><ReceiptText size={14} aria-hidden="true" />Tx</span></th>
           </tr>
         </thead>
         <tbody>
@@ -55,8 +57,22 @@ export function ActivityTable({ events, empty }: { events: ActivityEvent[]; empt
                 </Link>
               </td>
               <td className="num px-4 py-3 text-[12.5px] text-paper">{ethLabel(event.priceEth)}</td>
-              <td className="px-4 py-3 font-mono text-[11px] text-mute">{event.from ? shortAddress(event.from) : "—"}</td>
+              <td className="px-4 py-3 font-mono text-[11px] text-mute" title={event.from ?? undefined}>{event.from ? shortAddress(event.from) : "—"}</td>
+              <td className="px-4 py-3 font-mono text-[11px] text-mute" title={event.to ?? undefined}>{event.to ? shortAddress(event.to) : "—"}</td>
               <td className="num px-4 py-3 text-[11.5px] text-faint">{event.at === null ? "—" : timeAgo(event.at)}</td>
+              <td className="px-4 py-3">
+                {/^0x[a-fA-F0-9]{64}$/.test(event.id.split(":")[0]) ? (
+                  <a
+                    href={"https://basescan.org/tx/" + event.id.split(":")[0]}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={"View transaction for " + event.collectionName + " #" + event.tokenId + " on Basescan"}
+                    className="focus-ring inline-flex items-center gap-1 font-mono text-[11px] text-mute hover:text-paper"
+                  >
+                    {event.id.slice(0, 6)}…<ExternalLink size={14} aria-hidden="true" />
+                  </a>
+                ) : <span className="text-faint">—</span>}
+              </td>
             </tr>
             );
           })}

@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
-import { ArrowLeft, Eye, EyeOff, KeyRound, Loader2, LogIn, UserPlus, Wallet } from "lucide-react";
+import { ArrowLeft, Check, Eye, EyeOff, KeyRound, Loader2, LogIn, UserPlus, Wallet } from "lucide-react";
 import { Logo } from "../layout/logo";
 import { Circuitry } from "@/components/ui/circuitry";
 import { supabaseBrowser } from "@/lib/supabase";
+import { WalletButtons } from "@/components/account/wallet-buttons";
+import { useWallet, shortAddress } from "@/components/account/wallet-provider";
 
 type Mode = "signin" | "signup" | "reset";
 
@@ -15,11 +17,13 @@ type RouteRole = "browse" | "write";
 
 /**
  * Write surfaces: routes that create, publish or manage assets. Only these
- * require an account. "/profile" also matches /profile/view and
- * /profile/<address> by prefix. "/app/wallet" is listed explicitly so the
- * in-app wallet is gated like /wallet, while the rest of /app stays public.
+ * require an account. Profiles are NOT gated: /profile/view?address=… is a
+ * public view of any address, and your own profile works the same way once
+ * a wallet is connected (the page itself prompts when no address is known).
+ * "/app/wallet" is listed explicitly so the in-app wallet is gated like
+ * /wallet, while the rest of /app stays public.
  */
-const WRITE_ROUTES = ["/mint", "/sell", "/studio", "/claims", "/wallet", "/profile", "/launch", "/app/wallet"];
+const WRITE_ROUTES = ["/launch", "/mint", "/studio", "/sell", "/claims", "/app/wallet", "/wallet"];
 
 /**
  * Browse routes: the marketplace, marketing pages and every read surface.
@@ -46,8 +50,29 @@ const BROWSE_ROUTES = [
   "/rankings",
   "/trade",
   "/connect",
+  "/profile",
   "/app",
 ];
+
+/** Human name of the gated destination, for the gate heading. */
+const DESTINATION_LABELS: [string, string][] = [
+  ["/launch", "Launch"],
+  ["/mint", "Mint"],
+  ["/studio", "Creator Studio"],
+  ["/sell", "Sell"],
+  ["/claims", "Claims"],
+  ["/app/wallet", "Portfolio"],
+  ["/wallet", "Wallet"],
+];
+
+function destinationLabel(pathname: string | null): string {
+  if (!pathname) return "PLUCO";
+  const path = pathname.replace(/\/+$/, "") || "/";
+  for (const [route, label] of DESTINATION_LABELS) {
+    if (matchesRoute(path, route)) return label;
+  }
+  return "PLUCO";
+}
 
 /** Segment-aware match: "/items" matches "/items/<id>" but never "/itemsfoo". */
 function matchesRoute(path: string, route: string): boolean {
@@ -56,7 +81,7 @@ function matchesRoute(path: string, route: string): boolean {
 
 /**
  * Role of a route for account gating. Browsing the market is public; only the
- * write surfaces (mint, sell, studio, claims, wallet, profile) require a
+ * write surfaces (launch, mint, studio, sell, claims, wallet) require a
  * signed-in account. Anything unlisted defaults to browse so read pages stay
  * public, while write routes must be added to WRITE_ROUTES explicitly.
  */
@@ -81,12 +106,13 @@ function friendlyAuthError(raw: string): string {
 /**
  * Account gate: browsing is public. Signed-out visitors can read the whole
  * marketplace — listings, collections, items, activity, the app pages and the
- * marketing pages; only the write surfaces (mint, sell, studio, claims,
- * wallet, profile) show a simple email + password screen. Sessions are handled
- * by Supabase Auth.
+ * marketing pages; only the write surfaces (launch, mint, studio, sell,
+ * claims, wallet) show the two-step gate: step 1 a wallet, step 2 the PLUCO
+ * account. Sessions are handled by Supabase Auth.
  */
 export function AccountGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { account: walletAccount } = useWallet();
   const writeRoute = routeRole(pathname) === "write";
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
@@ -313,23 +339,22 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const destination = destinationLabel(pathname);
   const heading =
     mode === "signin"
-      ? "Sign in to PLUCO."
+      ? "Sign in to " + destination + "."
       : mode === "signup"
-        ? "Create your account."
+        ? "Create your account for " + destination + "."
         : "Reset your password.";
   const intro =
-    mode === "signin"
-      ? "Use your email and password to enter the marketplace."
-      : mode === "signup"
-        ? "An email and a password is all it takes. Continue with email from Connect and your wallet is created for you."
-        : "Enter your email and we'll send you a link to choose a new password.";
+    mode === "reset"
+      ? "Enter your email and we'll send you a link to choose a new password."
+      : destination + " needs two things, in order: a wallet for onchain actions, then a PLUCO account for artwork uploads.";
 
   return (
     <main className="gate-shell relative grid min-h-screen place-items-center overflow-hidden bg-ink px-5 py-16 text-paper">
       <Circuitry variant="gate" />
-      <div className="relative z-10 w-full max-w-[420px]">
+      <div className="relative z-10 w-full max-w-[460px]">
         <div className="flex justify-center">
           <Logo />
         </div>
@@ -339,7 +364,37 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
           <h1 className="mt-3 text-[28px] leading-[1.1]">{heading}</h1>
           <p className="mt-3 text-[13px] leading-6 text-mute">{intro}</p>
 
-          <form onSubmit={submit} className="mt-7 grid gap-3">
+          {mode !== "reset" ? (
+            <section aria-label="Step 1: wallet" className="mt-7">
+              <h2 className="flex items-center gap-2 text-[13px] font-semibold text-paper">
+                <Wallet size={14} aria-hidden="true" /> Step 1 · Wallet
+              </h2>
+              <p className="mt-1.5 text-[12px] leading-6 text-mute">
+                Continue with email, Google or a passkey and a wallet is created for you,
+                synced across devices — or connect a wallet app you already use.
+              </p>
+              {walletAccount ? (
+                <p role="status" className="mt-3 flex min-w-0 items-center gap-2 border border-line-strong px-4 py-3 text-[13px] text-paper">
+                  <Check size={14} aria-hidden="true" className="shrink-0" />
+                  <span className="truncate">Wallet connected · {shortAddress(walletAccount)}</span>
+                </p>
+              ) : (
+                <WalletButtons className="mt-3" />
+              )}
+            </section>
+          ) : null}
+
+          {mode !== "reset" ? (
+            <div className="mt-7 border-t border-line pt-6">
+              <h2 className="text-[13px] font-semibold text-paper">Step 2 · PLUCO account</h2>
+              <p className="mt-1.5 text-[12px] leading-6 text-mute">
+                A separate email-and-password account. It is needed for artwork uploads
+                and keeps your creator work tied to you.
+              </p>
+            </div>
+          ) : null}
+
+          <form onSubmit={submit} className="mt-5 grid gap-3">
             <label className="grid gap-1.5 text-[12px] text-mute">
               Email
               <input
@@ -426,12 +481,6 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                   ? "Already have an account? Sign in"
                   : "Back to sign in"}
             </button>
-            <Link
-              href="/connect"
-              className="focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-faint transition hover:text-paper"
-            >
-              <Wallet size={13} aria-hidden="true" /> Connect a wallet instead
-            </Link>
           </div>
         </div>
 

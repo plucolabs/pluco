@@ -18,8 +18,8 @@ confirmed to contain:
   first object-path segment matching `auth.uid()`.
 
 The source of truth remains
-`supabase/migrations/20261224000100_pluco_artwork_storage.sql`. GitHub Pages
-does not run database migrations; apply this migration to any replacement or
+`supabase/migrations/20261224000100_pluco_artwork_storage.sql`. Hosting
+(Cloudflare Workers) does not run database migrations; apply this migration to any replacement or
 new Supabase project before enabling creator uploads. The matching
 `supabase/pluco-artwork-storage.sql` file is retained for manual setup.
 

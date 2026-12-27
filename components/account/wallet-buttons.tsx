@@ -21,7 +21,7 @@ export function WalletButtons({ className = "" }: { className?: string }) {
   }
 
   const buttonClass =
-    "focus-ring flex h-12 items-center gap-3 border border-line-strong px-4 text-left text-[13px] font-medium text-paper transition hover:border-paper/40 hover:bg-paper/[.06] disabled:opacity-60";
+    "focus-ring flex min-h-12 w-full min-w-0 items-center gap-3 border border-line-strong px-4 py-2 text-left text-[13px] font-medium text-paper transition hover:border-paper/40 hover:bg-paper/[.06] disabled:opacity-60";
 
   function row(id: string, icon: React.ReactNode, label: string, sub?: string, disabled = false) {
     return (
@@ -33,7 +33,9 @@ export function WalletButtons({ className = "" }: { className?: string }) {
         disabled={connecting || disabled}
         className={buttonClass}
       >
-        {connecting && clicked === id ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : icon}
+        <span className="grid w-5 shrink-0 place-items-center" aria-hidden="true">
+          {connecting && clicked === id ? <Loader2 size={15} className="animate-spin" /> : icon}
+        </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate">{label}</span>
           {sub ? <span className="block truncate text-[11px] font-normal text-faint">{sub}</span> : null}
@@ -49,18 +51,42 @@ export function WalletButtons({ className = "" }: { className?: string }) {
     (wallet) => !/coinbase|metamask/i.test(wallet.rdns) && !/coinbase|metamask/i.test(wallet.name),
   );
 
-  return <div className={"grid gap-2 " + className}>
+  const privySub = (readySub: string) =>
+    emailWallet === "loading"
+      ? "Loading sign-in…"
+      : emailWallet === "setup"
+        ? "Email wallet setup pending"
+        : readySub;
+
+  return <div className={"grid min-w-0 gap-2 " + className}>
     {row(
       "privy",
       <Mail size={18} aria-hidden="true" />,
       "Continue with email",
-      emailWallet === "setup"
-        ? "Email wallet setup pending"
-        : "One-time code · wallet created for you, synced across devices",
+      privySub("One-time code · wallet created for you, synced across devices"),
       emailWallet !== "ready",
     )}
-    {row("privy:google", <GoogleIcon size={18} />, "Continue with Google", undefined, emailWallet !== "ready")}
-    {row("privy:passkey", <Fingerprint size={18} aria-hidden="true" />, "Continue with passkey", undefined, emailWallet !== "ready")}
+    {row(
+      "privy:google",
+      <GoogleIcon size={18} />,
+      "Continue with Google",
+      privySub("Wallet created for you, synced across devices"),
+      emailWallet !== "ready",
+    )}
+    {row(
+      "privy:passkey",
+      <Fingerprint size={18} aria-hidden="true" />,
+      "Continue with passkey",
+      privySub("Use a passkey you already created"),
+      emailWallet !== "ready",
+    )}
+    <div className="flex items-center gap-3 px-1 py-1" aria-hidden="true">
+      <span className="h-px min-w-0 flex-1 bg-line" />
+      <span className="shrink-0 text-[10px] font-medium uppercase tracking-[.18em] text-faint">
+        Or connect a wallet app
+      </span>
+      <span className="h-px min-w-0 flex-1 bg-line" />
+    </div>
     {injected.map((wallet) => row(
       wallet.id,
       wallet.icon ? (
@@ -82,6 +108,6 @@ export function WalletButtons({ className = "" }: { className?: string }) {
       "WalletConnect",
       "Bitget, Trust, Rainbow and other wallet apps",
     )}
-    {error ? <p role="alert" className="text-[12px] leading-5 text-gold">{error}</p> : null}
+    {error ? <p role="alert" className="min-w-0 text-[12px] leading-5 text-gold">{error}</p> : null}
   </div>;
 }

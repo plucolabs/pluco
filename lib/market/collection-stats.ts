@@ -8,6 +8,23 @@
 
 import type { ActivityEvent, MarketItem } from "./types";
 
+/** Active listings scanned per marketplace when building the catalog. */
+export const CATALOG_SCAN_CAP_PER_MARKETPLACE = 220;
+
+/** Disclosure for any count/floor derived from the capped catalog scan. */
+export const CATALOG_SCAN_NOTE =
+  "Counts and floors cover the newest 220 active listings scanned per marketplace; older active listings beyond that scan are not included.";
+
+/** Blocks read per activity window (Base mints a block about every 2 seconds). */
+export const ACTIVITY_WINDOW_BLOCKS = 2000;
+
+/** Honest label for the activity window: 2,000 blocks x ~2s is about 66 minutes. */
+export const ACTIVITY_WINDOW_LABEL = "last ~66 minutes of blocks (2,000 blocks)";
+
+/** Disclosure for sales/volume derived from the activity window. */
+export const ACTIVITY_STATS_NOTE =
+  "Sales and volume cover only the " + ACTIVITY_WINDOW_LABEL + ". \u2014 means no sale was read for that collection in the window, not a lifetime total.";
+
 export type CollectionActivityStats = {
   /** Completed sales in the indexed activity window. */
   sales: number;

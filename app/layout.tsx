@@ -40,7 +40,6 @@ export const metadata: Metadata = {
     title: "PLUCO | Discover, collect and sell art on Base",
     description:
       "Discover digital art, explore collections, and collect or sell artwork on Base.",
-    url: "/",
     images: [
       {
             url: asset("/og/pluco-v6.png"),
@@ -57,7 +56,6 @@ export const metadata: Metadata = {
       "Discover digital art, explore collections, and collect or sell artwork on Base.",
         images: [asset("/og/pluco-v6.png")],
   },
-  alternates: { canonical: "/" },
       icons: {
         icon: [
           { url: asset("/brand/pluco-badge.png"), type: "image/png" },
@@ -70,10 +68,9 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f7f6f4" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
-  ],
+  // PLUCO is dark-only (black/white); no light theme colour.
+  themeColor: "#050505",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({
@@ -89,7 +86,7 @@ export default function RootLayout({
           <MotionProvider>
             <AccountGate>
               <Navbar />
-              <div id="main-content" className="flex w-full flex-1 flex-col">{children}</div>
+              <div id="main-content" tabIndex={-1} className="flex w-full flex-1 flex-col outline-none">{children}</div>
               <SiteFooter />
             </AccountGate>
           </MotionProvider>

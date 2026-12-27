@@ -5,15 +5,14 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowUpDown, Layers, Loader2, Plus, Search, SearchX, TriangleAlert, Users } from "lucide-react";
-import { categoryIcon, CategoryIcon, EmptyState, STAT_ICONS, VerifiedBadge } from "@/components/ui/market-icons";
+import { categoryIcon, CategoryIcon, EmptyState, STAT_ICONS } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth } from "@/lib/market/format";
 import { EthIcon } from "@/components/ui/eth-icon";
-import { ChangeBadge } from "@/components/market/collection-card";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { cn } from "@/lib/cn";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
-import { listedPercent } from "@/lib/market/collection-stats";
+import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE, distinctSellers, listedPercent } from "@/lib/market/collection-stats";
 
 type Sort = "listed" | "floor-asc" | "floor-desc" | "volume" | "sales" | "name";
 
@@ -48,10 +47,13 @@ export function CollectionsView() {
         (!q || c.name.toLowerCase().includes(q) || c.category.toLowerCase().includes(q))
     );
     const floor = (v: number | null, fallback: number) => v ?? fallback;
+    // Unknown window stats sort last, never as a measured zero.
+    const descUnknownLast = (x: number | null, y: number | null) =>
+      x === null && y === null ? 0 : x === null ? 1 : y === null ? -1 : y - x;
     return [...filtered].sort((a, b) => {
       switch (sort) {
-        case "volume": return (statsFor(activityStats, b.key)?.volumeEth ?? b.volumeEth ?? -1) - (statsFor(activityStats, a.key)?.volumeEth ?? a.volumeEth ?? -1);
-        case "sales": return (statsFor(activityStats, b.key)?.sales ?? -1) - (statsFor(activityStats, a.key)?.sales ?? -1);
+        case "volume": return descUnknownLast(statsFor(activityStats, a.key)?.volumeEth ?? a.volumeEth ?? null, statsFor(activityStats, b.key)?.volumeEth ?? b.volumeEth ?? null) || a.name.localeCompare(b.name);
+        case "sales": return descUnknownLast(statsFor(activityStats, a.key)?.sales ?? null, statsFor(activityStats, b.key)?.sales ?? null) || a.name.localeCompare(b.name);
         case "floor-asc": return floor(a.floorEth, Infinity) - floor(b.floorEth, Infinity);
         case "floor-desc": return floor(b.floorEth, -Infinity) - floor(a.floorEth, -Infinity);
         case "name": return a.name.localeCompare(b.name);
@@ -122,6 +124,7 @@ export function CollectionsView() {
         <Layers size={14} aria-hidden="true" />
         {rows.length} of {collections.length} collections
       </p>
+      <p className="mt-1 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE} {ACTIVITY_STATS_NOTE}</p>
 
       {error && !collections.length ? (
         <p role="alert" className="mt-4 flex items-start gap-2.5 rounded-2xl border border-line bg-surface px-5 py-6 text-[13px] leading-6 text-mute">
@@ -167,7 +170,6 @@ export function CollectionsView() {
                   </div>
                   <p className="flex items-center gap-1.5 text-[15px] font-semibold text-paper">
                     <span className="truncate">{row.name}</span>
-                    <VerifiedBadge size={14} className="text-mute" />
                   </p>
                   <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-faint">
                     <CategoryIcon category={row.category} size={14} className="shrink-0" />
@@ -183,19 +185,19 @@ export function CollectionsView() {
                       </dd>
                     </div>
                     <div>
-                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.change size={14} aria-hidden="true" />7d change</dt>
-                      <dd className="mt-1"><ChangeBadge value={row.floorChange7d} /></dd>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.items size={14} aria-hidden="true" />Items</dt>
+                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{row.itemCount === null ? "—" : compact(row.itemCount)}</dd>
                     </div>
                     <div>
-                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.bestOffer size={14} aria-hidden="true" />Best offer</dt>
-                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{row.topOfferEth == null ? "—" : formatEth(row.topOfferEth)}</dd>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.owners size={14} aria-hidden="true" />Sellers</dt>
+                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{compact(distinctSellers((catalog?.items ?? []).filter((i) => i.collectionKey === row.key)))}</dd>
                     </div>
                     <div>
-                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.volume size={14} aria-hidden="true" />Recent volume</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.volume size={14} aria-hidden="true" />Volume (window)</dt>
                       <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{volume === null ? "—" : formatEth(volume)}</dd>
                     </div>
                     <div>
-                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.sales size={14} aria-hidden="true" />Sales</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.sales size={14} aria-hidden="true" />Sales (window)</dt>
                       <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{stats === null ? "—" : compact(stats.sales)}</dd>
                     </div>
                     <div>

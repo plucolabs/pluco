@@ -1,12 +1,14 @@
 "use client";
 
 /**
- * Tradeable tokens on Base with their live market data: price, 24h change, market cap,
- * volume. Tapping a token opens its chart, contract and chain.
+ * A short list of major Base-ecosystem tokens with global market data from
+ * CoinGecko: price, 24h change, market cap and volume are worldwide figures,
+ * not Base-only volume, and this is not every tradeable token. Tapping a
+ * token opens its chart and, where known, its Base contract.
  */
 
 import { useEffect, useState } from "react";
-import { ChartColumn, ChevronDown, Coins, Landmark, Loader2, ScrollText, TrendingDown, TrendingUp, TriangleAlert } from "lucide-react";
+import { ChartColumn, ChevronDown, Coins, Landmark, Loader2, RefreshCw, ScrollText, TrendingDown, TrendingUp, TriangleAlert } from "lucide-react";
 import { TokenIcon } from "@/components/ui/token-icon";
 
 type Token = { symbol: string; name: string; id: string; address?: string };
@@ -39,37 +41,69 @@ function compact(value: number) {
 export function TokenMarketList() {
   const [markets, setMarkets] = useState<Record<string, Market>>({});
   const [selected, setSelected] = useState<string | null>(null);
-  const [seriesState, setSeriesState] = useState<{ symbol: string | null; points: number[] } | null>(null);
+  const [seriesState, setSeriesState] = useState<{ symbol: string | null; points: number[]; error: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const series = seriesState?.symbol === selected ? seriesState.points : [];
+  const seriesError = seriesState?.symbol === selected ? seriesState.error : null;
+  const seriesLoading = selected !== null && seriesState?.symbol !== selected;
 
   useEffect(() => {
+    let live = true;
     const ids = TOKENS.map((t) => t.id).join(",");
     fetch(
       "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=" +
         ids +
         "&price_change_percentage=24h"
     )
-      .then((res) => res.json())
-      .then((data: (Market & { id?: string })[]) => {
+      .then(async (res) => {
+        const data: unknown = await res.json().catch(() => null);
+        // Rate-limit and other error payloads are JSON too — never treat
+        // them as market rows.
+        if (!res.ok || !Array.isArray(data)) {
+          throw new Error(res.status === 429
+            ? "CoinGecko rate limit reached. Global market data is unavailable right now; retry in a minute."
+            : "Global market data could not be loaded (CoinGecko responded " + res.status + ").");
+        }
+        return data as (Market & { id?: string })[];
+      })
+      .then((data) => {
+        if (!live) return;
         const next: Record<string, Market> = {};
         for (const token of TOKENS) {
           const row = data.find((d) => d.id === token.id);
           if (row) next[token.symbol] = row;
         }
+        if (!Object.keys(next).length) throw new Error("CoinGecko returned no market rows for these tokens.");
         setMarkets(next);
+        setError(null);
       })
-      .catch(() => setError("Live market data is not loading right now."));
-  }, []);
+      .catch((cause: unknown) => {
+        if (live) setError(cause instanceof Error ? cause.message : "Global market data is not loading right now.");
+      })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [reloadNonce]);
 
   useEffect(() => {
     if (!selected) return;
+    let live = true;
     const token = TOKENS.find((t) => t.symbol === selected);
     if (!token) return;
     fetch("https://api.coingecko.com/api/v3/coins/" + token.id + "/market_chart?vs_currency=usd&days=1")
-      .then((res) => res.json())
-      .then((data: { prices?: [number, number][] }) => setSeriesState({ symbol: selected, points: (data.prices ?? []).map((p) => p[1]) }))
-      .catch(() => setSeriesState({ symbol: selected, points: [] }));
+      .then(async (res) => {
+        const data = (await res.json().catch(() => null)) as { prices?: [number, number][] } | null;
+        if (!res.ok || !data || !Array.isArray(data.prices)) {
+          throw new Error(res.status === 429 ? "Chart unavailable: CoinGecko rate limit reached." : "Chart data could not be loaded.");
+        }
+        return data.prices.map((p) => p[1]);
+      })
+      .then((points) => { if (live) setSeriesState({ symbol: selected, points, error: null }); })
+      .catch((cause: unknown) => {
+        if (live) setSeriesState({ symbol: selected, points: [], error: cause instanceof Error ? cause.message : "Chart data could not be loaded." });
+      });
+    return () => { live = false; };
   }, [selected]);
 
   const width = 320;
@@ -90,8 +124,22 @@ export function TokenMarketList() {
 
   return (
     <section>
-      <h2 className="flex items-center gap-2 text-[18px] font-semibold"><Coins size={18} aria-hidden="true" className="text-mute" />All tradeable tokens</h2>
-      {error ? <p role="alert" className="mt-2 flex items-center gap-2 text-[12px] text-gold"><TriangleAlert size={14} aria-hidden="true" />{error}</p> : null}
+      <h2 className="flex items-center gap-2 text-[18px] font-semibold"><Coins size={18} aria-hidden="true" className="text-mute" />Major Base-ecosystem tokens</h2>
+      <p className="mt-1 text-[11.5px] leading-5 text-faint">
+        A short curated list, not every tradeable token. Prices, market cap and 24h volume are global
+        CoinGecko figures across all venues — not Base-only volume.
+      </p>
+      {loading ? (
+        <p role="status" className="mt-3 flex items-center gap-2 text-[12px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" />Loading global market data…</p>
+      ) : error ? (
+        <p role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-gold">
+          <TriangleAlert size={14} aria-hidden="true" />
+          <span className="min-w-0 flex-1">{error}</span>
+          <button type="button" onClick={() => { setLoading(true); setError(null); setReloadNonce((value) => value + 1); }} className="btn-secondary h-8 px-3 text-[12px]">
+            <RefreshCw size={14} aria-hidden="true" /> Retry
+          </button>
+        </p>
+      ) : null}
       <ul className="mt-4 divide-y divide-line border-y border-line">
         {TOKENS.map((token) => {
           const open = selected === token.symbol;
@@ -131,21 +179,23 @@ export function TokenMarketList() {
                     <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={`${token.symbol} price chart, last 24 hours`} className="h-[90px] w-full">
                       <path d={path} fill="none" stroke="currentColor" strokeWidth="1.5" className="text-paper" />
                     </svg>
+                  ) : seriesLoading ? (
+                    <p role="status" className="flex items-center gap-2 text-[12px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" />Loading chart…</p>
                   ) : (
-                    <p className="flex items-center gap-2 text-[12px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" />Loading chart…</p>
+                    <p role="alert" className="flex items-center gap-2 text-[12px] text-gold"><TriangleAlert size={14} aria-hidden="true" />{seriesError ?? "No chart data returned for this token."}</p>
                   )}
                   <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[11.5px]">
                     <div className="flex justify-between">
-                      <dt className="flex items-center gap-1.5 text-mute"><ChartColumn size={14} aria-hidden="true" />24h volume</dt>
+                      <dt className="flex items-center gap-1.5 text-mute"><ChartColumn size={14} aria-hidden="true" />24h volume (global)</dt>
                       <dd className="num text-paper">{m?.total_volume ? compact(m.total_volume) : "—"}</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="flex items-center gap-1.5 text-mute"><Coins size={14} aria-hidden="true" />Market cap</dt>
+                      <dt className="flex items-center gap-1.5 text-mute"><Coins size={14} aria-hidden="true" />Market cap (global)</dt>
                       <dd className="num text-paper">{m?.market_cap ? compact(m.market_cap) : "—"}</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="flex items-center gap-1.5 text-mute"><Landmark size={14} aria-hidden="true" />Chain</dt>
-                      <dd className="text-paper">Base</dd>
+                      <dt className="flex items-center gap-1.5 text-mute"><Landmark size={14} aria-hidden="true" />Base contract</dt>
+                      <dd className="text-paper">{token.address ? "Listed below" : "—"}</dd>
                     </div>
                     {token.address ? (
                       <div className="flex justify-between gap-2">

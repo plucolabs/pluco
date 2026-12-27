@@ -1,6 +1,15 @@
 import { AppBottomNav } from "@/components/layout/app-bottom-nav";
 
-export const metadata = { title: "Home" };
+import type { Metadata } from "next";
+
+// Signed-in app surface: not indexable content (also disallowed in
+// robots.ts). No canonical here — it would be inherited by every /app/*
+// sub-route and point them all at /app/.
+export const metadata: Metadata = {
+  title: "Home",
+  description: "Your PLUCO home: feed, explore and wallet on Base.",
+  robots: { index: false, follow: true },
+};
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (

@@ -1,16 +1,55 @@
 "use client";
 
-import { useState } from "react";
-import { BrowserProvider, Contract, parseEther } from "ethers";
-import { ExternalLink, Loader2, Store, Tag } from "lucide-react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { BrowserProvider, Contract, Interface, JsonRpcProvider, formatEther, parseEther } from "ethers";
+import { ExternalLink, Loader2, Store, Tag, TriangleAlert } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
-import { BASE_MAINNET, isTokenId, loadChainConfig } from "@/lib/chain-config";
+import { BASE_MAINNET, isTokenId, loadChainConfig, short } from "@/lib/chain-config";
+import { BASE_RPC_URL } from "@/lib/rpc";
 
-const ERC721 = ["function ownerOf(uint256 tokenId) view returns(address)", "function approve(address to,uint256 tokenId)"];
-const MARKET = ["function list(address collection,uint256 tokenId,uint256 price) returns(uint256)"];
+const ERC721 = [
+  "function ownerOf(uint256 tokenId) view returns(address)",
+  "function approve(address to,uint256 tokenId)",
+  "function getApproved(uint256 tokenId) view returns(address)",
+  "function isApprovedForAll(address owner,address operator) view returns(bool)",
+  "function supportsInterface(bytes4 interfaceId) view returns(bool)",
+  "function royaltyInfo(uint256 tokenId,uint256 salePrice) view returns(address receiver,uint256 amount)",
+  "function name() view returns(string)",
+];
+const MARKET = [
+  "function list(address collection,uint256 tokenId,uint256 price) returns(uint256)",
+  "function feeBps() view returns(uint96)",
+  "function activeListing(address collection,uint256 tokenId) view returns(uint256)",
+  "function listings(uint256 listingId) view returns(address seller,address collection,uint256 tokenId,uint256 price,bool active)",
+  "event Listed(uint256 indexed listingId,address indexed collection,uint256 indexed tokenId,address seller,uint256 price)",
+];
+const REGISTRY = [
+  "function isRegistered(address collection) view returns(bool)",
+  "function isActive(address collection) view returns(bool)",
+];
+const ERC721_INTERFACE_ID = "0x80ac58cd";
+const ZERO = "0x0000000000000000000000000000000000000000";
+
+type Preview = {
+  key: string;
+  state: "loading" | "ready" | "error";
+  error: string;
+  isErc721: boolean | null;
+  collectionName: string;
+  owner: string | null;
+  registry: "active" | "inactive" | "unregistered" | "unknown";
+  existingListingId: string | null;
+  existingSeller: string | null;
+  existingPriceWei: bigint | null;
+  feeBps: bigint | null;
+  royaltyReceiver: string | null;
+  royaltyWei: bigint | null;
+  approved: boolean | null;
+};
 
 export default function SellPage() {
   const { account, provider, switchChain, error: walletError } = useWallet();
@@ -20,15 +59,158 @@ export default function SellPage() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [txHash, setTxHash] = useState("");
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [listedItem, setListedItem] = useState<{ collection: string; tokenId: string; listingId: string } | null>(null);
+
+  // Prefill from profile "Sell" links: /sell?collection=0x…&tokenId=1
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedCollection = params.get("collection") ?? "";
+    const requestedToken = params.get("tokenId") ?? "";
+    queueMicrotask(() => {
+      if (/^0x[0-9a-fA-F]{40}$/.test(requestedCollection)) setCollection(requestedCollection);
+      if (isTokenId(requestedToken)) setTokenId(requestedToken);
+    });
+  }, []);
+
+  const collectionValid = /^0x[0-9a-fA-F]{40}$/.test(collection.trim());
+  const tokenValid = isTokenId(tokenId.trim());
+  let priceWei: bigint | null = null;
+  try {
+    if (price.trim()) priceWei = parseEther(price.trim());
+  } catch {
+    priceWei = null;
+  }
+  const previewKey = [collection.trim().toLowerCase(), tokenId.trim(), priceWei?.toString() ?? "", account?.toLowerCase() ?? ""].join(":");
+  const currentPreview = preview?.key === previewKey ? preview : null;
+
+  // Live onchain preview: ERC-721 check, registry status, duplicate listing,
+  // marketplace fee, EIP-2981 royalty and current approval.
+  useEffect(() => {
+    if (!collectionValid || !tokenValid) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setPreview({
+          key: previewKey, state: "loading", error: "", isErc721: null, collectionName: "",
+          owner: null, registry: "unknown", existingListingId: null, existingSeller: null,
+          existingPriceWei: null, feeBps: null, royaltyReceiver: null, royaltyWei: null, approved: null,
+        });
+        try {
+          const config = await loadChainConfig();
+          const read = new JsonRpcProvider(BASE_RPC_URL, BASE_MAINNET, { staticNetwork: true });
+          const nft = new Contract(collection.trim(), ERC721, read);
+          const market = new Contract(config.marketplace, MARKET, read);
+          const registry = config.registry ? new Contract(config.registry, REGISTRY, read) : null;
+          const id = BigInt(tokenId.trim());
+          const [isErc721, name, owner, registered, active, feeBps, activeListing, approvedTo, approvedAll, royalty] =
+            await Promise.all([
+              nft.supportsInterface(ERC721_INTERFACE_ID).then(Boolean).catch(() => null),
+              nft.name().then(String).catch(() => ""),
+              nft.ownerOf(id).then(String).catch(() => null),
+              registry ? registry.isRegistered(collection.trim()).then(Boolean).catch(() => null) : Promise.resolve(null),
+              registry ? registry.isActive(collection.trim()).then(Boolean).catch(() => null) : Promise.resolve(null),
+              market.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
+              market.activeListing(collection.trim(), id).then((value: bigint) => BigInt(value)).catch(() => null),
+              nft.getApproved(id).then(String).catch(() => null),
+              account ? nft.isApprovedForAll(account, config.marketplace).then(Boolean).catch(() => null) : Promise.resolve(null),
+              priceWei && priceWei > BigInt(0)
+                ? nft.royaltyInfo(id, priceWei).catch(() => null)
+                : Promise.resolve(null),
+            ]);
+          let existingListingId: string | null = null;
+          let existingSeller: string | null = null;
+          let existingPriceWei: bigint | null = null;
+          if (activeListing !== null && activeListing > BigInt(0)) {
+            const listingId = activeListing - BigInt(1);
+            const row = await market.listings(listingId).catch(() => null);
+            if (row && Boolean(row[4])) {
+              existingListingId = listingId.toString();
+              existingSeller = String(row[0]);
+              existingPriceWei = BigInt(row[3]);
+            }
+          }
+          if (!live) return;
+          setPreview({
+            key: previewKey,
+            state: "ready",
+            error: "",
+            isErc721,
+            collectionName: name,
+            owner,
+            registry: registered === null && active === null ? "unknown" : !registered ? "unregistered" : active ? "active" : "inactive",
+            existingListingId,
+            existingSeller,
+            existingPriceWei,
+            feeBps,
+            royaltyReceiver: royalty ? String(royalty[0]) : null,
+            royaltyWei: royalty ? BigInt(royalty[1]) : null,
+            approved: approvedTo === null && approvedAll === null
+              ? null
+              : Boolean(approvedAll) || (approvedTo !== null && approvedTo.toLowerCase() === config.marketplace.toLowerCase()),
+          });
+        } catch (error) {
+          if (!live) return;
+          setPreview({
+            key: previewKey, state: "error",
+            error: error instanceof Error ? error.message : "Could not read this token from Base.",
+            isErc721: null, collectionName: "", owner: null, registry: "unknown",
+            existingListingId: null, existingSeller: null, existingPriceWei: null,
+            feeBps: null, royaltyReceiver: null, royaltyWei: null, approved: null,
+          });
+        }
+      })();
+    }, 450);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+    // previewKey captures every input this read depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewKey, collectionValid, tokenValid]);
+
+  const feeWei = priceWei !== null && currentPreview?.feeBps != null
+    ? (priceWei * currentPreview.feeBps) / BigInt(10_000)
+    : null;
+  // The marketplace caps royalty at what remains after its fee.
+  const royaltyWei = priceWei !== null && feeWei !== null && currentPreview?.royaltyWei != null
+    ? (currentPreview.royaltyReceiver?.toLowerCase() === ZERO
+        ? BigInt(0)
+        : currentPreview.royaltyWei > priceWei - feeWei
+          ? priceWei - feeWei
+          : currentPreview.royaltyWei)
+    : null;
+  const netWei = priceWei !== null && feeWei !== null && royaltyWei !== null
+    ? priceWei - feeWei - royaltyWei
+    : null;
+  const blockedReason = !currentPreview || currentPreview.state !== "ready"
+    ? null
+    : currentPreview.isErc721 === false
+      ? "This contract does not report the ERC-721 interface (supportsInterface 0x80ac58cd), so it cannot be listed here."
+      : currentPreview.owner === null
+        ? "That token could not be found on this contract (ownerOf failed). Check the collection address and token ID."
+        : account && currentPreview.owner.toLowerCase() !== account.toLowerCase()
+          ? "This wallet does not own that token (owner is " + short(currentPreview.owner) + ")."
+          : currentPreview.registry === "unregistered"
+            ? "This collection is not registered in the PLUCO registry, and the marketplace contract rejects listings for unregistered collections. Register it in Creator Studio first."
+            : currentPreview.registry === "inactive"
+              ? "This collection is delisted in the PLUCO registry, and the marketplace contract rejects new listings while delisted. Relist it in Creator Studio first."
+              : currentPreview.existingListingId !== null
+                ? "This token already has an active PLUCO listing" +
+                  (currentPreview.existingPriceWei !== null ? " at " + formatEther(currentPreview.existingPriceWei) + " ETH" : "") +
+                  (currentPreview.existingSeller && account && currentPreview.existingSeller.toLowerCase() === account.toLowerCase()
+                    ? " from your wallet. Update its price or cancel it from the item page instead of listing twice."
+                    : ". Listing again is blocked until that listing is cancelled or sold.")
+                : null;
 
   async function list() {
     setTxHash("");
+    setListedItem(null);
     if (!account || !provider) { setStatus("Connect a wallet first."); return; }
-    if (!/^0x[0-9a-fA-F]{40}$/.test(collection.trim())) { setStatus("Enter a valid collection contract address."); return; }
-    if (!isTokenId(tokenId.trim())) { setStatus("Enter a valid token ID."); return; }
-    try {
-      if (!price.trim() || parseEther(price.trim()) <= BigInt(0)) { setStatus("Enter a price greater than zero."); return; }
-    } catch { setStatus("Enter a valid ETH price."); return; }
+    if (!collectionValid) { setStatus("Enter a valid collection contract address."); return; }
+    if (!tokenValid) { setStatus("Enter a valid token ID."); return; }
+    if (priceWei === null || priceWei <= BigInt(0)) { setStatus("Enter a valid ETH price greater than zero."); return; }
+    if (blockedReason) { setStatus(blockedReason); return; }
     setBusy(true);
     setStatus("");
     try {
@@ -42,32 +224,62 @@ export default function SellPage() {
       }
       const nft = new Contract(collection.trim(), ERC721, signer);
       const market = new Contract(config.marketplace, MARKET, signer);
-      const owner = await nft.ownerOf(BigInt(tokenId.trim()));
-      if (owner.toLowerCase() !== account.toLowerCase()) throw new Error("This wallet does not own that token.");
-      setStatus("Simulating approval…");
-      await nft.approve.staticCall(config.marketplace, BigInt(tokenId.trim()));
-      setStatus("Approve the marketplace in your wallet…");
-      const approval = await nft.approve(config.marketplace, BigInt(tokenId.trim()));
-      setTxHash(approval.hash);
-      setStatus("Approval submitted. Waiting for Base confirmation…");
-      const approvalReceipt = await approval.wait();
-      if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("Approval transaction was not confirmed successfully.");
+      const id = BigInt(tokenId.trim());
+      // Re-verify at signing time; the preview may be stale.
+      const [isErc721, owner, active, existing] = await Promise.all([
+        nft.supportsInterface(ERC721_INTERFACE_ID).catch(() => null),
+        nft.ownerOf(id),
+        config.registry
+          ? new Contract(config.registry, REGISTRY, signer).isActive(collection.trim()).catch(() => null)
+          : Promise.resolve(null),
+        market.activeListing(collection.trim(), id).catch(() => null),
+      ]);
+      if (isErc721 === false) throw new Error("This contract does not report the ERC-721 interface, so it cannot be listed.");
+      if (String(owner).toLowerCase() !== account.toLowerCase()) throw new Error("This wallet does not own that token.");
+      if (active === false) throw new Error("This collection is not active in the PLUCO registry (unregistered or delisted), so the marketplace would reject the listing. Register or relist it in Creator Studio first.");
+      if (existing !== null && BigInt(existing) > BigInt(0)) {
+        const row = await market.listings(BigInt(existing) - BigInt(1)).catch(() => null);
+        if (row && Boolean(row[4])) throw new Error("This token already has an active listing. Update or cancel it from the item page instead of listing twice.");
+      }
+      const alreadyApproved = currentPreview?.approved === true;
+      if (!alreadyApproved) {
+        setStatus("Simulating approval…");
+        await nft.approve.staticCall(config.marketplace, id);
+        setStatus("Approve the marketplace in your wallet. This approval is for this token only and stays in place until the token moves or you revoke it — including after a cancelled listing.");
+        const approval = await nft.approve(config.marketplace, id);
+        setTxHash(approval.hash);
+        setStatus("Approval submitted. Waiting for Base confirmation…");
+        const approvalReceipt = await approval.wait();
+        if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("Approval transaction was not confirmed successfully.");
+      } else {
+        setStatus("Marketplace already approved for this token; no new approval needed.");
+      }
       setStatus("Simulating listing…");
-      await market.list.staticCall(collection.trim(), BigInt(tokenId.trim()), parseEther(price.trim()));
+      await market.list.staticCall(collection.trim(), id, priceWei);
       setStatus("Confirm listing in your wallet…");
-      const tx = await market.list(collection.trim(), BigInt(tokenId.trim()), parseEther(price.trim()));
+      const tx = await market.list(collection.trim(), id, priceWei);
       setTxHash(tx.hash);
       setStatus("Listing transaction submitted. Waiting for Base confirmation…");
       const listingReceipt = await tx.wait();
       if (!listingReceipt || listingReceipt.status !== 1) throw new Error("Listing transaction was not confirmed successfully.");
-      setStatus("Listing confirmed. View it in the marketplace.");
+      let listingId = "";
+      try {
+        const iface = new Interface(MARKET);
+        for (const log of listingReceipt.logs ?? []) {
+          if (log.address.toLowerCase() !== config.marketplace.toLowerCase()) continue;
+          const parsed = iface.parseLog({ topics: [...log.topics], data: log.data });
+          if (parsed?.name === "Listed") listingId = BigInt(parsed.args[0]).toString();
+        }
+      } catch { /* item link below does not need the listing id */ }
+      setListedItem({ collection: collection.trim(), tokenId: tokenId.trim(), listingId });
+      setStatus("Listing confirmed on Base" + (listingId ? " (listing #" + listingId + ")" : "") + ".");
     } catch (err) {
       const code = (err as { code?: number }).code;
       setStatus(code === 4001 ? "Transaction cancelled in wallet." : err instanceof Error ? err.message : "Listing failed.");
     } finally { setBusy(false); }
   }
 
-  const inputClass = "focus-ring mt-2 w-full border border-line bg-transparent p-3 font-mono text-sm text-paper";
+  const inputClass = "focus-ring mt-2 w-full border border-line bg-transparent p-3 font-mono text-sm text-paper disabled:opacity-50";
 
   return (
     <main>
@@ -77,8 +289,9 @@ export default function SellPage() {
           <p className="eyebrow">Non-custodial</p>
           <h2 className="mt-4 text-[26px] leading-[1.15]">List from your wallet.</h2>
           <p className="mt-5 max-w-[320px] text-[13px] leading-6 text-mute">
-            Your NFT stays in your wallet until the sale. The active marketplace fee is configured onchain;
-            EIP-2981 royalties may also apply. Listing is not guaranteed until confirmed onchain.
+            Your NFT stays in your wallet until the sale. The marketplace fee and any EIP-2981
+            royalty are read from Base and previewed before you sign. Listing is not guaranteed
+            until confirmed onchain.
           </p>
           <div className="mt-8"><Button href="/marketplace">Go to marketplace</Button></div>
         </div>
@@ -94,37 +307,91 @@ export default function SellPage() {
             <p className="mb-6 break-all font-mono text-[12px] text-mute">Listing from {account}</p>
           )}
           <form onSubmit={(event) => { event.preventDefault(); void list(); }}>
-            <label htmlFor="sell-collection" className="block text-xs text-mute">Collection contract address</label>
-            <input
-              id="sell-collection"
-              value={collection}
-              onChange={(e) => setCollection(e.target.value)}
-              placeholder="0x…"
-              spellCheck={false}
-              required
-              className={inputClass}
-            />
-            <label htmlFor="sell-token" className="mt-5 block text-xs text-mute">Token ID</label>
-            <input
-              id="sell-token"
-              value={tokenId}
-              onChange={(e) => setTokenId(e.target.value)}
-              inputMode="numeric"
-              placeholder="1"
-              required
-              className={inputClass}
-            />
-            <label htmlFor="sell-price" className="mt-5 block text-xs text-mute">Listing price (ETH)</label>
-            <input
-              id="sell-price"
-              value={price}
-              onChange={(e) => setPrice(e.target.value)}
-              inputMode="decimal"
-              placeholder="0.01"
-              required
-              className={inputClass}
-            />
-            <button type="submit" disabled={busy || !account} className="btn mt-6 w-full disabled:opacity-50">
+            <fieldset disabled={busy} className="min-w-0">
+              <label htmlFor="sell-collection" className="block text-xs text-mute">Collection contract address</label>
+              <input
+                id="sell-collection"
+                value={collection}
+                onChange={(e) => setCollection(e.target.value)}
+                placeholder="0x…"
+                spellCheck={false}
+                required
+                className={inputClass}
+              />
+              <label htmlFor="sell-token" className="mt-5 block text-xs text-mute">Token ID</label>
+              <input
+                id="sell-token"
+                value={tokenId}
+                onChange={(e) => setTokenId(e.target.value)}
+                inputMode="numeric"
+                placeholder="1"
+                required
+                className={inputClass}
+              />
+              <label htmlFor="sell-price" className="mt-5 block text-xs text-mute">Listing price (ETH)</label>
+              <input
+                id="sell-price"
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+                inputMode="decimal"
+                placeholder="0.01"
+                required
+                className={inputClass}
+              />
+            </fieldset>
+
+            {collectionValid && tokenValid ? (
+              <div className="mt-5 border border-line bg-ink/40 p-4 text-[12px] leading-6" aria-live="polite">
+                {currentPreview === null || currentPreview.state === "loading" ? (
+                  <p className="flex items-center gap-2 text-mute"><Loader2 size={13} className="animate-spin" aria-hidden="true" /> Checking this token on Base…</p>
+                ) : currentPreview.state === "error" ? (
+                  <p role="alert" className="text-gold">Could not verify this token: {currentPreview.error}</p>
+                ) : (
+                  <>
+                    <p className="text-body">
+                      {currentPreview.collectionName || short(collection.trim())} #{tokenId.trim()}
+                      {" · "}{currentPreview.isErc721 === true ? "ERC-721 verified" : currentPreview.isErc721 === false ? "not ERC-721" : "ERC-721 status unknown"}
+                      {" · "}owner {currentPreview.owner ? short(currentPreview.owner) : "unknown"}
+                      {" · "}registry {currentPreview.registry}
+                    </p>
+                    {blockedReason ? (
+                      <p role="alert" className="mt-2 flex items-start gap-1.5 text-gold">
+                        <TriangleAlert size={13} aria-hidden="true" className="mt-1 shrink-0" />{blockedReason}
+                      </p>
+                    ) : null}
+                    {currentPreview.registry === "unknown" ? (
+                      <p className="mt-2 text-faint">Registry status could not be read; it will be re-checked before signing.</p>
+                    ) : null}
+                    {priceWei !== null && priceWei > BigInt(0) ? (
+                      <dl className="mt-3 space-y-1 border-t border-line pt-3">
+                        <div className="flex justify-between gap-3"><dt className="text-faint">Listing price</dt><dd className="num text-paper">{formatEther(priceWei)} ETH</dd></div>
+                        <div className="flex justify-between gap-3">
+                          <dt className="text-faint">Marketplace fee{currentPreview.feeBps !== null ? " (" + Number(currentPreview.feeBps) / 100 + "%)" : ""}</dt>
+                          <dd className="num text-paper">{feeWei === null ? "— unknown" : "−" + formatEther(feeWei) + " ETH"}</dd>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <dt className="text-faint">Creator royalty (EIP-2981){currentPreview.royaltyReceiver && currentPreview.royaltyReceiver.toLowerCase() !== ZERO ? " to " + short(currentPreview.royaltyReceiver) : ""}</dt>
+                          <dd className="num text-paper">{royaltyWei === null ? "— unknown" : "−" + formatEther(royaltyWei) + " ETH"}</dd>
+                        </div>
+                        <div className="flex justify-between gap-3 border-t border-line pt-1.5">
+                          <dt className="font-medium text-paper">You receive if sold at this price</dt>
+                          <dd className="num font-semibold text-paper">{netWei === null ? "— unknown" : formatEther(netWei) + " ETH"}</dd>
+                        </div>
+                      </dl>
+                    ) : (
+                      <p className="mt-2 text-faint">Enter a price to preview the marketplace fee, royalty and your net proceeds.</p>
+                    )}
+                    <p className="mt-3 text-[11px] leading-5 text-faint">
+                      {currentPreview.approved
+                        ? "The marketplace is already approved for this token, so only the listing transaction is needed."
+                        : "Listing first approves the marketplace for this token only. That approval persists until the token transfers or you revoke it — it does not end when a listing is cancelled; after cancelling, the item page offers a one-click revoke."}
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : null}
+
+            <button type="submit" disabled={busy || !account || Boolean(blockedReason)} className="btn mt-6 w-full disabled:opacity-50">
               {busy
                 ? <><Loader2 size={14} className="animate-spin" aria-hidden="true" /> Processing…</>
                 : <><Store size={14} aria-hidden="true" /> Approve and list</>}
@@ -140,6 +407,14 @@ export default function SellPage() {
                 </a>
               ) : null}
             </p>
+          ) : null}
+          {listedItem ? (
+            <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
+              <Link className="link-underline text-paper" href={"/items/" + encodeURIComponent(listedItem.collection.toLowerCase() + ":" + listedItem.tokenId) + "/"}>
+                View your listed item
+              </Link>
+              <Link className="link-underline text-body" href="/marketplace">View in marketplace</Link>
+            </div>
           ) : null}
           {account && walletError ? <p role="alert" className="mt-3 text-sm text-gold">{walletError}</p> : null}
         </div>

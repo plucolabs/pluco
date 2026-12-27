@@ -17,20 +17,55 @@ export type ArtworkMetadata = {
   attributes: ArtworkTrait[];
 };
 
-/** Parse "Type: Value" lines from the create-item form into ERC-721 traits. */
-export function parseTraits(input: string): ArtworkTrait[] {
+export type ParsedTraits = { traits: ArtworkTrait[]; warnings: string[] };
+
+/**
+ * Parse "Type: Value" lines into ERC-721 traits, reporting every line that
+ * would be dropped so the UI can surface it instead of silently losing data.
+ */
+export function parseTraitsWithWarnings(input: string): ParsedTraits {
   const traits: ArtworkTrait[] = [];
-  for (const line of input.split("\n")) {
+  const warnings: string[] = [];
+  const lines = input.split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (!line.trim()) continue;
+    const label = "Trait line " + (index + 1) + " (\u201c" + line.trim().slice(0, 60) + "\u201d)";
     const separator = line.indexOf(":");
-    if (separator <= 0) continue;
+    if (separator <= 0) {
+      warnings.push(label + " has no \u201cType: Value\u201d colon and will be dropped.");
+      continue;
+    }
     const type = line.slice(0, separator).trim();
     const value = line.slice(separator + 1).trim();
-    if (!type || !value || type.length > 64 || value.length > 128) continue;
-    if (traits.some((trait) => trait.trait_type.toLowerCase() === type.toLowerCase())) continue;
+    if (!type || !value) {
+      warnings.push(label + " needs both a type and a value and will be dropped.");
+      continue;
+    }
+    if (type.length > 64) {
+      warnings.push(label + " has a type over 64 characters and will be dropped.");
+      continue;
+    }
+    if (value.length > 128) {
+      warnings.push(label + " has a value over 128 characters and will be dropped.");
+      continue;
+    }
+    if (traits.some((trait) => trait.trait_type.toLowerCase() === type.toLowerCase())) {
+      warnings.push(label + " duplicates the \u201c" + type + "\u201d trait type; only the first is kept.");
+      continue;
+    }
+    if (traits.length >= 32) {
+      warnings.push(label + " exceeds the 32-trait limit and will be dropped.");
+      continue;
+    }
     traits.push({ trait_type: type, value });
-    if (traits.length >= 32) break;
   }
-  return traits;
+  return { traits, warnings };
+}
+
+/** Parse "Type: Value" lines from the create-item form into ERC-721 traits. */
+export function parseTraits(input: string): ArtworkTrait[] {
+  return parseTraitsWithWarnings(input).traits;
 }
 
 export type CollectionProfileInput = {

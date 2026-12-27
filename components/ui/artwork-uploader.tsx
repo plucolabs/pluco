@@ -1,13 +1,34 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
-import { BookOpen, ImagePlus, Loader2, UploadCloud } from "lucide-react";
+import { BookOpen, CheckCircle2, ImagePlus, Loader2, TriangleAlert, UploadCloud } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase";
 import { uploadArtworkAndMetadata } from "@/lib/artwork-storage";
-import { parseTraits, validateArtworkFile } from "@/lib/artwork";
+import { parseTraitsWithWarnings, validateArtworkFile } from "@/lib/artwork";
 
-export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => void }) {
+type UploadedSummary = {
+  uri: string;
+  name: string;
+  description: string;
+  traitCount: number;
+  fileName: string;
+  fileSize: number;
+};
+
+/**
+ * Uploads artwork + metadata. Any edit to the file, title, description or
+ * traits after a successful upload invalidates that upload: `onUploaded(null)`
+ * is called so a stale metadata URI can never be minted, and the user must
+ * re-upload before the piece is ready again.
+ */
+export function ArtworkUploader({
+  onUploaded,
+  disabled = false,
+}: {
+  onUploaded: (uri: string | null) => void;
+  disabled?: boolean;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
@@ -16,19 +37,32 @@ export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => v
   const [traits, setTraits] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [uploaded, setUploaded] = useState<UploadedSummary | null>(null);
+
+  const parsedTraits = useMemo(() => parseTraitsWithWarnings(traits), [traits]);
+  const locked = busy || disabled;
 
   useEffect(() => {
     if (!preview) return;
     return () => URL.revokeObjectURL(preview);
   }, [preview]);
 
+  /** Drop the previously uploaded URI the moment anything it encodes changes. */
+  function invalidateUploaded() {
+    if (!uploaded) return;
+    setUploaded(null);
+    onUploaded(null);
+    setStatus("Changed after upload — the previous metadata no longer matches this piece, so it was discarded. Upload again to prepare the updated piece.");
+  }
+
   function chooseFile(next: File | null) {
-    setStatus("");
+    invalidateUploaded();
     setFile(next);
     setPreview(next ? URL.createObjectURL(next) : "");
     if (next) {
       const issue = validateArtworkFile(next);
       if (issue) setStatus(issue);
+      else if (!uploaded) setStatus("");
     }
   }
 
@@ -50,10 +84,25 @@ export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => v
       if (error) throw new Error("Could not verify your PLUCO account: " + error.message);
       const userId = data.session?.user.id;
       if (!userId) throw new Error("Sign in to your PLUCO account before uploading artwork. Wallet connection alone is not an account session.");
-      const uri = await uploadArtworkAndMetadata(supabase, userId, file, name, description, parseTraits(traits));
+      const uri = await uploadArtworkAndMetadata(supabase, userId, file, name, description, parsedTraits.traits);
+      setUploaded({
+        uri,
+        name: name.trim(),
+        description: description.trim(),
+        traitCount: parsedTraits.traits.length,
+        fileName: file.name,
+        fileSize: file.size,
+      });
       onUploaded(uri);
-      setStatus("Artwork uploaded and public metadata verified. The metadata URL is ready to mint.");
+      setStatus(
+        "Artwork uploaded and public metadata verified. The metadata URL below is ready to mint." +
+          (parsedTraits.warnings.length
+            ? " Note: " + parsedTraits.warnings.length + " trait line(s) were dropped — see the warnings above."
+            : "")
+      );
     } catch (error) {
+      setUploaded(null);
+      onUploaded(null);
       setStatus(error instanceof Error ? error.message : "Artwork upload failed.");
     } finally {
       setBusy(false);
@@ -72,29 +121,41 @@ export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => v
 
       <label className="mt-4 block">
         <span className="text-xs text-body">Artwork title</span>
-        <input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} placeholder="Name this piece" className="focus-ring mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper" />
+        <input value={name} disabled={locked} onChange={(event) => { invalidateUploaded(); setName(event.target.value); }} maxLength={100} placeholder="Name this piece" className="focus-ring mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper disabled:opacity-50" />
       </label>
       <label className="mt-3 block">
         <span className="text-xs text-body">Description <span className="text-faint">(optional)</span></span>
-        <textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={1000} rows={3} placeholder="Tell collectors about the work" className="focus-ring mt-2 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper" />
+        <textarea value={description} disabled={locked} onChange={(event) => { invalidateUploaded(); setDescription(event.target.value); }} maxLength={1000} rows={3} placeholder="Tell collectors about the work" className="focus-ring mt-2 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper disabled:opacity-50" />
       </label>
 
       <label className="mt-3 block">
         <span className="text-xs text-body">Traits <span className="text-faint">(optional, one per line as Type: Value)</span></span>
-        <textarea value={traits} onChange={(event) => setTraits(event.target.value)} rows={3} placeholder={"Background: Obsidian\nFinish: Matte"} className="focus-ring mt-2 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper" />
+        <textarea value={traits} disabled={locked} onChange={(event) => { invalidateUploaded(); setTraits(event.target.value); }} rows={3} placeholder={"Background: Obsidian\nFinish: Matte"} className="focus-ring mt-2 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper disabled:opacity-50" />
       </label>
+      {parsedTraits.warnings.length ? (
+        <div role="alert" className="mt-2 border border-line bg-surface p-3">
+          <p className="flex items-center gap-1.5 text-[11px] font-medium text-gold"><TriangleAlert size={13} aria-hidden="true" />These trait lines will not be included:</p>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] leading-5 text-body">
+            {parsedTraits.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+          </ul>
+          <p className="mt-1.5 text-[11px] text-faint">{parsedTraits.traits.length} valid trait{parsedTraits.traits.length === 1 ? "" : "s"} will be uploaded. Fix the lines above if that is not what you want.</p>
+        </div>
+      ) : traits.trim() ? (
+        <p className="mt-2 text-[11px] text-faint">{parsedTraits.traits.length} trait{parsedTraits.traits.length === 1 ? "" : "s"} parsed.</p>
+      ) : null}
 
       <input
         ref={inputRef}
         type="file"
         accept="image/png,image/jpeg,image/webp,image/gif"
         className="sr-only"
+        disabled={locked}
         onChange={(event) => {
           chooseFile(event.currentTarget.files?.[0] ?? null);
           event.currentTarget.value = "";
         }}
       />
-      <button type="button" onClick={() => inputRef.current?.click()} className="focus-ring mt-3 flex w-full items-center gap-3 rounded-lg border border-dashed border-line-strong p-3 text-left transition hover:border-paper/50">
+      <button type="button" disabled={locked} onClick={() => inputRef.current?.click()} className="focus-ring mt-3 flex w-full items-center gap-3 rounded-lg border border-dashed border-line-strong p-3 text-left transition hover:border-paper/50 disabled:opacity-50">
         {preview ? (
           <Image src={preview} alt="Artwork preview" width={64} height={64} unoptimized className="h-16 w-16 rounded-md object-cover" />
         ) : (
@@ -107,10 +168,25 @@ export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => v
         <UploadCloud size={16} aria-hidden="true" className="shrink-0 text-body" />
       </button>
 
-      <button type="button" onClick={() => void upload()} disabled={busy || !file || !name.trim()} className="focus-ring mt-3 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-5 py-3 text-sm font-semibold text-ink disabled:opacity-45">
+      <button type="button" onClick={() => void upload()} disabled={locked || !file || !name.trim()} className="focus-ring mt-3 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-5 py-3 text-sm font-semibold text-ink disabled:opacity-45">
         {busy ? <Loader2 size={16} aria-hidden="true" className="animate-spin" /> : <UploadCloud size={16} aria-hidden="true" />}
-        {busy ? "Uploading…" : "Upload artwork and prepare piece"}
+        {busy ? "Uploading…" : uploaded ? "Re-upload artwork and metadata" : "Upload artwork and prepare piece"}
       </button>
+
+      {uploaded ? (
+        <div className="mt-3 border border-line bg-surface p-3" role="status">
+          <p className="flex items-center gap-1.5 text-xs font-medium text-paper"><CheckCircle2 size={14} aria-hidden="true" />Uploaded — ready to mint</p>
+          <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] leading-5">
+            <div><dt className="text-faint">Title</dt><dd className="truncate text-body">{uploaded.name}</dd></div>
+            <div><dt className="text-faint">File</dt><dd className="truncate text-body">{uploaded.fileName} ({Math.max(1, Math.round(uploaded.fileSize / 1024))} KB)</dd></div>
+            <div><dt className="text-faint">Traits</dt><dd className="text-body">{uploaded.traitCount}</dd></div>
+            <div><dt className="text-faint">Description</dt><dd className="truncate text-body">{uploaded.description || "—"}</dd></div>
+          </dl>
+          <p className="mt-2 break-all font-mono text-[10.5px] leading-5 text-faint">{uploaded.uri}</p>
+          <p className="mt-1.5 text-[11px] leading-5 text-faint">Editing the file, title, description or traits discards this upload — you will need to upload again before minting.</p>
+        </div>
+      ) : null}
+
       {status ? <p role="status" aria-live="polite" className="mt-3 text-xs leading-5 text-body">{status}</p> : null}
       <p className="mt-3 text-[11px] leading-5 text-faint">Files are stored in PLUCO’s public artwork bucket. Uploads require a signed-in PLUCO account; your connected wallet separately approves the mint transaction. See the <a href="/docs" className="link-underline inline-flex items-center gap-1 text-body"><BookOpen size={14} aria-hidden="true" />documentation</a> for details.</p>
     </div>

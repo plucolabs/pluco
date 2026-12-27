@@ -34,8 +34,20 @@ export function activeFilterCount(filters: FilterState): number {
 export function matchesFilters(item: MarketItem, filters: FilterState): boolean {
   const query = filters.query.trim().toLowerCase();
   if (query) {
-    const haystack = (item.name + " " + item.collectionName + " #" + item.tokenId).toLowerCase();
-    if (!haystack.includes(query)) return false;
+    // Search covers what the header promises: collections, items and
+    // creators. MarketItem carries no artist name (that lives on
+    // CollectionSummary), so the creator is matched by seller address,
+    // alongside the item's category. Trait values stay filter-only.
+    const haystack = [
+      item.name,
+      item.collectionName,
+      item.collectionKey,
+      item.category,
+      item.seller ?? "",
+      "#" + item.tokenId,
+      String(item.tokenId),
+    ].join(" ").toLowerCase();
+    if (!query.split(/\s+/).every((term) => haystack.includes(term))) return false;
   }
 
   if (filters.status === "buy-now" && item.priceEth === null) return false;

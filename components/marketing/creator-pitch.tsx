@@ -26,7 +26,7 @@ const steps = [
     n: "02",
     icon: Rocket,
     title: "Launch your collection",
-    body: "Name it, set your royalty and add your first piece. It deploys as your own ERC-721 contract with room for 200 works.",
+    body: "Name it, choose a supply of up to 100,000 and add your first piece. It deploys as your own ERC-721 contract; the royalty starts at 7.5% and you can adjust it later in Studio.",
   },
   {
     n: "03",
@@ -37,8 +37,8 @@ const steps = [
   {
     n: "04",
     icon: Coins,
-    title: "Get paid on every resale",
-    body: "Collectors pay in ETH on Base. Your royalty is paid to you automatically each time a piece changes hands.",
+    title: "Get paid on marketplace resales",
+    body: "Collectors pay in ETH on Base. On resales through the PLUCO marketplace, your royalty is paid to you automatically out of the sale.",
   },
 ];
 
@@ -46,12 +46,12 @@ const features = [
   {
     icon: Coins,
     title: "Royalties built in",
-    body: "Earn an EIP-2981 royalty on every resale. You set the rate at launch, up to 20%.",
+    body: "Earn an EIP-2981 royalty on resales through the PLUCO marketplace. It starts at 7.5% at launch; adjust it any time in Studio, up to 20%. Other marketplaces may not honour it.",
   },
   {
     icon: Layers,
-    title: "Up to 200 pieces",
-    body: "Every collection holds 200 numbered works — 1 to 200 — with the first minted to you at launch.",
+    title: "Up to 100,000 pieces",
+    body: "Choose your supply at launch, from a single piece up to 100,000 numbered works, and mint them as the work is ready.",
   },
   {
     icon: BadgeCheck,
@@ -61,12 +61,12 @@ const features = [
   {
     icon: Gem,
     title: "No listing fees",
-    body: "Launching and listing carry no PLUCO fee — just Base network gas, usually cents. A 2.5% fee applies only when a piece sells.",
+    body: "Launching and listing carry no PLUCO fee — just Base network gas, which varies with network conditions. A marketplace fee (read onchain, capped at 5%) applies only when a piece sells.",
   },
   {
     icon: ShieldCheck,
     title: "Built on Base",
-    body: "Mainnet speed and fees: transactions settle in seconds for a fraction of a cent.",
+    body: "Base mainnet: transactions typically settle in seconds, with gas paid in ETH and varying with network conditions.",
   },
   {
     icon: Wallet,
@@ -78,11 +78,11 @@ const features = [
 const faqs = [
   {
     q: "What does it cost to launch a collection?",
-    a: "No PLUCO fee to create or register a collection, and no fee to list a piece. You only pay Base network gas, which is typically cents. A 2.5% marketplace fee is taken from the sale price when a piece sells.",
+    a: "No PLUCO fee to create or register a collection, and no fee to list a piece. You only pay Base network gas, which varies with network conditions. When a piece sells, the marketplace fee set in the contract (capped at 5%; the current rate is shown on the protocol page, read onchain) is taken from the sale price.",
   },
   {
     q: "How do royalties work?",
-    a: "Every collection carries an EIP-2981 royalty set by its creator. When a piece is resold on the PLUCO marketplace, your royalty is paid to you automatically out of the sale. The reference collection ships with a 7.5% default — you choose your own at launch.",
+    a: "Every collection carries an EIP-2981 royalty. It starts at 7.5% when you launch, and you can change the rate (up to 20%) and receiver later in Studio. When a piece is resold on the PLUCO marketplace, your royalty is paid to you automatically out of the sale; other marketplaces may not honour EIP-2981 royalties.",
   },
   {
     q: "Do I need a crypto wallet?",
@@ -90,7 +90,7 @@ const faqs = [
   },
   {
     q: "How many pieces can one collection hold?",
-    a: "Up to 200, numbered 1 through 200. The first piece is minted to you when the collection is created, and you can mint more whenever the work is ready.",
+    a: "You choose the supply at launch, up to 100,000 pieces. Nothing is minted automatically — you mint pieces whenever the work is ready.",
   },
   {
     q: "Which chain is PLUCO on?",
@@ -219,7 +219,7 @@ export function CreatorCta() {
           Create an account, open your collection and put your work in front of collectors on Base.
         </p>
         <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row">
-          <Link href="/mint" className="btn btn-light h-12 px-6 text-[14px]">
+          <Link href="/launch" className="btn btn-light h-12 px-6 text-[14px]">
             Start a collection <Rocket size={16} aria-hidden="true" />
           </Link>
           <Link href="/explore" className="btn-secondary h-12 px-6 text-[14px]">

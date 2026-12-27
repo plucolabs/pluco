@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { Layers, ListChecks, Percent } from "lucide-react";
 import { useCatalog } from "@/lib/market/use-catalog";
+import { readMarketFee } from "@/lib/onchain";
 
 /**
  * Protocol counts from the same shared catalog read as every other live
@@ -10,6 +12,16 @@ import { useCatalog } from "@/lib/market/use-catalog";
  */
 export function ProtocolStats() {
   const { catalog } = useCatalog();
+  // Marketplace fee read from the contract (feeBps); null until read or on
+  // error, rendered as a dash — never a hardcoded stand-in.
+  const [feePercent, setFeePercent] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    void readMarketFee()
+      .then((fee) => { if (live) setFeePercent(fee); })
+      .catch(() => { if (live) setFeePercent(null); });
+    return () => { live = false; };
+  }, []);
   const unknown = !catalog || (catalog.error !== null && catalog.registeredCollections === 0 && catalog.listingsCreated === 0);
   const collections = unknown ? null : catalog.registeredCollections;
   const listings = unknown ? null : catalog.listingsCreated;
@@ -19,7 +31,11 @@ export function ProtocolStats() {
   const items = [
     { value: value(collections), label: "Collections registered", icon: Layers },
     { value: value(listings), label: "Listings created", icon: ListChecks },
-    { value: "2.5%", label: "Marketplace fee on a sale, capped at 5%", icon: Percent },
+    {
+      value: feePercent === null ? "—" : (Number.isInteger(feePercent) ? feePercent.toFixed(0) : feePercent.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")) + "%",
+      label: "Marketplace fee on a sale, read onchain (contract cap 5%)",
+      icon: Percent,
+    },
   ];
 
   return (

@@ -2,12 +2,30 @@ import type { Metadata } from "next";
 import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
 import { ArrowUpRight, BookOpen, Users } from "lucide-react";
+import { GitHubIcon } from "@/components/ui/brand-icons";
 
-export const metadata: Metadata = { title: "Contact" };
+export const metadata: Metadata = {
+  title: "Contact",
+  description:
+    "Reach PLUCO through GitHub issues, read the docs, or check community status. No support email — these are the channels that are actually read.",
+  alternates: { canonical: "/contact/" },
+  openGraph: {
+    title: "Contact | PLUCO",
+    description: "Reach PLUCO through GitHub issues, the docs, or the community page.",
+    url: "/contact/",
+  },
+};
 
 const channels = [
-  { label: "Documentation", detail: "PLUCO help and guides", href: "/docs", icon: BookOpen },
-  { label: "Community", detail: "Community status and updates", href: "/community", icon: Users },
+  {
+    label: "GitHub issues",
+    detail: "Bugs, questions and take-down requests — the channel that is actually read",
+    href: "https://github.com/vectolith/pluco/issues",
+    icon: GitHubIcon,
+    external: true,
+  },
+  { label: "Documentation", detail: "PLUCO help and guides", href: "/docs/", icon: BookOpen, external: false },
+  { label: "Community", detail: "Community status and updates", href: "/community/", icon: Users, external: false },
 ];
 
 export default function ContactPage() {
@@ -16,13 +34,16 @@ export default function ContactPage() {
       <PageHero
         eyebrow="Contact"
         title="Start a conversation."
-        body="For creator onboarding, partnerships, press and take-down requests. Find product guidance and community updates through PLUCO's public help channels."
+        body="PLUCO is a small open-source project, not a support desk. There is no contact email and no ticket queue — GitHub issues are where questions, bugs and take-down requests actually get read."
       />
       <section className="wrap grid gap-16 py-16 lg:grid-cols-[0.6fr_1.4fr]">
         <div>
           <p className="eyebrow">Channels</p>
           <p className="mt-4 max-w-[280px] text-[13px] leading-6 text-mute">
-            Browse the documentation for product guidance or visit the community page for updates and discussion.
+            Check the documentation first — most how-to questions are answered there. For
+            anything else, open a GitHub issue with what you expected and what happened.
+            Never post a seed phrase or private key anywhere; nobody from PLUCO will ever
+            ask for one.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button href="/protocol" variant="secondary">
@@ -34,10 +55,11 @@ export default function ContactPage() {
           </div>
         </div>
         <div className="border-t border-line">
-          {channels.map(({ label, detail, href, icon: Icon }) => (
+          {channels.map(({ label, detail, href, icon: Icon, external }) => (
             <a
               key={label}
               href={href}
+              {...(external ? { target: "_blank", rel: "noreferrer" } : {})}
               className="group grid grid-cols-[140px_1fr_auto] items-center gap-4 border-b border-line py-6"
             >
               <span className="flex items-center gap-2 text-[13px] text-mute">

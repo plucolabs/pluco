@@ -15,16 +15,27 @@ Digital art marketplace on Base. Creators launch collections and mint artwork; c
 - `components/layout/`: navbar, footer, logo, page hero, mobile bottom nav.
 - `components/marketing/`: landing page sections (hero, marquee, creator pitch, showcase, live listings, protocol stats).
 - `components/market/`: explore, item, collection, activity, profile and rankings views.
-- `components/account/`: wallet provider, wallet button/hub/panel, embedded wallet, account gate and auth panel.
-- `components/ui/`: shared primitives (button, art, token icon, charts, uploader, reveal/motion).
+- `components/account/`: wallet provider, Privy bridge, WalletConnect modal, wallet button/hub/panel, legacy device wallet setup and account gate.
+- `components/ui/`: shared primitives (button, token icon, charts, uploader, reveal/motion, brand icons, circuitry).
 - `components/creator/`: creator studio, claim form and claim history.
 - `lib/`: chain config, Supabase, RPC, market data and wallet helpers.
 - `public/`: static brand, artwork, token and config assets.
 - `contracts/`: Solidity sources, Foundry tests and deploy scripts.
 - `supabase/`: SQL migrations and the manual storage setup script.
-- `auth/`: self-hosted auth realm (optional).
+- `auth/`: account identity notes, plus an optional self-hosted Keycloak scaffold (not used by the deployed site).
 - `tests/`: Node test suite for the shared libraries.
 - `docs/`: engineering and hosting documentation.
+
+## Accounts & wallets
+
+Sign in with email, Google or a passkey through Privy and PLUCO creates a
+self-custodial embedded wallet for you — no seed phrase to manage, and PLUCO
+never holds its keys. Prefer your own wallet? Connect Coinbase Wallet,
+MetaMask or WalletConnect instead. A legacy device wallet from earlier
+PLUCO can still be unlocked or restored from its seed phrase to recover
+funds. PLUCO email/password accounts (Supabase Auth) are separate from
+wallets. Details and custody/recovery honesty:
+[docs/accounts-and-wallets.md](docs/accounts-and-wallets.md).
 
 ## Contracts (Base mainnet)
 
@@ -38,8 +49,16 @@ Digital art marketplace on Base. Creators launch collections and mint artwork; c
 
 - [Development](docs/development.md)
 - [Hosting](docs/hosting.md)
-- [Contract CI](docs/contracts-ci.md)
+- [Accounts and wallets](docs/accounts-and-wallets.md)
+- [Fees](docs/fees.md)
 - [Artwork storage](docs/artwork-storage.md)
 - [Market data](docs/market-data.md)
+- [Base token exchange](docs/base-token-exchange.md)
 - [Collections](docs/collections.md)
 - [Collection metadata](docs/collection-metadata.md)
+- [Creator attestation model](docs/creator-attestation-model.md)
+- [Contract CI](docs/contracts-ci.md)
+- [Marketplace V2 security hardening](docs/marketplace-v2-security-hardening.md)
+- [Security review notes](docs/SECURITY_REVIEW_NOTES.md)
+- [Dependency and release remediation](docs/REMEDIATION.md)
+- [Auth identity](auth/README.md)

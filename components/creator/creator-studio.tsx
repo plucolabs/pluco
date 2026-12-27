@@ -46,6 +46,9 @@ type StudioCollection = {
   price: string | null;
   saleOpen: boolean | null;
   royaltyPercent: number | null;
+  royaltyReceiver: string | null;
+  /** ETH held by the collection contract itself; null = read failed (unknown, not zero). */
+  contractBalance: bigint | null;
   meta: CollectionMetadata | null;
 };
 
@@ -54,6 +57,9 @@ const REGISTRY_ABI = [
   "function get(address collection) view returns((address collection, address artist, string name, string category, string metadataURI, uint64 registeredAt, bool active))",
   "function setMetadataURI(address collection, string metadataURI)",
   "function setActive(address collection, bool active)",
+  "function register(address collection, string name, string category, string metadataURI) returns (bool)",
+  "function isRegistered(address collection) view returns (bool)",
+  "function isActive(address collection) view returns (bool)",
 ];
 const COLLECTION_READ = [
   "function owner() view returns(address)",
@@ -70,6 +76,7 @@ const COLLECTION_READ = [
 const COLLECTION_WRITE = [
   "function setSaleOpen(bool open)",
   "function setDefaultRoyalty(address receiver, uint96 feeNumerator)",
+  "function withdraw(address to)",
 ];
 const MARKET_READ = ["function credits(address account) view returns(uint256)", "function withdraw()"];
 
@@ -84,7 +91,13 @@ export function CreatorStudio() {
   const { catalog, error: catalogError } = useCatalog();
   const activityStats = useActivityStats();
   const [collections, setCollections] = useState<StudioCollection[]>([]);
-  const [credit, setCredit] = useState("0");
+  // Marketplace credits per contract; null = read failed (unknown, never shown as 0).
+  const [credits, setCredits] = useState<{ current: bigint | null; legacy: bigint | null; legacyAddress: string | null }>({
+    current: null,
+    legacy: null,
+    legacyAddress: null,
+  });
+  const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
@@ -93,17 +106,35 @@ export function CreatorStudio() {
   const [profileForm, setProfileForm] = useState<CollectionProfileForm>(EMPTY_PROFILE_FORM);
   const [royaltyInput, setRoyaltyInput] = useState("");
   const [royaltyReceiver, setRoyaltyReceiver] = useState("");
+  const [royaltyReceiverConfirmed, setRoyaltyReceiverConfirmed] = useState(false);
+  const [confirmDelist, setConfirmDelist] = useState<string | null>(null);
+  const [importAddress, setImportAddress] = useState("");
+  const [importName, setImportName] = useState("");
+  const [importCategory, setImportCategory] = useState("Digital Art");
+  const lastAccount = useRef<string | null>(null);
 
   const refreshGeneration = useRef(0);
   const refresh = useCallback(async (preserveNotice = false) => {
     const generation = ++refreshGeneration.current;
+    if (lastAccount.current !== account) {
+      // Account switch: never show the previous wallet's collections/proceeds.
+      lastAccount.current = account;
+      setCollections([]);
+      setCredits({ current: null, legacy: null, legacyAddress: null });
+      setEditing(null);
+      setConfirmDelist(null);
+      setNotice("");
+      setTxHash("");
+    }
     if (!account) {
       setCollections([]);
-      setCredit("0");
+      setCredits({ current: null, legacy: null, legacyAddress: null });
+      setLoadError("");
       setLoading(false);
       return;
     }
     setLoading(true);
+    setLoadError("");
     try {
       const config = await loadChainConfig();
       if (config.chainId !== BASE_MAINNET || !config.registry || !config.marketplace) {
@@ -115,7 +146,7 @@ export function CreatorStudio() {
       const rows = await Promise.all(
         addresses.map(async (address) => {
           const collection = new Contract(address, COLLECTION_READ, read);
-          const [registered, owner, name, symbol, minted, supply, price, sale, royalty] = await Promise.all([
+          const [registered, owner, name, symbol, minted, supply, price, sale, royalty, contractBalance] = await Promise.all([
             registry.get(address).catch(() => null),
             collection.owner().catch(() => ""),
             collection.name().catch(() => "Unknown collection"),
@@ -125,6 +156,7 @@ export function CreatorStudio() {
             collection.mintPrice().catch(() => null),
             collection.saleOpen().catch(() => null),
             collection.royaltyInfo(0, BigInt(10_000)).catch(() => null),
+            read.getBalance(address).then((value) => value as bigint).catch(() => null),
           ]);
           const metadataURI = registered ? String(registered[4] ?? "") : "";
           const meta = metadataURI ? await readCollectionMetadata(metadataURI) : null;
@@ -141,20 +173,32 @@ export function CreatorStudio() {
             price: price === null ? null : formatEther(price as bigint),
             saleOpen: sale === null ? null : Boolean(sale),
             royaltyPercent: royalty ? Number((royalty as [string, bigint])[1]) / 100 : null,
+            royaltyReceiver: royalty && String((royalty as [string, bigint])[0]).toLowerCase() !== "0x0000000000000000000000000000000000000000"
+              ? String((royalty as [string, bigint])[0])
+              : null,
+            contractBalance: contractBalance === null ? null : BigInt(contractBalance as bigint),
             meta,
           } satisfies StudioCollection;
         })
       );
       const market = new Contract(config.marketplace, MARKET_READ, read);
-      const balance = await market.credits(account).catch(() => BigInt(0));
+      const legacyAddress = config.legacyMarketplace && config.legacyMarketplace.toLowerCase() !== config.marketplace.toLowerCase()
+        ? config.legacyMarketplace
+        : null;
+      const [currentCredit, legacyCredit] = await Promise.all([
+        market.credits(account).then((value: bigint) => BigInt(value)).catch(() => null),
+        legacyAddress
+          ? new Contract(legacyAddress, MARKET_READ, read).credits(account).then((value: bigint) => BigInt(value)).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       if (generation !== refreshGeneration.current) return;
       setCollections(rows);
-      setCredit(formatEther(balance as bigint));
+      setCredits({ current: currentCredit, legacy: legacyCredit, legacyAddress });
     } catch (error) {
       if (generation !== refreshGeneration.current) return;
-      // A background refresh after a confirmed transaction must not replace
-      // the success message with a read error.
-      if (!preserveNotice) setNotice(errorMessage(error, "Could not load your creator studio."));
+      // Distinct error state: a failed read is not "no collections".
+      setLoadError(errorMessage(error, "Could not load your creator studio from Base."));
+      if (!preserveNotice) setNotice("");
     } finally {
       if (generation === refreshGeneration.current) setLoading(false);
     }
@@ -227,7 +271,10 @@ export function CreatorStudio() {
       bannerImage: row.meta?.bannerImage ?? null,
     });
     setRoyaltyInput(row.royaltyPercent === null ? "" : String(row.royaltyPercent));
-    setRoyaltyReceiver(account ?? "");
+    // Default to the receiver currently onchain, not silently to this wallet.
+    setRoyaltyReceiver(row.royaltyReceiver ?? account ?? "");
+    setRoyaltyReceiverConfirmed(false);
+    setConfirmDelist(null);
   }
 
   async function saveProfile(row: StudioCollection) {
@@ -256,16 +303,24 @@ export function CreatorStudio() {
 
   async function saveRoyalty(row: StudioCollection) {
     if (!/^\d+(\.\d{1,2})?$/.test(royaltyInput.trim())) {
-      setNotice("Enter a royalty percentage between 0% and 20% (up to two decimals).");
+      setNotice("Enter a royalty percentage between 0% and 20% (20% is the PLUCO UI cap; up to two decimals).");
       return;
     }
     const percent = Number(royaltyInput);
     if (!Number.isFinite(percent) || percent < 0 || percent > 20) {
-      setNotice("Royalty must be between 0% and 20%.");
+      setNotice("Royalty must be between 0% and 20% — 20% is the PLUCO UI cap.");
       return;
     }
     if (!isAddress(royaltyReceiver.trim())) {
       setNotice("Royalty receiver must be a valid address.");
+      return;
+    }
+    if (
+      row.royaltyReceiver &&
+      royaltyReceiver.trim().toLowerCase() !== row.royaltyReceiver.toLowerCase() &&
+      !royaltyReceiverConfirmed
+    ) {
+      setNotice("Royalty receiver changed from the current onchain receiver (" + row.royaltyReceiver + "). Tick the confirmation below, then save again — future royalties would go to the new address.");
       return;
     }
     await runTx(
@@ -279,6 +334,57 @@ export function CreatorStudio() {
       "Royalty updated to " + percent + "% for future resales."
     );
   }
+
+  /** Register an already-deployed collection (e.g. launch registration was rejected). */
+  async function importCollection() {
+    const target = importAddress.trim();
+    if (!isAddress(target)) {
+      setNotice("Enter a valid collection contract address to register.");
+      return;
+    }
+    setBusy("import");
+    setNotice("");
+    setTxHash("");
+    try {
+      const config = await loadChainConfig();
+      if (!config.registry) throw new Error("The PLUCO registry is not configured.");
+      const read = new JsonRpcProvider(BASE_RPC_URL, BASE_MAINNET, { staticNetwork: true });
+      const registryRead = new Contract(config.registry, REGISTRY_ABI, read);
+      if (await registryRead.isRegistered(target)) {
+        const active = Boolean(await registryRead.isActive(target).catch(() => false));
+        setNotice(active
+          ? "That collection is already registered and active — nothing was sent. Refresh to see it above."
+          : "That collection is already registered but delisted (hidden from discovery, listings unbuyable). Relist it from its settings above if this wallet registered it; registering again would revert.");
+        await refresh(true);
+        return;
+      }
+      let name = importName.trim();
+      if (!name) {
+        name = String(await new Contract(target, COLLECTION_READ, read).name().catch(() => ""));
+      }
+      if (!name) throw new Error("Could not read a name from that contract. Enter the collection name, then register.");
+      const registry = await signerContract(config.registry, REGISTRY_ABI);
+      await registry.register.staticCall(target, name, importCategory.trim() || "Digital Art", "");
+      const tx = await registry.register(target, name, importCategory.trim() || "Digital Art", "");
+      setTxHash(tx.hash);
+      setNotice("Registration submitted. Waiting for Base confirmation…");
+      const receipt = await tx.wait();
+      if (!receipt || receipt.status !== 1) throw new Error("Registration did not confirm.");
+      setImportAddress("");
+      setImportName("");
+      setNotice("Collection registered on Base and added to your studio.");
+      await refresh(true);
+    } catch (error) {
+      setNotice(errorMessage(error, "Could not register that collection. It must be an ERC-721 contract; if it exposes owner(), only its owner can register it."));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const marketplaceCreditTotal =
+    credits.current !== null && (credits.legacyAddress === null || credits.legacy !== null)
+      ? credits.current + (credits.legacy ?? BigInt(0))
+      : null;
 
   if (!account) {
     return (
@@ -328,6 +434,11 @@ export function CreatorStudio() {
           ) : null}
         </p>
       ) : null}
+      {loadError && collections.length > 0 ? (
+        <p role="alert" className="text-[12px] leading-5 text-gold">
+          Refresh failed ({loadError}); the collections below may be stale.
+        </p>
+      ) : null}
       {catalogError ? (
         <p role="status" className="text-[12px] leading-5 text-faint">
           Marketplace listing totals could not be read, so “Listed now” may be incomplete. Collection settings below still read directly from Base.
@@ -345,8 +456,9 @@ export function CreatorStudio() {
             hint: activityStats.available ? formatEth(totals.volume) + " ETH volume" : "activity unavailable",
           },
           {
-            label: "Proceeds to withdraw",
-            value: Number(credit).toLocaleString(undefined, { maximumFractionDigits: 6 }) + " ETH",
+            label: "Marketplace proceeds to withdraw",
+            value: marketplaceCreditTotal === null ? "—" : formatEther(marketplaceCreditTotal) + " ETH",
+            hint: marketplaceCreditTotal === null ? "balance unknown — read failed" : credits.legacyAddress ? "current + legacy marketplace" : "current marketplace",
           },
         ].map((stat) => (
           <div key={stat.label} className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
@@ -358,36 +470,93 @@ export function CreatorStudio() {
       </section>
 
       <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="eyebrow">Earnings</p>
-            <h2 className="mt-2 text-xl">Marketplace proceeds</h2>
-            <p className="mt-1 text-xs leading-5 text-mute">
-              Sale proceeds are credited by the marketplace contract and can be withdrawn to this wallet.
+        <p className="eyebrow">Earnings</p>
+        <h2 className="mt-2 text-xl">Marketplace proceeds</h2>
+        <p className="mt-1 text-xs leading-5 text-mute">
+          Sale and offer proceeds are credited by each marketplace contract and withdrawn separately to this wallet.
+          Primary mint proceeds sit in each collection contract instead — see “Primary mint proceeds (collection contract)” on every collection below.
+          A “—” means the balance could not be read; it is unknown, not zero.
+        </p>
+        <div className="mt-4 divide-y divide-line border-y border-line">
+          {[
+            { key: "current", label: "Current marketplace credits", balance: credits.current, address: null as string | null },
+            ...(credits.legacyAddress
+              ? [{ key: "legacy", label: "Legacy marketplace credits", balance: credits.legacy, address: credits.legacyAddress }]
+              : []),
+          ].map((row) => (
+            <div key={row.key} className="flex flex-wrap items-center justify-between gap-3 py-3">
+              <div>
+                <p className="text-[12px] text-mute">{row.label}</p>
+                <p className="num mt-0.5 text-[16px] font-semibold text-paper">
+                  {row.balance === null ? "— unknown" : formatEther(row.balance) + " ETH"}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy !== "" || row.balance === null || row.balance <= BigInt(0)}
+                onClick={() =>
+                  void runTx(
+                    "withdraw-" + row.key,
+                    async () => {
+                      const config = await loadChainConfig();
+                      const target = row.address ?? config.marketplace;
+                      const market = await signerContract(target, MARKET_READ);
+                      const amount = (await market.credits(account)) as bigint;
+                      if (amount <= BigInt(0)) throw new Error("There are no " + row.label.toLowerCase() + " to withdraw.");
+                      await market.withdraw.staticCall();
+                      return market.withdraw();
+                    },
+                    row.label + " withdrawn to your connected wallet."
+                  )
+                }
+                className="btn disabled:opacity-40"
+              >
+                {busy === "withdraw-" + row.key ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowDownToLine size={14} aria-hidden="true" />}
+                {busy === "withdraw-" + row.key ? "Withdrawing…" : "Withdraw"}
+              </button>
+            </div>
+          ))}
+          <div className="flex items-center justify-between gap-3 py-3">
+            <p className="text-[12px] font-medium text-paper">Total marketplace credits</p>
+            <p className="num text-[16px] font-semibold text-paper">
+              {marketplaceCreditTotal === null ? "— unknown" : formatEther(marketplaceCreditTotal) + " ETH"}
             </p>
           </div>
-          <button
-            type="button"
-            disabled={busy !== "" || Number(credit) <= 0}
-            onClick={() =>
-              void runTx(
-                "withdraw",
-                async () => {
-                  const config = await loadChainConfig();
-                  const market = await signerContract(config.marketplace, MARKET_READ);
-                  const amount = (await market.credits(account)) as bigint;
-                  if (amount <= BigInt(0)) throw new Error("There are no marketplace proceeds to withdraw.");
-                  await market.withdraw.staticCall();
-                  return market.withdraw();
-                },
-                "Marketplace proceeds withdrawn to your connected wallet."
-              )
-            }
-            className="btn disabled:opacity-40"
-          >
-            {busy === "withdraw" ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowDownToLine size={14} aria-hidden="true" />}
-            {busy === "withdraw" ? "Withdrawing…" : "Withdraw proceeds"}
-          </button>
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7">
+        <p className="eyebrow">Recovery</p>
+        <h2 className="mt-2 text-xl">Register an existing collection</h2>
+        <p className="mt-1 text-xs leading-5 text-mute">
+          Deployed a collection but registration was rejected or interrupted? Paste its contract address to register it here.
+          The registry is checked first, so an already-registered collection is never registered twice. If the contract exposes
+          owner(), only its owner wallet can register it.
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_160px_auto]">
+          <label className="block">
+            <span className="text-xs text-body">Collection contract address</span>
+            <input value={importAddress} disabled={busy !== ""} onChange={(event) => setImportAddress(event.target.value)}
+              placeholder="0x…" spellCheck={false}
+              className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper disabled:opacity-50" />
+          </label>
+          <label className="block">
+            <span className="text-xs text-body">Name <span className="text-faint">(blank = read from contract)</span></span>
+            <input value={importName} disabled={busy !== ""} onChange={(event) => setImportName(event.target.value)}
+              placeholder="Collection name"
+              className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper disabled:opacity-50" />
+          </label>
+          <label className="block">
+            <span className="text-xs text-body">Category</span>
+            <input value={importCategory} disabled={busy !== ""} onChange={(event) => setImportCategory(event.target.value)}
+              className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper disabled:opacity-50" />
+          </label>
+          <div className="flex items-end">
+            <button type="button" disabled={busy !== "" || !importAddress.trim()} onClick={() => void importCollection()} className="btn disabled:opacity-40">
+              {busy === "import" ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+              {busy === "import" ? "Registering…" : "Register collection"}
+            </button>
+          </div>
         </div>
       </section>
 
@@ -400,10 +569,18 @@ export function CreatorStudio() {
           <span className="text-xs text-faint">{collections.length} registered</span>
         </div>
 
-        {loading ? (
+        {loading && collections.length === 0 ? (
           <p className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-6 text-sm text-mute" role="status">
             <Loader2 size={14} className="animate-spin" /> Reading your collections from Base…
           </p>
+        ) : loadError && collections.length === 0 ? (
+          <div role="alert" className="rounded-2xl border border-line bg-surface p-6">
+            <p className="text-sm font-medium text-paper">Your collections could not be loaded.</p>
+            <p className="mt-2 text-sm leading-6 text-mute">{loadError} This is a read failure — it does not mean you have no collections.</p>
+            <button type="button" onClick={() => void refresh()} className="btn-secondary mt-4">
+              <RefreshCw size={14} aria-hidden="true" /> Retry
+            </button>
+          </div>
         ) : collections.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-line-strong p-8 text-center">
             <span className="mx-auto grid h-11 w-11 place-items-center rounded-full border border-line bg-surface">
@@ -469,7 +646,24 @@ export function CreatorStudio() {
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <Link href={"/mint?collection=" + row.address} className="btn-secondary"><Plus size={13} /> Create item</Link>
+                        {(() => {
+                          const soldOut = row.minted !== null && row.supply !== null && row.supply > 0 && row.minted >= row.supply;
+                          const gate = !row.active
+                            ? "Delisted — relist to create items"
+                            : soldOut
+                              ? "Sold out — supply reached"
+                              : row.saleOpen === false
+                                ? "Sale paused — open the sale to create items"
+                                : null;
+                          return gate ? (
+                            <span className="inline-flex flex-col items-start gap-0.5">
+                              <span aria-disabled="true" className="btn-secondary cursor-not-allowed opacity-40"><Plus size={13} /> Create item</span>
+                              <span className="text-[10.5px] text-faint">{gate}</span>
+                            </span>
+                          ) : (
+                            <Link href={"/mint?collection=" + row.address} className="btn-secondary"><Plus size={13} /> Create item</Link>
+                          );
+                        })()}
                         <button
                           type="button"
                           aria-expanded={isEditing}
@@ -506,6 +700,39 @@ export function CreatorStudio() {
                       {row.price === null ? "No primary mint price on this contract." : "Primary mint price " + row.price + " ETH (fixed at deploy)."}
                       {" "}Supply and price cannot be changed after deployment.
                     </p>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border border-line bg-ink/40 p-3.5">
+                      <div>
+                        <p className="text-[11px] uppercase tracking-[.12em] text-faint">Primary mint proceeds (collection contract)</p>
+                        <p className="num mt-1 text-[16px] font-semibold text-paper">
+                          {row.contractBalance === null ? "— unknown" : formatEther(row.contractBalance) + " ETH"}
+                        </p>
+                        <p className="mt-0.5 text-[11px] leading-5 text-faint">
+                          {row.contractBalance === null
+                            ? "The collection contract balance could not be read; unknown is not zero."
+                            : "ETH held by the collection contract itself (separate from marketplace credits above)."}
+                          {!isOwner ? " Only the collection owner wallet can withdraw it." : ""}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy !== "" || !isOwner || row.contractBalance === null || row.contractBalance <= BigInt(0)}
+                        onClick={() =>
+                          void runTx(
+                            "collection-withdraw-" + row.address,
+                            async () => {
+                              const collection = await signerContract(row.address, COLLECTION_WRITE);
+                              await collection.withdraw.staticCall(account);
+                              return collection.withdraw(account);
+                            },
+                            "Primary mint proceeds withdrawn from " + row.name + " to your connected wallet."
+                          )
+                        }
+                        className="btn-secondary disabled:opacity-40"
+                      >
+                        {busy === "collection-withdraw-" + row.address ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <ArrowDownToLine size={13} aria-hidden="true" />}
+                        {busy === "collection-withdraw-" + row.address ? "Withdrawing…" : "Withdraw to my wallet"}
+                      </button>
+                    </div>
 
                     {isEditing ? (
                       <div className="mt-5 space-y-6 border-t border-line pt-5">
@@ -536,7 +763,20 @@ export function CreatorStudio() {
                               Registry visibility controls whether the collection appears in PLUCO
                               discovery. Sale state controls primary minting where the contract supports it.
                             </p>
+                            {row.active && confirmDelist === row.address ? (
+                              <p role="alert" className="mt-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                                Delisting hides this collection from PLUCO discovery and makes its existing marketplace
+                                listings unbuyable (the marketplace checks registry status at purchase) until you relist.
+                                The tokens and listings themselves are not deleted.
+                              </p>
+                            ) : null}
                             <div className="mt-3 flex flex-wrap gap-2">
+                              {row.active && confirmDelist !== row.address ? (
+                                <button type="button" disabled={busy !== ""} onClick={() => setConfirmDelist(row.address)} className="btn-secondary disabled:opacity-40">
+                                  <EyeOff size={13} aria-hidden="true" /> Delist collection
+                                </button>
+                              ) : null}
+                              {(!row.active || confirmDelist === row.address) ? (
                               <button
                                 type="button"
                                 disabled={busy !== ""}
@@ -555,8 +795,14 @@ export function CreatorStudio() {
                                 className="btn-secondary disabled:opacity-40"
                               >
                                 {busy === "active-" + row.address ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : row.active ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
-                                {busy === "active-" + row.address ? "Confirming…" : row.active ? "Delist collection" : "Relist collection"}
+                                {busy === "active-" + row.address ? "Confirming…" : row.active ? "Confirm delist" : "Relist collection"}
                               </button>
+                              ) : null}
+                              {row.active && confirmDelist === row.address ? (
+                                <button type="button" disabled={busy !== ""} onClick={() => setConfirmDelist(null)} className="btn-secondary disabled:opacity-40">
+                                  Keep listed
+                                </button>
+                              ) : null}
                               {isOwner && row.saleOpen !== null ? (
                                 <button
                                   type="button"
@@ -590,12 +836,13 @@ export function CreatorStudio() {
                             <h4 className="text-[14px] font-semibold">Creator royalties</h4>
                             <p className="mt-1 text-[12px] leading-5 text-mute">
                               EIP-2981 royalty on resales, currently{" "}
-                              {row.royaltyPercent === null ? "unavailable" : row.royaltyPercent + "%"}.
-                              Marketplaces decide whether to honor it.
+                              {row.royaltyPercent === null ? "unavailable" : row.royaltyPercent + "%"}
+                              {row.royaltyReceiver ? <> to <span className="break-all font-mono text-[11px]">{row.royaltyReceiver}</span></> : " (receiver unavailable)"}.
+                              Marketplaces decide whether to honor it. 20% is the PLUCO UI cap.
                             </p>
                             <div className="mt-3 grid gap-3 sm:grid-cols-[120px_1fr]">
                               <label className="block">
-                                <span className="text-xs text-body">Royalty %</span>
+                                <span className="text-xs text-body">Royalty % <span className="text-faint">(max 20%, PLUCO UI cap)</span></span>
                                 <input
                                   value={royaltyInput}
                                   disabled={!isOwner}
@@ -610,12 +857,22 @@ export function CreatorStudio() {
                                 <input
                                   value={royaltyReceiver}
                                   disabled={!isOwner}
-                                  onChange={(event) => setRoyaltyReceiver(event.target.value)}
+                                  onChange={(event) => { setRoyaltyReceiver(event.target.value); setRoyaltyReceiverConfirmed(false); }}
                                   placeholder="0x…"
                                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper"
                                 />
                               </label>
                             </div>
+                            {row.royaltyReceiver && royaltyReceiver.trim().toLowerCase() !== row.royaltyReceiver.toLowerCase() ? (
+                              <label className="mt-3 flex items-start gap-2 text-[12px] leading-5 text-gold">
+                                <input type="checkbox" checked={royaltyReceiverConfirmed} disabled={!isOwner}
+                                  onChange={(event) => setRoyaltyReceiverConfirmed(event.target.checked)} className="mt-1" />
+                                <span>
+                                  Receiver changed from the current onchain receiver ({shortAddress(row.royaltyReceiver)}).
+                                  I confirm future royalties should go to the new address above.
+                                </span>
+                              </label>
+                            ) : null}
                             <button
                               type="button"
                               disabled={busy !== "" || !isOwner}
