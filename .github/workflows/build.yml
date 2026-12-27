@@ -2,7 +2,8 @@ name: Build check
 
 on:
   push:
-    branches: [main]
+    branches:
+[main]
   pull_request:
   workflow_dispatch:
 
@@ -60,7 +61,7 @@ jobs:
           fi
 
           grep -Fq '<title>PLUCO | Discover, collect and sell art on Base</title>' "$html_file"
-          grep -Fq 'Your next favourite piece is waiting.' "$html_file"
+          grep -Fq 'Your art deserves' "$html_file"
 
           script_path="$(grep -oE 'src="[^"]+\.js[^"]*"' "$html_file" | head -n 1 | cut -d '"' -f 2)"
           style_path="$(grep -oE 'href="[^"]+\.css[^"]*"' "$html_file" | head -n 1 | cut -d '"' -f 2)"
@@ -103,7 +104,7 @@ jobs:
                   fi
                 fi
               done < <(grep -oE 'src="[^"]+\.js[^"]*"' "$trade_html" | cut -d '"' -f 2)
-            fi
+          fi
             if [ "$found_trading_gate" -eq 1 ]; then break; fi
             sleep 10
           done
