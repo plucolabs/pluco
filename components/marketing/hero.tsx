@@ -31,7 +31,7 @@ export function Hero() {
           </Link>
         </div>
 
-        <p className="rise rise-4 mt-6 text-[12px] text-faint">
+        <p className="rise rise-4 mt-6 text-[12px] text-mute">
           Sign up with email and a device wallet is created for you — or connect MetaMask, Coinbase
           Wallet or any wallet.
         </p>

@@ -92,7 +92,7 @@ export function CreatorStudio() {
     }
   }, [account]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { queueMicrotask(() => void refresh()); }, [refresh]);
 
   async function toggleSale(row: StudioCollection) {
     if (!provider || !account) {

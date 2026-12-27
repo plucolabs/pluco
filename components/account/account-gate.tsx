@@ -4,11 +4,11 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, Loader2 } from "lucide-react";
 import { Logo } from "../layout/logo";
 import { supabaseBrowser } from "@/lib/supabase";
 
-type Mode = "signin" | "signup";
+type Mode = "signin" | "signup" | "reset";
 
 /**
  * Pages anyone can read without an account: the pitch, the creator page and the
@@ -35,6 +35,14 @@ function isPublicPath(pathname: string | null): boolean {
   return path === "/collections/aeryn";
 }
 
+/** Supabase's raw "Invalid login credentials" is hostile; say something human instead. */
+function friendlyAuthError(raw: string): string {
+  if (raw === "Invalid login credentials") {
+    return "That email and password combination does not match. Try again or reset your password.";
+  }
+  return raw;
+}
+
 /**
  * Account gate: the marketplace is only usable with an account. Signed-out visitors
  * can still read the landing page and the public pages; anything behind the gate
@@ -48,6 +56,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,20 +117,39 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
     );
   }
 
+  function switchMode(next: Mode) {
+    setMode(next);
+    setError(null);
+    setMessage(null);
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError(null);
     setMessage(null);
     const supabase = supabaseBrowser();
-    const creds = { email: email.trim(), password };
     try {
+      if (mode === "reset") {
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+          email.trim(),
+          { redirectTo: window.location.origin + "/connect" },
+        );
+        if (resetError) {
+          setError(friendlyAuthError(resetError.message));
+          return;
+        }
+        setMessage("Check your email for a reset link.");
+        return;
+      }
+
+      const creds = { email: email.trim(), password };
       const result =
         mode === "signin"
           ? await supabase.auth.signInWithPassword(creds)
           : await supabase.auth.signUp(creds);
       if (result.error) {
-        setError(result.error.message);
+        setError(friendlyAuthError(result.error.message));
         return;
       }
       if (mode === "signup" && !result.data.session) {
@@ -131,13 +159,26 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? cause.message
+          ? friendlyAuthError(cause.message)
           : "We couldn't reach the account service. Check your connection and try again.",
       );
     } finally {
       setBusy(false);
     }
   }
+
+  const heading =
+    mode === "signin"
+      ? "Sign in to PLUCO."
+      : mode === "signup"
+        ? "Create your account."
+        : "Reset your password.";
+  const intro =
+    mode === "signin"
+      ? "Use your email and password to enter the marketplace."
+      : mode === "signup"
+        ? "An email and a password is all it takes. Your device wallet is created right after."
+        : "Enter your email and we'll send you a link to choose a new password.";
 
   return (
     <main className="gate-shell relative grid min-h-screen place-items-center overflow-hidden bg-ink px-5 py-16 text-paper">
@@ -150,14 +191,8 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
 
         <div className="glass mt-9 rounded-[1.5rem] p-7 sm:p-9">
           <p className="eyebrow">Your account</p>
-          <h1 className="mt-3 text-[28px] leading-[1.1]">
-            {mode === "signin" ? "Sign in to PLUCO." : "Create your account."}
-          </h1>
-          <p className="mt-3 text-[13px] leading-6 text-mute">
-            {mode === "signin"
-              ? "Use your email and password to enter the marketplace."
-              : "An email and a password is all it takes. Your device wallet is created right after."}
-          </p>
+          <h1 className="mt-3 text-[28px] leading-[1.1]">{heading}</h1>
+          <p className="mt-3 text-[13px] leading-6 text-mute">{intro}</p>
 
           <form onSubmit={submit} className="mt-7 grid gap-3">
             <label className="grid gap-1.5 text-[12px] text-mute">
@@ -172,26 +207,51 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                 placeholder="you@example.com"
               />
             </label>
-            <label className="grid gap-1.5 text-[12px] text-mute">
-              Password
-              <input
-                type="password"
-                required
-                minLength={6}
-                autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="focus-ring h-12 rounded-xl border border-line-strong bg-transparent px-4 text-[14px] text-paper outline-none transition placeholder:text-faint hover:border-paper/40"
-                placeholder="At least 6 characters"
-              />
-            </label>
+            {mode !== "reset" && (
+              <label className="grid gap-1.5 text-[12px] text-mute">
+                Password
+                <span className="relative block">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    minLength={6}
+                    autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="focus-ring h-12 w-full rounded-xl border border-line-strong bg-transparent px-4 pr-12 text-[14px] text-paper outline-none transition placeholder:text-faint hover:border-paper/40"
+                    placeholder="At least 6 characters"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="focus-ring absolute right-3 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint transition hover:text-paper"
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </span>
+              </label>
+            )}
+            {mode === "signin" && (
+              <button
+                type="button"
+                onClick={() => switchMode("reset")}
+                className="focus-ring justify-self-end rounded-full px-1 text-[12px] text-faint underline-offset-4 transition hover:text-paper hover:underline"
+              >
+                Forgot password?
+              </button>
+            )}
             <button
               type="submit"
               disabled={busy}
               className="focus-ring mt-2 flex h-12 items-center justify-center gap-2 rounded-full bg-paper text-[13px] font-semibold text-ink transition hover:bg-white active:translate-y-px disabled:opacity-60"
             >
               {busy && <Loader2 size={14} className="animate-spin" />}
-              {mode === "signin" ? "Sign in" : "Create account"}
+              {mode === "signin"
+                ? "Sign in"
+                : mode === "signup"
+                  ? "Create account"
+                  : "Send reset link"}
             </button>
           </form>
 
@@ -206,19 +266,25 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
             </p>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setMode(mode === "signin" ? "signup" : "signin");
-              setError(null);
-              setMessage(null);
-            }}
-            className="focus-ring mt-6 w-full border-t border-line pt-5 text-left text-[12px] leading-6 text-faint underline-offset-4 hover:text-paper hover:underline"
-          >
-            {mode === "signin"
-              ? "New to PLUCO? Create an account"
-              : "Already have an account? Sign in"}
-          </button>
+          <div className="mt-6 flex items-start justify-between gap-3 border-t border-line pt-5">
+            <button
+              type="button"
+              onClick={() => switchMode(mode === "signin" ? "signup" : "signin")}
+              className="focus-ring flex-1 text-left text-[12px] leading-6 text-faint underline-offset-4 hover:text-paper hover:underline"
+            >
+              {mode === "signin"
+                ? "New to PLUCO? Create an account"
+                : mode === "signup"
+                  ? "Already have an account? Sign in"
+                  : "Back to sign in"}
+            </button>
+            <Link
+              href="/connect"
+              className="focus-ring inline-flex shrink-0 items-center rounded-full px-3 py-1.5 text-[12px] text-faint transition hover:text-paper"
+            >
+              Connect a wallet instead
+            </Link>
+          </div>
         </div>
 
         <div className="mt-6 flex justify-center">
