@@ -14,8 +14,32 @@ export type ArtworkMetadata = {
   name: string;
   description: string;
   image: string;
+  /** Standard ERC-721/OpenSea field: where the token lives on PLUCO. */
+  external_url?: string;
   attributes: ArtworkTrait[];
 };
+
+/** Canonical public origin, used for standard external_link/external_url. */
+export const SITE_ORIGIN = "https://pluco.vectolith.workers.dev";
+
+/** Public PLUCO page for a collection contract, for standard metadata links. */
+export function collectionPageUrl(address: string): string {
+  return SITE_ORIGIN + "/collections/" + address + "/";
+}
+
+/**
+ * Center-crop rectangle that turns any image into a square (1:1) without
+ * distorting it. Pure so the crop rule is unit-testable; the picker applies
+ * it on a canvas before upload.
+ */
+export function squareCropRect(width: number, height: number): { x: number; y: number; size: number } {
+  const size = Math.min(width, height);
+  return { x: Math.floor((width - size) / 2), y: Math.floor((height - size) / 2), size };
+}
+
+export function isSquareDimensions(width: number, height: number): boolean {
+  return width > 0 && width === height;
+}
 
 export type ParsedTraits = { traits: ArtworkTrait[]; warnings: string[] };
 
@@ -71,16 +95,30 @@ export function parseTraits(input: string): ArtworkTrait[] {
 export type CollectionProfileInput = {
   name: string;
   description?: string;
+  /** Square (1:1) collection artwork: the collection icon everywhere. */
   coverImage?: string | null;
   bannerImage?: string | null;
   website?: string;
   twitter?: string;
   discord?: string;
+  /** Standard contract-level link; defaults to the website when omitted. */
+  externalLink?: string;
 };
 
+/**
+ * Contract-level collection metadata (the OpenSea `contractURI` schema),
+ * also registered as the registry metadataURI so one JSON serves BaseScan,
+ * OpenSea, wallets and the PLUCO site. `image` is the square (1:1)
+ * collection artwork, separate from the wide `banner_image` and from every
+ * token's own artwork. coverImage/bannerImage are kept for backwards
+ * compatibility with earlier PLUCO readers.
+ */
 export type CollectionProfileMetadata = {
   name: string;
   description: string;
+  image?: string;
+  banner_image?: string;
+  external_link?: string;
   coverImage?: string;
   bannerImage?: string;
   website?: string;
@@ -113,10 +151,18 @@ export function buildCollectionProfile(input: CollectionProfileInput): Collectio
     throw new Error("Enter an X handle (without @) or a full https://x.com/ URL.");
   }
   const profile: CollectionProfileMetadata = { name, description };
-  if (input.coverImage) profile.coverImage = profileUrl(input.coverImage, "Logo image");
-  if (input.bannerImage) profile.bannerImage = profileUrl(input.bannerImage, "Banner image");
+  if (input.coverImage) {
+    profile.coverImage = profileUrl(input.coverImage, "Collection artwork");
+    profile.image = profile.coverImage;
+  }
+  if (input.bannerImage) {
+    profile.bannerImage = profileUrl(input.bannerImage, "Banner image");
+    profile.banner_image = profile.bannerImage;
+  }
   const website = profileUrl(input.website, "Website");
   if (website) profile.website = website;
+  const externalLink = profileUrl(input.externalLink, "External link") ?? website;
+  if (externalLink) profile.external_link = externalLink;
   if (twitter) profile.twitter = twitter;
   const discord = profileUrl(input.discord, "Discord");
   if (discord) profile.discord = discord;
@@ -138,12 +184,21 @@ export function buildArtworkMetadata(
   name: string,
   description: string,
   image: string,
-  traits: ArtworkTrait[] = []
+  traits: ArtworkTrait[] = [],
+  externalUrl?: string
 ): ArtworkMetadata {
   const title = name.trim();
   if (!title) throw new Error("Enter a title for the piece.");
   if (title.length > 100) throw new Error("The title must be 100 characters or fewer.");
   if (description.length > 1000) throw new Error("The description must be 1,000 characters or fewer.");
   if (!/^https:\/\//i.test(image)) throw new Error("The uploaded artwork URL is invalid.");
-  return { name: title, description: description.trim(), image, attributes: traits.slice(0, 32) };
+  const metadata: ArtworkMetadata = {
+    name: title,
+    description: description.trim(),
+    image,
+    attributes: traits.slice(0, 32),
+  };
+  const external = profileUrl(externalUrl, "External URL");
+  if (external) metadata.external_url = external;
+  return metadata;
 }

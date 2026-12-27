@@ -12,6 +12,8 @@ contract RejectingTreasury {
 }
 
 contract VectolithOriginalsV2Test is Test {
+    event ContractURIUpdated(string uri);
+
     VectolithOriginalsV2 internal collection;
     address internal artist = makeAddr("artist");
     address internal buyer = makeAddr("buyer");
@@ -173,6 +175,28 @@ contract VectolithOriginalsV2Test is Test {
         assertEq(receiver, artist);
         assertEq(royalty, 0.075 ether);
         assertTrue(collection.supportsInterface(type(IERC2981).interfaceId));
+    }
+
+    function test_ContractURIDefaultsToEmpty() public view {
+        assertEq(collection.contractURI(), "");
+    }
+
+    function test_OwnerCanSetContractURI() public {
+        collection.setContractURI("ipfs://collection-metadata");
+        assertEq(collection.contractURI(), "ipfs://collection-metadata");
+    }
+
+    function test_SetContractURIEmitsEvent() public {
+        vm.expectEmit(false, false, false, true, address(collection));
+        emit ContractURIUpdated("ipfs://collection-metadata");
+        collection.setContractURI("ipfs://collection-metadata");
+    }
+
+    function test_RevertWhen_NonOwnerSetsContractURI() public {
+        vm.prank(buyer);
+        vm.expectRevert(); // OwnableUnauthorizedAccount
+        collection.setContractURI("ipfs://collection-metadata");
+        assertEq(collection.contractURI(), "");
     }
 
     function test_OwnerMintRequiresNonzeroRecipientAndDoesNotChargePayment() public {

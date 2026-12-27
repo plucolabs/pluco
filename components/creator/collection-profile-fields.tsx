@@ -1,16 +1,19 @@
 "use client";
 
 /**
- * OpenSea-Studio-style collection profile fields: logo, banner, description
- * and social links. Values are published as the registry metadataURI JSON
- * through PLUCO artwork storage; nothing here is stored offchain-only.
+ * OpenSea-Studio-style collection profile fields: square (1:1) collection
+ * artwork, wide banner, description and social links. Values are published
+ * as the standard contract-level metadata JSON (contractURI) and registered
+ * as the registry metadataURI, so the same artwork shows on Base, OpenSea,
+ * wallets and PLUCO. The 1:1 artwork is the collection's icon — separate
+ * from the banner and from every token's own artwork.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase";
 import { uploadCollectionProfile } from "@/lib/artwork-storage";
-import { validateArtworkFile } from "@/lib/artwork";
+import { isSquareDimensions, squareCropRect, validateArtworkFile } from "@/lib/artwork";
 
 export type CollectionProfileForm = {
   description: string;
@@ -51,7 +54,8 @@ export function profileFormHasContent(form: CollectionProfileForm): boolean {
 /** Upload the profile and return its public metadata URL. Throws honestly. */
 export async function publishCollectionProfile(
   name: string,
-  form: CollectionProfileForm
+  form: CollectionProfileForm,
+  externalLink?: string
 ): Promise<string> {
   const supabase = supabaseBrowser();
   const { data, error } = await supabase.auth.getSession();
@@ -72,7 +76,35 @@ export async function publishCollectionProfile(
     bannerFile: form.bannerFile,
     coverImage: form.coverImage,
     bannerImage: form.bannerImage,
+    externalLink,
   });
+}
+
+/**
+ * Center-crop an image file to a square (1:1) on a canvas, so collection
+ * artwork is always truly square without blocking the creator. GIFs become
+ * PNG (a canvas cannot keep animation); other formats keep their type.
+ */
+async function cropToSquareFile(file: File): Promise<File> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    if (isSquareDimensions(bitmap.width, bitmap.height)) return file;
+    const rect = squareCropRect(bitmap.width, bitmap.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = rect.size;
+    canvas.height = rect.size;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("This browser could not crop the image. Choose a square image instead.");
+    context.drawImage(bitmap, rect.x, rect.y, rect.size, rect.size, 0, 0, rect.size, rect.size);
+    const type = file.type === "image/gif" ? "image/png" : file.type;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
+    if (!blob) throw new Error("This browser could not crop the image. Choose a square image instead.");
+    const base = file.name.replace(/\.[^.]+$/, "") || "collection-artwork";
+    const extension = type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg";
+    return new File([blob], base + "-square." + extension, { type });
+  } finally {
+    bitmap.close();
+  }
 }
 
 function ImagePicker({
@@ -81,6 +113,7 @@ function ImagePicker({
   file,
   existing,
   aspect,
+  square = false,
   onChange,
   onRemoveExisting,
 }: {
@@ -89,6 +122,8 @@ function ImagePicker({
   file: File | null;
   existing: string | null;
   aspect: string;
+  /** Collection artwork: non-square images are center-cropped to 1:1. */
+  square?: boolean;
   onChange: (file: File | null) => void;
   onRemoveExisting: () => void;
 }) {
@@ -117,7 +152,17 @@ function ImagePicker({
           if (!next) return;
           const problem = validateArtworkFile(next);
           setIssue(problem ?? "");
-          if (!problem) onChange(next);
+          if (problem) return;
+          if (!square) {
+            onChange(next);
+            return;
+          }
+          void cropToSquareFile(next)
+            .then((cropped) => {
+              onChange(cropped);
+              if (cropped !== next) setIssue("Center-cropped to a square (1:1) — that is how it will show everywhere.");
+            })
+            .catch((error) => setIssue(error instanceof Error ? error.message : "Could not read that image."));
         }}
       />
       <button
@@ -163,26 +208,30 @@ const inputClass =
 export function CollectionProfileFields({
   value,
   onChange,
+  artworkRequired = false,
 }: {
   value: CollectionProfileForm;
   onChange: (next: CollectionProfileForm) => void;
+  /** Launch: the square collection artwork is mandatory. */
+  artworkRequired?: boolean;
 }) {
   const set = (patch: Partial<CollectionProfileForm>) => onChange({ ...value, ...patch });
   return (
     <div className="grid gap-4">
       <div className="grid gap-4 sm:grid-cols-[160px_1fr]">
         <ImagePicker
-          label="Logo image"
-          hint="Square, 350×350 recommended"
+          label={artworkRequired ? "Collection artwork (1:1) — required" : "Collection artwork (1:1)"}
+          hint="Square artwork, 1000×1000 recommended. This is the collection icon on Base, OpenSea and wallets — separate from each token's artwork."
           file={value.logoFile}
           existing={value.coverImage}
           aspect="aspect-square"
+          square
           onChange={(logoFile) => set({ logoFile })}
           onRemoveExisting={() => set({ coverImage: null })}
         />
         <ImagePicker
           label="Banner image"
-          hint="Wide banner, 1400×400 recommended"
+          hint="Wide banner, 1400×400 recommended. Shown across the top of the collection page."
           file={value.bannerFile}
           existing={value.bannerImage}
           aspect="aspect-[16/9] sm:aspect-auto sm:h-[calc(100%-24px)]"

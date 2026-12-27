@@ -28,6 +28,10 @@ contract VectolithOriginals is ERC721, ERC721URIStorage, ERC2981, Ownable, Reent
 
     mapping(address => uint256) public mintedBy;
 
+    /// @notice Collection-level metadata URI, read by marketplaces via contractURI().
+    string private _contractURI;
+
+    event ContractURIUpdated(string uri);
     event SaleToggled(bool open);
     event ProvenanceSet(string provenanceHash);
     event ArtMinted(address indexed to, uint256 indexed tokenId, string uri);
@@ -124,6 +128,17 @@ contract VectolithOriginals is ERC721, ERC721URIStorage, ERC2981, Ownable, Reent
     function withdraw(address payable to) external onlyOwner nonReentrant {
         (bool ok, ) = to.call{value: address(this).balance}("");
         require(ok, "withdraw failed");
+    }
+
+    /// @notice Collection-level metadata URI (name, description, image, banner)
+    ///         for marketplaces and indexers. Empty until the owner sets it.
+    function contractURI() public view returns (string memory) {
+        return _contractURI;
+    }
+
+    function setContractURI(string calldata uri) external onlyOwner {
+        _contractURI = uri;
+        emit ContractURIUpdated(uri);
     }
 
     function tokenURI(uint256 tokenId) public view override(ERC721, ERC721URIStorage) returns (string memory) {

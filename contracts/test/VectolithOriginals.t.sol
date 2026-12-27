@@ -7,6 +7,8 @@ import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {IERC2981} from "@openzeppelin/contracts/interfaces/IERC2981.sol";
 
 contract VectolithOriginalsTest is Test {
+    event ContractURIUpdated(string uri);
+
     VectolithOriginals internal art;
 
     address internal owner = makeAddr("owner");
@@ -229,6 +231,31 @@ contract VectolithOriginalsTest is Test {
         vm.prank(collector);
         vm.expectRevert();
         art.withdraw(payable(collector));
+    }
+
+    // ---- contractURI ---------------------------------------------------
+    function test_ContractURIDefaultsToEmpty() public view {
+        assertEq(art.contractURI(), "");
+    }
+
+    function test_OwnerCanSetContractURI() public {
+        vm.prank(owner);
+        art.setContractURI("ipfs://collection-metadata");
+        assertEq(art.contractURI(), "ipfs://collection-metadata");
+    }
+
+    function test_SetContractURIEmitsEvent() public {
+        vm.expectEmit(false, false, false, true, address(art));
+        emit ContractURIUpdated("ipfs://collection-metadata");
+        vm.prank(owner);
+        art.setContractURI("ipfs://collection-metadata");
+    }
+
+    function test_RevertWhen_NonOwnerSetsContractURI() public {
+        vm.prank(collector);
+        vm.expectRevert(); // OwnableUnauthorizedAccount
+        art.setContractURI("ipfs://collection-metadata");
+        assertEq(art.contractURI(), "");
     }
 
     // ---- interface support ---------------------------------------------

@@ -1,8 +1,10 @@
 /**
  * Collection metadata, read from the metadataURI the artist registered.
  *
- * Schema (docs/collection-metadata.md):
- *   { "name": "...", "description": "...", "coverImage": "ipfs://…|https://…", "bannerImage": "ipfs://…|https://…" }
+ * Schema (docs/collection-metadata.md): the standard contract-level
+ * (contractURI) JSON — { "name", "description", "image" (square 1:1
+ * collection artwork), "banner_image", "external_link" } — with
+ * coverImage/bannerImage accepted as backwards-compatible aliases.
  */
 
 export type CollectionMetadata = {
@@ -77,9 +79,9 @@ export function parseCollectionMetadata(raw: unknown): CollectionMetadata {
   return {
     name: asText(data.name),
     description: asText(data.description),
-    coverImage: asImage(data.coverImage ?? data.image),
-    bannerImage: asImage(data.bannerImage ?? data.banner),
-    website: asHttpsUrl(data.website ?? data.external_url ?? data.externalUrl),
+    coverImage: asImage(data.image ?? data.coverImage),
+    bannerImage: asImage(data.banner_image ?? data.bannerImage ?? data.banner),
+    website: asHttpsUrl(data.website ?? data.external_link ?? data.external_url ?? data.externalUrl),
     twitter: asTwitter(data.twitter ?? data.x),
     discord: asHttpsUrl(data.discord),
   };
@@ -96,5 +98,24 @@ export async function readCollectionMetadata(uri: string | null | undefined): Pr
     return parseCollectionMetadata(await response.json());
   } catch {
     return EMPTY;
+  }
+}
+
+/**
+ * Read contractURI() from a collection contract — the standard onchain
+ * pointer to the collection metadata JSON (square artwork, banner, links)
+ * that BaseScan, OpenSea and wallets use. Returns null for collections
+ * launched before contract metadata, or when the read fails; callers fall
+ * back to the registry metadataURI.
+ */
+export async function readContractURI(address: string): Promise<string | null> {
+  try {
+    const { Contract } = await import("ethers");
+    const { getBaseProvider } = await import("./rpc");
+    const contract = new Contract(address, ["function contractURI() view returns (string)"], getBaseProvider());
+    const value = String(await contract.contractURI());
+    return value.trim() ? value.trim() : null;
+  } catch {
+    return null;
   }
 }

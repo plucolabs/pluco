@@ -47,7 +47,7 @@ import {
   type ChainCollectionDetail,
 } from "@/lib/onchain";
 import { isAddress } from "@/lib/chain-config";
-import { readCollectionMetadata, type CollectionMetadata } from "@/lib/collection-metadata";
+import { readCollectionMetadata, readContractURI, type CollectionMetadata } from "@/lib/collection-metadata";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth, timeAgo } from "@/lib/market/format";
 import { activityStatsByCollection, listedPercent, traitFacetsFor, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
@@ -146,12 +146,17 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   const category = (data?.category || summary?.category || "Collection").split(" · ")[0];
 
   useEffect(() => {
-    const uri = data?.metadataURI;
-    if (!uri) return;
+    if (!data) return;
     let live = true;
-    readCollectionMetadata(uri).then((result) => {
+    // Prefer the contract's own contractURI (what BaseScan/OpenSea/wallets
+    // read); fall back to the registry metadataURI for older collections.
+    void (async () => {
+      const contractUri = await readContractURI(data.address);
+      const uri = contractUri || data.metadataURI;
+      if (!uri || !live) return;
+      const result = await readCollectionMetadata(uri);
       if (live) setMeta(result);
-    });
+    })();
     return () => {
       live = false;
     };

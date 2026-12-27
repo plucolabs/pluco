@@ -33,6 +33,7 @@ import {
   type CollectionProfileForm,
 } from "@/components/creator/collection-profile-fields";
 import { cn } from "@/lib/cn";
+import { collectionPageUrl } from "@/lib/artwork";
 
 type StudioCollection = {
   address: string;
@@ -79,6 +80,8 @@ const COLLECTION_WRITE = [
   "function setSaleOpen(bool open)",
   "function setDefaultRoyalty(address receiver, uint96 feeNumerator)",
   "function withdraw(address to)",
+  "function contractURI() view returns (string)",
+  "function setContractURI(string uri)",
 ];
 const MARKET_READ = ["function credits(address account) view returns(uint256)", "function withdraw()"];
 
@@ -282,12 +285,16 @@ export function CreatorStudio() {
   }
 
   async function saveProfile(row: StudioCollection) {
+    if (!profileForm.logoFile && !profileForm.coverImage) {
+      setNotice("Add the collection artwork (1:1) — the square icon shown on Base, OpenSea and wallets, separate from each token's artwork.");
+      return;
+    }
     setBusy("profile-" + row.address);
     setNotice("");
     setTxHash("");
     try {
       setNotice("Publishing collection profile…");
-      const uri = await publishCollectionProfile(row.name, profileForm);
+      const uri = await publishCollectionProfile(row.name, profileForm, collectionPageUrl(row.address));
       const config = await loadChainConfig();
       const registry = await signerContract(config.registry, REGISTRY_ABI);
       await registry.setMetadataURI.staticCall(row.address, uri);
@@ -296,7 +303,34 @@ export function CreatorStudio() {
       setNotice("Profile published. Confirming the registry update on Base…");
       const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Registry update did not confirm.");
-      setNotice("Collection profile updated. The collection page now shows the new logo, banner and links.");
+      // Same JSON on the collection contract itself (contractURI), so the
+      // artwork shows on BaseScan, OpenSea and wallets — not only PLUCO.
+      // Collections launched before contract metadata have no contractURI();
+      // that is reported honestly, never as success.
+      const collection = await signerContract(row.address, COLLECTION_WRITE);
+      let currentUri: string | null = null;
+      try {
+        currentUri = String(await collection.contractURI.staticCall());
+      } catch {
+        currentUri = null;
+      }
+      if (currentUri === null) {
+        setNotice("Collection profile updated on PLUCO. This collection was launched before contract metadata, so it has no contractURI — its artwork shows on PLUCO via the registry, but BaseScan/OpenSea/wallets cannot read it from the contract.");
+      } else if (currentUri === uri) {
+        setNotice("Collection profile updated. The square artwork, banner and links now show on PLUCO and onchain (contractURI).");
+      } else {
+        setNotice("Registry updated. Confirm setting the artwork onchain (contractURI) in your wallet…");
+        try {
+          await collection.setContractURI.staticCall(uri);
+          const uriTx = await collection.setContractURI(uri);
+          setTxHash(uriTx.hash);
+          const uriReceipt = await waitForReceipt(uriTx);
+          if (!uriReceipt || uriReceipt.status !== 1) throw new Error("contractURI update did not confirm.");
+          setNotice("Collection profile updated. The square artwork, banner and links now show on PLUCO and onchain (contractURI) for BaseScan, OpenSea and wallets.");
+        } catch (error) {
+          setNotice("Collection profile updated on PLUCO, but setting contractURI did not complete (" + errorMessage(error, "transaction failed") + "). Save the profile again to retry the onchain step.");
+        }
+      }
       await refresh(true);
     } catch (error) {
       setNotice(errorMessage(error, "Could not update the collection profile."));
@@ -746,8 +780,10 @@ export function CreatorStudio() {
                         <div>
                           <h4 className="text-[14px] font-semibold">Collection profile</h4>
                           <p className="mt-1 text-[12px] leading-5 text-mute">
-                            Logo, banner, description and links on the collection page. Saving
-                            publishes new metadata and updates the registry in one wallet transaction.
+                            Square collection artwork (1:1), banner, description and links. Saving
+                            publishes the standard metadata, updates the registry, and sets the same
+                            artwork onchain (contractURI) where the collection contract supports it,
+                            so it shows on BaseScan, OpenSea and wallets too.
                           </p>
                           <div className="mt-4">
                             <CollectionProfileFields value={profileForm} onChange={setProfileForm} />

@@ -25,9 +25,12 @@ type UploadedSummary = {
 export function ArtworkUploader({
   onUploaded,
   disabled = false,
+  externalUrl,
 }: {
   onUploaded: (uri: string | null) => void;
   disabled?: boolean;
+  /** Standard token metadata external_url (the collection's PLUCO page). */
+  externalUrl?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -84,7 +87,7 @@ export function ArtworkUploader({
       if (error) throw new Error("Could not verify your PLUCO account: " + error.message);
       const userId = data.session?.user.id;
       if (!userId) throw new Error("Sign in to your PLUCO account before uploading artwork. Wallet connection alone is not an account session.");
-      const uri = await uploadArtworkAndMetadata(supabase, userId, file, name, description, parsedTraits.traits);
+      const uri = await uploadArtworkAndMetadata(supabase, userId, file, name, description, parsedTraits.traits, externalUrl);
       setUploaded({
         uri,
         name: name.trim(),

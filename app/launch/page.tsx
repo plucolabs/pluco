@@ -8,10 +8,10 @@ import { PageHero } from "@/components/layout/page-hero";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isAddress, loadChainConfig, networkFor, parseEth, short } from "@/lib/chain-config";
+import { collectionPageUrl } from "@/lib/artwork";
 import {
   CollectionProfileFields,
   EMPTY_PROFILE_FORM,
-  profileFormHasContent,
   publishCollectionProfile,
   type CollectionProfileForm,
 } from "@/components/creator/collection-profile-fields";
@@ -27,6 +27,10 @@ const REGISTRY_INTERFACE = new Interface([
   "function isActive(address collection) view returns (bool)",
 ]);
 const SALE_INTERFACE = new Interface(["function saleOpen() view returns (bool)"]);
+const CONTRACT_URI_INTERFACE = new Interface([
+  "function contractURI() view returns (string)",
+  "function setContractURI(string uri)",
+]);
 const PENDING_REGISTRATION_KEY = "pluco:pending-registration:v1";
 const PENDING_REGISTRATIONS_KEY = "pluco:pending-registrations:v2";
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -42,6 +46,10 @@ type PendingRegistration = {
   createdAt: number;
   /** Registered but delisted: registering again would revert. */
   delisted?: boolean;
+  /** Registry registration confirmed; only the contractURI step may remain. */
+  registered?: boolean;
+  /** contractURI() on the collection contract points at metadataURI. */
+  contractUriSet?: boolean;
   summary: {
     symbol: string;
     supply: string;
@@ -88,6 +96,8 @@ function validPendingRecord(value: unknown): PendingRegistration | null {
     deployTx: r.deployTx as string,
     createdAt: r.createdAt,
     delisted: r.delisted === true,
+    registered: r.registered === true,
+    contractUriSet: r.contractUriSet === true,
     summary: summary as PendingRegistration["summary"],
   };
 }
@@ -275,6 +285,51 @@ export default function LaunchPage() {
     return open;
   }
 
+  /**
+   * Point the collection contract's contractURI() at the profile JSON, so
+   * the square collection artwork and links show on BaseScan, OpenSea and
+   * wallets — not only on PLUCO. Idempotent: reads the current value first.
+   * Returns false (never throws for a rejected/failed step) so registry
+   * registration can still proceed and Studio/recovery can retry.
+   */
+  async function ensureContractURI(record: PendingRegistration): Promise<boolean> {
+    if (!provider || !account || !record.address || !record.metadataURI) return false;
+    if (record.contractUriSet) return true;
+    try {
+      const current = (await provider.request({
+        method: "eth_call",
+        params: [{ to: record.address, data: CONTRACT_URI_INTERFACE.encodeFunctionData("contractURI") }, "latest"],
+      })) as string;
+      const [value] = CONTRACT_URI_INTERFACE.decodeFunctionResult("contractURI", current);
+      if (String(value) === record.metadataURI) {
+        upsertPending({ ...record, contractUriSet: true });
+        return true;
+      }
+    } catch {
+      // No contractURI() on this contract (launched before contract
+      // metadata): the registry metadataURI still serves PLUCO.
+      return false;
+    }
+    try {
+      setStatus("Confirm setting the collection artwork onchain (contractURI) in your wallet…");
+      const hash = String(await provider.request({
+        method: "eth_sendTransaction",
+        params: [{
+          from: account,
+          to: record.address,
+          data: CONTRACT_URI_INTERFACE.encodeFunctionData("setContractURI", [record.metadataURI]),
+        }],
+      }));
+      setStatus("Collection artwork submitted onchain. Waiting for Base confirmation…");
+      const receipt = await waitFor(hash);
+      if (!receipt || receipt.status !== "0x1") return false;
+      upsertPending({ ...record, contractUriSet: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Idempotent registration: checks the registry before sending anything. */
   async function registerCollection(record: PendingRegistration): Promise<boolean> {
     if (!provider || !account) throw new Error("Connect the wallet that deployed this collection before registering it.");
@@ -298,9 +353,13 @@ export default function LaunchPage() {
         return false;
       }
       if (active) {
-        removePending(record);
+        const uriSet = await ensureContractURI(record);
+        if (uriSet || !record.metadataURI) removePending(record);
+        else upsertPending({ ...record, registered: true, contractUriSet: false });
         setRegistrationComplete(true);
-        setStatus("This collection is already registered and active in PLUCO’s public directory — nothing was sent again.");
+        setStatus(uriSet || !record.metadataURI
+          ? "This collection is already registered and active in PLUCO’s public directory — nothing was sent again."
+          : "This collection is registered and active. Setting its artwork onchain (contractURI) did not complete — use the recovery button below or Creator Studio to retry; the artwork already shows on PLUCO.");
         return true;
       }
       // Registered but delisted: keep the record (marked delisted) so the
@@ -310,6 +369,8 @@ export default function LaunchPage() {
       setStatus("This collection is already registered but currently delisted, so it is hidden from discovery. Relist it in Creator Studio; registering again would revert.");
       return false;
     }
+    // Artwork onchain first; a failure here never blocks registration.
+    const uriSet = await ensureContractURI(record);
     setStatus("Confirm the registry registration in your wallet…");
     const registrationData = REGISTRY_INTERFACE.encodeFunctionData("register", [record.address, record.name, record.category, record.metadataURI]);
     const registerHash = String(await provider.request({
@@ -327,9 +388,12 @@ export default function LaunchPage() {
       setStatus("Registry registration reverted. The collection itself is deployed and saved below — use “Register this collection” to retry; it checks the registry first so it cannot double-register.");
       return false;
     }
-    removePending(record);
+    if (uriSet || !record.metadataURI) removePending(record);
+    else upsertPending({ ...record, registered: true, contractUriSet: false });
     setRegistrationComplete(true);
-    setStatus("Collection deployed and registered on Base. You can now create a piece from this collection.");
+    setStatus(uriSet || !record.metadataURI
+      ? "Collection deployed and registered on Base, with its artwork set onchain. You can now create a piece from this collection."
+      : "Collection deployed and registered on Base. Setting its artwork onchain (contractURI) did not complete — use the recovery button below or Creator Studio to retry; the artwork already shows on PLUCO. You can now create a piece from this collection.");
     return true;
   }
 
@@ -337,6 +401,18 @@ export default function LaunchPage() {
     if (!record || !record.address || registering || busy) return;
     setRegistering(true);
     try {
+      if (record.registered && !record.contractUriSet) {
+        await switchChain(chainId);
+        const uriSet = await ensureContractURI(record);
+        if (uriSet) {
+          removePending(record);
+          setStatus("Collection artwork is now set onchain (contractURI) — it will show on BaseScan, OpenSea and wallets.");
+        } else {
+          setStatus("Setting the artwork onchain did not complete. The collection stays registered and its artwork shows on PLUCO; retry here or from Creator Studio.");
+        }
+        await refreshSaleOpen(record.address);
+        return;
+      }
       await registerCollection(record);
       await refreshSaleOpen(record.address);
     } catch (error) {
@@ -386,6 +462,8 @@ export default function LaunchPage() {
     const perWalletNum = Number(perWallet);
     const fee = Number(feeBps);
     if (!name.trim() || !symbol.trim()) return setStatus("Give the collection a name and a symbol.");
+    if (!profile.logoFile && !profile.coverImage)
+      return setStatus("Add the collection artwork (1:1) — the square icon shown on Base, OpenSea and wallets, separate from each token's artwork. Launch cannot proceed without it.");
     if (!/^\d+$/.test(supply) || !Number.isInteger(supplyNum) || supplyNum < 1 || supplyNum > 100000)
       return setStatus("Supply must be a whole number between 1 and 100,000.");
     if (!/^\d+$/.test(perWallet) || !Number.isInteger(perWalletNum) || perWalletNum < 0 || perWalletNum > supplyNum) return setStatus("Per-wallet limit must be a whole number between 0 and the supply (0 = no per-wallet limit).");
@@ -419,8 +497,8 @@ export default function LaunchPage() {
         throw new Error("This wallet holds 0 ETH on Base, so it cannot pay deployment gas. Fund it on Base first — nothing was sent.");
       }
       let profileUri = metadataUri;
-      if (profileFormHasContent(profile) && !profileUri) {
-        setStatus("Publishing collection logo, banner and links…");
+      if (!profileUri) {
+        setStatus("Publishing collection artwork, banner and links…");
         profileUri = await publishCollectionProfile(name.trim(), profile);
         setMetadataUri(profileUri);
       }
@@ -478,9 +556,21 @@ export default function LaunchPage() {
         return;
       }
       setAddress(deployed);
+      // The collection address is known now, so republish the profile with
+      // external_link pointing at its PLUCO page; that JSON becomes both
+      // contractURI and the registry metadataURI. If republishing fails,
+      // the pre-deploy profile URI is used instead — never a fake link.
+      try {
+        setStatus("Publishing collection artwork with its PLUCO page link…");
+        const linkedUri = await publishCollectionProfile(name.trim(), profile, collectionPageUrl(deployed));
+        profileUri = linkedUri;
+        setMetadataUri(linkedUri);
+      } catch {
+        // Keep the earlier profile URI; registration still proceeds.
+      }
       // Persist recovery BEFORE the separate registration transaction, so a
       // rejection or closed tab can never orphan the deployed collection.
-      const record: PendingRegistration = { ...pendingRecord, address: deployed };
+      const record: PendingRegistration = { ...pendingRecord, address: deployed, metadataURI: profileUri };
       removePending(pendingRecord);
       upsertPending(record);
       await refreshSaleOpen(deployed);
@@ -561,7 +651,7 @@ export default function LaunchPage() {
             <p className="eyebrow">Collection</p>
             {pendingList.map((record) => (
               <div key={pendingKey(record)} role="alert" className="mt-5 border border-line bg-ink/40 p-4">
-                <p className="flex items-center gap-1.5 text-sm font-medium text-paper"><TriangleAlert size={15} aria-hidden="true" />{record.address ? (record.delisted ? "Registered but delisted collection" : "Registration pending for a deployed collection") : "Deployment transaction pending"}</p>
+                <p className="flex items-center gap-1.5 text-sm font-medium text-paper"><TriangleAlert size={15} aria-hidden="true" />{record.address ? (record.delisted ? "Registered but delisted collection" : record.registered ? "Collection artwork not yet set onchain" : "Registration pending for a deployed collection") : "Deployment transaction pending"}</p>
                 <p className="mt-2 text-xs leading-5 text-body">
                   “{record.name}” ({record.summary.symbol}) · supply {record.summary.supply} · {record.summary.price} ETH ·
                   per-wallet {record.summary.perWallet === "0" ? "no limit" : record.summary.perWallet} · deployed by {short(record.owner)}.
@@ -571,7 +661,9 @@ export default function LaunchPage() {
                   {record.address
                     ? record.delisted
                       ? "This collection is registered but delisted, so it is hidden from discovery. Relist it in Creator Studio — registering again would revert."
-                      : "This collection is already on Base but not confirmed in PLUCO’s public directory. Registering checks the registry first, so it cannot double-register. Do not redeploy the same form — that would create a duplicate."
+                      : record.registered
+                        ? "This collection is registered and its artwork shows on PLUCO, but contractURI was not set on the collection contract yet, so BaseScan, OpenSea and wallets may not show the icon. Retry below — no redeploy needed."
+                        : "This collection is already on Base but not confirmed in PLUCO’s public directory. Registering checks the registry first, so it cannot double-register. Do not redeploy the same form — that would create a duplicate."
                     : "The deployment transaction was sent and saved here. Do not redeploy the same form until it confirms or fails — a second deploy would create a duplicate. Check the transaction on BaseScan; once it confirms, register the collection from Creator Studio if this page does not pick it up."}
                   {account && record.owner && account.toLowerCase() !== record.owner.toLowerCase()
                     ? " Connect the deploying wallet (" + short(record.owner) + ") to register it."
@@ -582,7 +674,7 @@ export default function LaunchPage() {
                     <button type="button" onClick={() => void retryRegistration(record)} disabled={registering || busy || !account}
                       className="focus-ring inline-flex items-center gap-2 rounded-full bg-paper px-4 py-2.5 text-xs font-semibold text-ink disabled:opacity-50">
                       {registering ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Rocket size={13} aria-hidden="true" />}
-                      {registering ? "Registering…" : "Register this collection"}
+                      {registering ? "Working…" : record.registered ? "Set artwork onchain" : "Register this collection"}
                     </button>
                   ) : null}
                   <button type="button" disabled={registering || busy}
@@ -704,12 +796,14 @@ export default function LaunchPage() {
             <div className="mt-8 border-t border-line pt-6">
               <p className="eyebrow">Collection profile</p>
               <p className="mt-2 text-xs leading-5 text-faint">
-                Logo, banner, description and links shown on your collection page. Published as
-                public metadata and registered onchain with the collection; you can edit them
-                later in Creator Studio. Uploads need a signed-in PLUCO account.
+                The square collection artwork (1:1) is required: it is the collection icon on
+                Base, OpenSea and wallets, set onchain as contractURI at launch — separate from
+                the wide banner and from each token&apos;s own artwork. Description and links are
+                published in the same standard metadata; you can edit them later in Creator
+                Studio. Uploads need a signed-in PLUCO account.
               </p>
               <div className="mt-4">
-                <CollectionProfileFields value={profile} onChange={(next) => { setProfile(next); setMetadataUri(""); }} />
+                <CollectionProfileFields value={profile} artworkRequired onChange={(next) => { setProfile(next); setMetadataUri(""); }} />
               </div>
             </div>
 
@@ -803,7 +897,8 @@ export default function LaunchPage() {
             </div>
             <p className="eyebrow mt-8">What you get</p>
             <ul className="mt-6 grid gap-3 text-sm leading-6 text-body">
-              <li>Each token is minted individually with its own metadata URI; supply is capped at the amount you choose (up to 100,000).</li>
+              <li>Each token is minted individually with its own metadata URI and artwork; supply is capped at the amount you choose (up to 100,000).</li>
+              <li>The square collection artwork is set onchain (contractURI) at launch, so the collection shows its icon on BaseScan, OpenSea and wallets — not only on PLUCO.</li>
               <li>7.5% initial EIP-2981 royalty, credited to the receiver on PLUCO marketplace resales (withdraw from Studio); other venues may not honour it. Adjustable later in Studio.</li>
               <li>
                 {/^\d+$/.test(feeBps) ? (Number(feeBps) / 100) + "%" : feeBps} ({feeBps || "0"} bps) of every primary mint paid straight to the treasury above, capped at 1000 bps (10%).

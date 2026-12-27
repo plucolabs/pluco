@@ -9,6 +9,8 @@ import {PLUCOCollection} from "../src/PLUCOCollection.sol";
 import {PLUCOCollectionFactory} from "../src/PLUCOCollectionFactory.sol";
 
 contract PLUCOCollectionTest is Test {
+    event ContractURIUpdated(string uri);
+
     PLUCOCollectionFactory internal factory;
     PLUCOCollection internal collection;
     VectolithRegistry internal registry;
@@ -91,6 +93,32 @@ contract PLUCOCollectionTest is Test {
         registry.register(address(collection), "Creator One", "art", "ipfs://collection");
         assertEq(registry.artistOf(address(collection)), creator);
         assertTrue(registry.isActive(address(collection)));
+    }
+
+    function test_ContractURIDefaultsToEmpty() public view {
+        assertEq(collection.contractURI(), "");
+    }
+
+    function test_OwnerCanSetContractURI() public {
+        vm.prank(creator);
+        collection.setContractURI("ipfs://collection-metadata");
+        assertEq(collection.contractURI(), "ipfs://collection-metadata");
+    }
+
+    function test_SetContractURIEmitsEvent() public {
+        vm.expectEmit(false, false, false, true, address(collection));
+        emit ContractURIUpdated("ipfs://collection-metadata");
+        vm.prank(creator);
+        collection.setContractURI("ipfs://collection-metadata");
+    }
+
+    function test_RevertWhen_NonOwnerSetsContractURI() public {
+        vm.prank(buyer);
+        vm.expectRevert(
+            abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, buyer)
+        );
+        collection.setContractURI("ipfs://collection-metadata");
+        assertEq(collection.contractURI(), "");
     }
 
     function test_SupportsERC721AndRoyaltyInterfaces() public {

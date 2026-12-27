@@ -8,7 +8,8 @@ import { PageHero } from "@/components/layout/page-hero";
 import { ArtworkUploader } from "@/components/ui/artwork-uploader";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet } from "@/components/account/wallet-provider";
-import { formatEth, loadChainConfig, networkFor, short, type ChainConfig } from "@/lib/chain-config";
+import { formatEth, isAddress, loadChainConfig, networkFor, short, type ChainConfig } from "@/lib/chain-config";
+import { collectionPageUrl } from "@/lib/artwork";
 import { verifyPublicTokenMetadata } from "@/lib/metadata-validation";
 import { verifyMintReceipt } from "@/lib/mint-receipt";
 import { Contract } from "ethers";
@@ -680,7 +681,7 @@ export default function MintPage() {
                 ) : registryForContract?.state === "unknown" ? (
                   <p role="status" className="mb-4 text-[12px] leading-5 text-faint">Registry status could not be read from Base; it is unknown, not assumed active.</p>
                 ) : null}
-                <ArtworkUploader disabled={busy} onUploaded={(next) => setUri(next ?? "")} />
+                <ArtworkUploader disabled={busy} externalUrl={isAddress(contract) ? collectionPageUrl(contract) : undefined} onUploaded={(next) => setUri(next ?? "")} />
                 <label className="mt-5 block">
                   <span className="text-xs text-body">Metadata JSON URI <span className="text-faint">(or paste an existing public URI)</span></span>
                   <input

@@ -16,6 +16,7 @@ export async function uploadArtworkAndMetadata(
   name: string,
   description: string,
   traits: { trait_type: string; value: string }[] = [],
+  externalUrl?: string,
 ): Promise<string> {
   const validation = validateArtworkFile(file);
   if (validation) throw new Error(validation);
@@ -47,7 +48,7 @@ export async function uploadArtworkAndMetadata(
   const imageUrl = storage.getPublicUrl(imagePath).data.publicUrl;
   let metadata: ReturnType<typeof buildArtworkMetadata>;
   try {
-    metadata = buildArtworkMetadata(name, description, imageUrl, traits);
+    metadata = buildArtworkMetadata(name, description, imageUrl, traits, externalUrl);
   } catch (error) {
     await storage.remove([imagePath]);
     throw error;

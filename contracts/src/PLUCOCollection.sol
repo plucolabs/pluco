@@ -22,6 +22,10 @@ contract PLUCOCollection is ERC721, ERC721URIStorage, ERC2981, Ownable {
 
     uint256 public totalSupply;
 
+    /// @notice Collection-level metadata URI, read by marketplaces via contractURI().
+    string private _contractURI;
+
+    event ContractURIUpdated(string uri);
     event Minted(uint256 indexed tokenId, address indexed to, string tokenURI);
 
     error SupplyCapReached();
@@ -55,6 +59,17 @@ contract PLUCOCollection is ERC721, ERC721URIStorage, ERC2981, Ownable {
         _safeMint(msg.sender, tokenId);
 
         emit Minted(tokenId, msg.sender, uri_);
+    }
+
+    /// @notice Collection-level metadata URI (name, description, image, banner)
+    ///         for marketplaces and indexers. Empty until the owner sets it.
+    function contractURI() public view returns (string memory) {
+        return _contractURI;
+    }
+
+    function setContractURI(string calldata uri) external onlyOwner {
+        _contractURI = uri;
+        emit ContractURIUpdated(uri);
     }
 
     function tokenURI(uint256 tokenId) public view override(ERC721, ERC721URIStorage) returns (string memory) {

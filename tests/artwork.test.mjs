@@ -228,6 +228,8 @@ test("collection profile builder validates links and keeps images", async () => 
     {
       name: "Alpha",
       description: "Desc",
+      image: "https://example.com/logo.png",
+      external_link: "https://example.com/",
       coverImage: "https://example.com/logo.png",
       website: "https://example.com/",
       twitter: "alpha",
@@ -236,4 +238,54 @@ test("collection profile builder validates links and keeps images", async () => 
   assert.throws(() => buildCollectionProfile({ name: "A", website: "http://example.com" }), /https/);
   assert.throws(() => buildCollectionProfile({ name: "A", twitter: "not a handle!" }), /X handle/);
   assert.throws(() => buildCollectionProfile({ name: " " }), /collection name/);
+});
+
+test("collection profile emits standard contractURI fields with 1:1 artwork", async () => {
+  const { buildCollectionProfile, collectionPageUrl } = await import("../lib/artwork.ts");
+  const profile = buildCollectionProfile({
+    name: "Alpha",
+    description: "Desc",
+    coverImage: "https://example.com/square.png",
+    bannerImage: "https://example.com/banner.png",
+    externalLink: collectionPageUrl("0x0000000000000000000000000000000000000001"),
+  });
+  assert.equal(profile.image, "https://example.com/square.png");
+  assert.equal(profile.banner_image, "https://example.com/banner.png");
+  assert.equal(
+    profile.external_link,
+    "https://pluco.vectolith.workers.dev/collections/0x0000000000000000000000000000000000000001/"
+  );
+  // Backwards-compatible aliases stay in sync.
+  assert.equal(profile.coverImage, profile.image);
+  assert.equal(profile.bannerImage, profile.banner_image);
+  assert.throws(
+    () => buildCollectionProfile({ name: "A", externalLink: "http://example.com" }),
+    /https/
+  );
+});
+
+test("square crop rect center-crops any aspect to 1:1", async () => {
+  const { squareCropRect, isSquareDimensions } = await import("../lib/artwork.ts");
+  assert.deepEqual(squareCropRect(1600, 900), { x: 350, y: 0, size: 900 });
+  assert.deepEqual(squareCropRect(900, 1600), { x: 0, y: 350, size: 900 });
+  assert.deepEqual(squareCropRect(1000, 1000), { x: 0, y: 0, size: 1000 });
+  assert.equal(isSquareDimensions(1000, 1000), true);
+  assert.equal(isSquareDimensions(1000, 999), false);
+});
+
+test("token metadata carries standard external_url when known", async () => {
+  const { buildArtworkMetadata, collectionPageUrl } = await import("../lib/artwork.ts");
+  const withUrl = buildArtworkMetadata(
+    "Piece",
+    "Desc",
+    "https://example.com/piece.png",
+    [],
+    collectionPageUrl("0x0000000000000000000000000000000000000001")
+  );
+  assert.equal(
+    withUrl.external_url,
+    "https://pluco.vectolith.workers.dev/collections/0x0000000000000000000000000000000000000001/"
+  );
+  const without = buildArtworkMetadata("Piece", "Desc", "https://example.com/piece.png");
+  assert.equal("external_url" in without, false);
 });
