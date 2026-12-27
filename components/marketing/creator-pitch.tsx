@@ -210,7 +210,7 @@ export function CreatorCta() {
         <section className="relative overflow-hidden border-t border-line">
           <div className="hero-aurora pointer-events-none absolute inset-0" aria-hidden="true" />
           <div className="grid-noise grid-drift pointer-events-none absolute inset-0 opacity-20" aria-hidden="true" />
-          <div className="wrap relative flex flex-col items-center py-20 text-center sm:py-28">
+          <div className="wrap relative z-10 flex flex-col items-center py-20 text-center sm:py-28">
         <p className="eyebrow">Make it yours</p>
         <h2 className="mt-4 max-w-[680px] text-balance text-[34px] leading-[1.04] sm:text-[52px]">
           The next piece someone falls for could be yours.

@@ -191,13 +191,15 @@ main { display: block; padding-top: 64px; }
 @media (prefers-reduced-motion: reduce) { .rise { animation: none !important; } }
 
 .hero-aurora {
+  z-index: 0;
   background:
-    radial-gradient(56% 46% at 50% 0%, rgba(255, 255, 255, 0.14), transparent 70%),
-    radial-gradient(38% 34% at 12% 18%, rgba(255, 255, 255, 0.07), transparent 70%),
-    radial-gradient(40% 36% at 88% 12%, rgba(255, 255, 255, 0.06), transparent 70%);
+    radial-gradient(42% 30% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 70%),
+    radial-gradient(30% 24% at 12% 10%, rgba(255, 255, 255, 0.035), transparent 70%),
+    radial-gradient(32% 26% at 88% 8%, rgba(255, 255, 255, 0.03), transparent 70%);
 }
 .gate-glow {
-  background: radial-gradient(50% 42% at 50% 20%, rgba(255, 255, 255, 0.09), transparent 72%);
+  z-index: 0;
+  background: radial-gradient(38% 30% at 50% 12%, rgba(255, 255, 255, 0.05), transparent 72%);
 }
 
 .text-shine {
@@ -262,7 +264,9 @@ main { display: block; padding-top: 64px; }
 @keyframes pluco-sheen { 0% { transform: translateX(-130%) skewX(-18deg); } 55%, 100% { transform: translateX(260%) skewX(-18deg); } }
 @keyframes pluco-halo { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, .22); } 50% { box-shadow: 0 0 0 7px rgba(255, 255, 255, 0); } }
 
-/* Drifting aurora: the hero and CTA glow breathes instead of sitting still. */
+/* Drifting aurora: a faint top glow only. Fixed pixel heights (never a
+   percentage of the tall hero section) and low alpha so it can never form
+   a pale oval over the headline or buttons, on mobile or desktop. */
 .hero-aurora { background: none; }
 .hero-aurora::before,
 .hero-aurora::after {
@@ -270,16 +274,20 @@ main { display: block; padding-top: 64px; }
   position: absolute;
   pointer-events: none;
   will-change: transform, opacity;
-  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.16), transparent 72%);
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.07), transparent 72%);
 }
 .hero-aurora::before {
-  left: 4%; top: -38%; width: 88%; height: 130%;
+  left: 8%; top: -300px; width: min(760px, 84%); height: 440px;
   animation: pluco-aurora-a 18s ease-in-out infinite;
 }
 .hero-aurora::after {
-  right: 2%; top: -24%; width: 62%; height: 108%;
-  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.10), transparent 72%);
+  right: 4%; top: -240px; width: min(520px, 64%); height: 360px;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.045), transparent 72%);
   animation: pluco-aurora-b 23s ease-in-out infinite;
+}
+@media (max-width: 640px) {
+  .hero-aurora::before { left: 0; top: -260px; width: 100%; height: 360px; opacity: .7; }
+  .hero-aurora::after { display: none; }
 }
 
 /* Slow orbit ring behind the hero headline. */
