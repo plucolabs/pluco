@@ -1,53 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Layers, ListChecks, Percent } from "lucide-react";
-import { BASE_RPC_URL } from "@/lib/rpc";
+import { useCatalog } from "@/lib/market/use-catalog";
 
-const REGISTRY = process.env.NEXT_PUBLIC_VECTOLITH_REGISTRY || "";
-const MARKETPLACE = process.env.NEXT_PUBLIC_VECTOLITH_MARKETPLACE || "";
-const CHAIN_ID = 8453; // Base mainnet only
-const RPC = BASE_RPC_URL;
-
-const COLLECTION_COUNT = "0xd57f966b";
-const LISTING_COUNT = "0xa9b07c26";
-
-async function callCount(address: string, selector: string): Promise<number | null> {
-  if (!address) return null;
-  try {
-    const res = await fetch(RPC, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "eth_call",
-        params: [{ to: address, data: selector }, "latest"],
-      }),
-    });
-    const json = (await res.json()) as { result?: string };
-    if (!json.result || json.result === "0x") return null;
-    return Number(BigInt(json.result));
-  } catch {
-    return null;
-  }
-}
-
+/**
+ * Protocol counts from the same shared catalog read as every other live
+ * section — no separate RPC calls, and no env-address dependency (the old
+ * standalone eth_calls read empty NEXT_PUBLIC_* addresses and showed —).
+ */
 export function ProtocolStats() {
-  const [collections, setCollections] = useState<number | null>(null);
-  const [listings, setListings] = useState<number | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    Promise.all([callCount(REGISTRY, COLLECTION_COUNT), callCount(MARKETPLACE, LISTING_COUNT)]).then(([c, l]) => {
-      if (!live) return;
-      setCollections(c);
-      setListings(l);
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
+  const { catalog } = useCatalog();
+  const unknown = !catalog || (catalog.error !== null && catalog.registeredCollections === 0 && catalog.listingsCreated === 0);
+  const collections = unknown ? null : catalog.registeredCollections;
+  const listings = unknown ? null : catalog.listingsCreated;
 
   const value = (n: number | null) => (n === null ? "—" : n.toLocaleString());
 

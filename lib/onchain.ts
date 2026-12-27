@@ -7,7 +7,7 @@
  * the next load and render whatever the chain actually holds.
  */
 
-import { Contract, JsonRpcProvider, formatEther } from "ethers";
+import { Contract, Interface, JsonRpcProvider, formatEther } from "ethers";
 import { BASE_MAINNET, loadChainConfig } from "./chain-config";
 import { BASE_RPC_URL, getBaseProvider } from "./rpc";
 
@@ -45,6 +45,54 @@ const TOKEN_ABI = [
 
 export function getProvider() {
   return getBaseProvider();
+}
+
+/** Canonical Multicall3 deployment (same address on Base mainnet). */
+const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
+const MULTICALL_ABI = [
+  "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[])",
+];
+
+export type MulticallRequest = { target: string; iface: Interface; fragment: string; args: unknown[] };
+
+/**
+ * Batch many view calls into one eth_call via Multicall3. Returns decoded
+ * results in request order, null where a call reverted. Falls back to
+ * parallel individual calls if Multicall3 itself is unreachable, so reads
+ * never depend on it.
+ */
+export async function multicall(requests: MulticallRequest[]): Promise<(unknown[] | null)[]> {
+  if (!requests.length) return [];
+  const provider = getProvider();
+  try {
+    const mc = new Contract(MULTICALL3, MULTICALL_ABI, provider);
+    const calls = requests.map((r) => ({
+      target: r.target,
+      allowFailure: true,
+      callData: r.iface.encodeFunctionData(r.fragment, r.args),
+    }));
+    const rows = (await mc.aggregate3(calls)) as [boolean, string][];
+    return rows.map((row, i) => {
+      if (!row[0] || row[1] === "0x") return null;
+      try {
+        return [...requests[i].iface.decodeFunctionResult(requests[i].fragment, row[1])] as unknown[];
+      } catch {
+        return null;
+      }
+    });
+  } catch {
+    return Promise.all(
+      requests.map(async (r) => {
+        try {
+          const contract = new Contract(r.target, r.iface, provider);
+          const value = await contract.getFunction(r.fragment)(...r.args);
+          return Array.isArray(value) ? [...value] : [value];
+        } catch {
+          return null;
+        }
+      })
+    );
+  }
 }
 
 export type ChainCollection = {
@@ -126,12 +174,11 @@ export async function readAllRegistry(pageSize = 48): Promise<ReadResult<ChainCo
       return { data: [], error: "The registry exceeds the current browser indexing safety limit.", configured: true };
     }
     const total = Number(totalRaw);
-    const rows: ChainCollection[] = [];
-    for (let offset = 0; offset < total; offset += pageSize) {
-      const page = await registry.page(offset, Math.min(pageSize, total - offset)) as Parameters<typeof toCollection>[0][];
-      rows.push(...page.map(toCollection));
-    }
-    return { data: rows, error: null, configured: true };
+    const offsets = Array.from({ length: Math.ceil(total / pageSize) }, (_, i) => i * pageSize);
+    const pages = await Promise.all(
+      offsets.map((offset) => registry.page(offset, Math.min(pageSize, total - offset)) as Promise<Parameters<typeof toCollection>[0][]>)
+    );
+    return { data: pages.flatMap((page) => page.map(toCollection)), error: null, configured: true };
   } catch (err) {
     return { data: [], error: explain(err), configured: true };
   }
@@ -186,70 +233,88 @@ export async function readCollectionDetail(address: string): Promise<ReadResult<
   };
 }
 
+export type ListingsResult = ReadResult<ChainListing[]> & { /** Total listings ever created, all marketplaces. */ total: number };
+
 /** Active listings, newest first, with the collection name and token URI resolved. */
-export async function readListings(max = 24): Promise<ReadResult<ChainListing[]>> {
+export async function readListings(max = 24): Promise<ListingsResult> {
   const config = await loadChainConfig();
   const addresses = [...new Set([config.marketplace, config.legacyMarketplace].filter(Boolean))] as string[];
-  if (!addresses.length) return { data: [], error: null, configured: false };
+  if (!addresses.length) return { data: [], error: null, configured: false, total: 0 };
 
   try {
-    const scanned = await Promise.all(addresses.map(async (address) => {
-      const market = new Contract(address, MARKETPLACE_ABI, getProvider());
-      const totalRaw = BigInt(await market.listingCount());
+    const marketIface = new Interface(MARKETPLACE_ABI);
+    const counts = await multicall(addresses.map((address) => ({ target: address, iface: marketIface, fragment: "listingCount", args: [] })));
+    let total = 0;
+    const scanned = await Promise.all(addresses.map(async (address, index) => {
+      const totalRaw = counts[index] ? BigInt(counts[index]![0] as bigint) : 0n;
       if (totalRaw > 1_000_000n) throw new Error("Marketplace listing history exceeds the browser safety limit.");
-      const total = Number(totalRaw);
+      const count = Number(totalRaw);
+      total += count;
       const active: { id: number; marketplace: string; seller: string; collection: string; tokenId: number; price: bigint }[] = [];
-      const batchSize = 40;
-      for (let end = total; end > 0 && active.length < max; end -= batchSize) {
-        const first = Math.max(1, end - batchSize + 1);
+      // Newest-first windows, each window one Multicall3 eth_call instead of
+      // one eth_call per listing.
+      const windowSize = 200;
+      for (let end = count; end > 0 && active.length < max; end -= windowSize) {
+        const first = Math.max(1, end - windowSize + 1);
         const ids = Array.from({ length: end - first + 1 }, (_, i) => end - i);
-        const rows = await Promise.all(ids.map(async (id) => {
-          const raw = (await market.listings(id)) as [string, string, bigint, bigint, boolean];
-          return { id, marketplace: address, seller: raw[0], collection: raw[1], tokenId: Number(raw[2]), price: raw[3], active: raw[4] };
-        }));
-        active.push(...rows.filter((row) => row.active).slice(0, max - active.length));
+        const rows = await multicall(ids.map((id) => ({ target: address, iface: marketIface, fragment: "listings", args: [id] })));
+        ids.forEach((id, i) => {
+          const raw = rows[i] as [string, string, bigint, bigint, boolean] | null;
+          if (raw && raw[4] && active.length < max) {
+            active.push({ id, marketplace: address, seller: raw[0], collection: raw[1], tokenId: Number(raw[2]), price: BigInt(raw[3]) });
+          }
+        });
       }
       return active;
     }));
 
     const active = scanned.flat();
-    const registry = config.registry ? new Contract(config.registry, REGISTRY_ABI, getProvider()) : null;
-    const resolved = await Promise.all(
-      active.map(async (row) => {
-        const token = new Contract(row.collection, TOKEN_ABI, getProvider());
-        const [collectionInfo, uri, owner, approved, approvedAll] = await Promise.all([
-          registry
-            ? (registry.get(row.collection) as Promise<{ name: string; category: string; active: boolean }>).then((item) => ({ name: item.name, category: item.category, active: item.active })).catch(() => ({ name: "", category: "", active: true }))
-            : Promise.resolve({ name: "", category: "", active: true }),
-          token.tokenURI(row.tokenId).catch(() => ""),
-          token.ownerOf(row.tokenId).catch(() => ""),
-          token.getApproved(row.tokenId).catch(() => ""),
-          token.isApprovedForAll(row.seller, row.marketplace).catch(() => false),
-        ]);
-        const stillOwned = String(owner).toLowerCase() === row.seller.toLowerCase();
-        const stillApproved = String(approved).toLowerCase() === row.marketplace.toLowerCase() || Boolean(approvedAll);
-        return {
-          listingId: row.id,
-          marketplace: row.marketplace,
-          seller: row.seller,
-          collection: row.collection,
-          collectionName: collectionInfo.name || `${row.collection.slice(0, 6)}…${row.collection.slice(-4)}`,
-          category: collectionInfo.category,
-          tokenId: row.tokenId,
-          priceWei: row.price.toString(),
-          priceEth: formatEther(row.price),
-          tokenURI: String(uri ?? ""),
-          registryActive: collectionInfo.active,
-          tradable: stillOwned && stillApproved,
-        };
-      }),
-    );
+    const tokenIface = new Interface(TOKEN_ABI);
+    const registryIface = new Interface(REGISTRY_ABI);
+    // One registry read per distinct collection, not per listing.
+    const collections = [...new Set(active.map((row) => row.collection.toLowerCase()))];
+    const [tokenRows, registryRows] = await Promise.all([
+      multicall(active.flatMap((row) => [
+        { target: row.collection, iface: tokenIface, fragment: "tokenURI", args: [row.tokenId] },
+        { target: row.collection, iface: tokenIface, fragment: "ownerOf", args: [row.tokenId] },
+        { target: row.collection, iface: tokenIface, fragment: "getApproved", args: [row.tokenId] },
+        { target: row.collection, iface: tokenIface, fragment: "isApprovedForAll", args: [row.seller, row.marketplace] },
+      ])),
+      config.registry
+        ? multicall(collections.map((collection) => ({ target: config.registry, iface: registryIface, fragment: "get", args: [collection] })))
+        : Promise.resolve(collections.map(() => null)),
+    ]);
+    const infoByCollection = new Map<string, { name: string; category: string; active: boolean }>();
+    collections.forEach((collection, i) => {
+      const raw = registryRows[i]?.[0] as { name: string; category: string; active: boolean } | undefined;
+      infoByCollection.set(collection, raw ? { name: raw.name, category: raw.category, active: raw.active } : { name: "", category: "", active: true });
+    });
+    const resolved = active.map((row, i) => {
+      const [uri, owner, approved, approvedAll] = [0, 1, 2, 3].map((offset) => tokenRows[i * 4 + offset]?.[0]);
+      const collectionInfo = infoByCollection.get(row.collection.toLowerCase())!;
+      const stillOwned = String(owner ?? "").toLowerCase() === row.seller.toLowerCase();
+      const stillApproved = String(approved ?? "").toLowerCase() === row.marketplace.toLowerCase() || Boolean(approvedAll);
+      return {
+        listingId: row.id,
+        marketplace: row.marketplace,
+        seller: row.seller,
+        collection: row.collection,
+        collectionName: collectionInfo.name || `${row.collection.slice(0, 6)}…${row.collection.slice(-4)}`,
+        category: collectionInfo.category,
+        tokenId: row.tokenId,
+        priceWei: row.price.toString(),
+        priceEth: formatEther(row.price),
+        tokenURI: String(uri ?? ""),
+        registryActive: collectionInfo.active,
+        tradable: stillOwned && stillApproved,
+      };
+    });
     const listings = resolved
       .filter((row) => row.registryActive && row.tradable)
       .map(({ registryActive: _registryActive, tradable: _tradable, ...row }) => row);
-    return { data: listings, error: null, configured: true };
+    return { data: listings, error: null, configured: true, total };
   } catch (err) {
-    return { data: [], error: explain(err), configured: true };
+    return { data: [], error: explain(err), configured: true, total: 0 };
   }
 }
 

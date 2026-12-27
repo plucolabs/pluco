@@ -6,8 +6,8 @@
  * counts, sale history, listing timestamps) stays null and renders as a dash.
  */
 
-import { Contract } from "ethers";
-import { ChainCollection, getProvider, readAllRegistry, readCollection, readListings } from "@/lib/onchain";
+import { Contract, Interface } from "ethers";
+import { ChainCollection, getProvider, multicall, readAllRegistry, readCollection, readListings } from "@/lib/onchain";
 import { withRarity } from "./rarity";
 import { isResolvableIpfs, resolveUri, safeImageUri } from "./uri";
 import { ActivityEvent, CollectionSummary, MarketItem, Offer, Trait } from "./types";
@@ -28,7 +28,7 @@ async function readMetadata(uri: string): Promise<TokenMetadata> {
     if (url.startsWith("data:application/json,")) {
       return parseMetadata(JSON.parse(decodeURIComponent(url.slice(22))) as Record<string, unknown>);
     }
-    const res = await fetch(url, { cache: "force-cache", signal: AbortSignal.timeout(8_000) });
+    const res = await fetch(url, { cache: "force-cache", signal: AbortSignal.timeout(4_000) });
     if (!res.ok) return empty;
     return parseMetadata((await res.json()) as Record<string, unknown>);
   } catch {
@@ -59,6 +59,10 @@ export type Catalog = {
   offers: Offer[];
   chainItems: number;
   chainCollections: number;
+  /** Collections in the onchain registry. */
+  registeredCollections: number;
+  /** Listings ever created across marketplaces. */
+  listingsCreated: number;
   error: string | null;
 };
 
@@ -103,6 +107,8 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       offers: [],
       chainItems: 0,
       chainCollections: 0,
+      registeredCollections: 0,
+      listingsCreated: listingsResult.total,
       error: listingsResult.error ?? registryResult.error,
     };
   }
@@ -110,7 +116,44 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
   const nameByAddress = new Map<string, ChainCollection>();
   for (const collection of registry) nameByAddress.set(collection.address.toLowerCase(), collection);
 
-  const metadata = await Promise.all(listings.map((listing) => readMetadata(listing.tokenURI)));
+  const metadataByUri = new Map<string, Promise<TokenMetadata>>();
+  const metadataPromise = Promise.all(
+    listings.map((listing) => {
+      let pending = metadataByUri.get(listing.tokenURI);
+      if (!pending) {
+        pending = readMetadata(listing.tokenURI);
+        metadataByUri.set(listing.tokenURI, pending);
+      }
+      return pending;
+    })
+  );
+  // Minted supply per registered collection via Multicall3, in parallel with
+  // metadata so neither waits on the other.
+  const supplyIface = new Interface([
+    "function totalMinted() view returns (uint256)",
+    "function totalSupply() view returns (uint256)",
+  ]);
+  const mintedPromise = (async () => {
+    const mintedByKey = new Map<string, number | null>();
+    const first = await multicall(
+      registry.map((c) => ({ target: c.address, iface: supplyIface, fragment: "totalMinted", args: [] }))
+    );
+    const missing = registry.filter((_, i) => !first[i]);
+    const second = await multicall(
+      missing.map((c) => ({ target: c.address, iface: supplyIface, fragment: "totalSupply", args: [] }))
+    );
+    const secondByAddress = new Map(missing.map((c, i) => [c.address.toLowerCase(), second[i]]));
+    registry.forEach((collection, i) => {
+      const row = first[i] ?? secondByAddress.get(collection.address.toLowerCase());
+      const value = row ? BigInt(row[0] as bigint) : null;
+      mintedByKey.set(
+        collection.address.toLowerCase(),
+        value !== null && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null
+      );
+    });
+    return mintedByKey;
+  })();
+  const [metadata, mintedByKey] = await Promise.all([metadataPromise, mintedPromise]);
 
   const byToken = new Map<string, MarketItem>();
   listings.forEach((listing, index) => {
@@ -151,20 +194,6 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
   }
   const chainItems = [...groups.values()].flatMap((group) => withRarity(group));
 
-  // Minted supply per registered collection, so items/listed-% stats are real.
-  const mintedByKey = new Map<string, number | null>();
-  await Promise.all(
-    registry.map(async (collection) => {
-      try {
-        const token = new Contract(collection.address, ["function totalMinted() view returns (uint256)", "function totalSupply() view returns (uint256)"], getProvider());
-        const value = BigInt(await token.totalMinted().catch(() => token.totalSupply()));
-        mintedByKey.set(collection.address.toLowerCase(), value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null);
-      } catch {
-        mintedByKey.set(collection.address.toLowerCase(), null);
-      }
-    })
-  );
-
   const chainCollections: CollectionSummary[] = registry.map((collection) => {
     const key = collection.address.toLowerCase();
     const owned = chainItems.filter((item) => item.collectionKey === key);
@@ -196,6 +225,8 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
         offers: [],
         chainItems: chainItems.length,
         chainCollections: chainCollections.length,
+        registeredCollections: registry.length,
+        listingsCreated: listingsResult.total,
         error: registryResult.error ?? listingsResult.error,
       };
     }
