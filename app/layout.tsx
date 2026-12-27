@@ -21,7 +21,7 @@ const heading = localFont({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://pluco.pages.dev"),
+  metadataBase: new URL("https://pluco.vectolith.workers.dev"),
   title: {
     default: "PLUCO | Discover, collect and sell art on Base",
     template: "%s | PLUCO",

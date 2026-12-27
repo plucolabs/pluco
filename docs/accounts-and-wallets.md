@@ -56,5 +56,5 @@ account is not involved unless the user switches to it.
 | Setting | Purpose |
 | --- | --- |
 | Bundler URL | Sends user operations |
-| WebAuthn relying party ID | Ties passkeys to pluco.pages.dev |
+| WebAuthn relying party ID | Ties passkeys to pluco.vectolith.workers.dev |
 | Smart account factory address | Per chain, with the contracts |

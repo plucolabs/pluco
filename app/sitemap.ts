@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 
 export const dynamic = "force-static";
 
-const base = "https://pluco.pages.dev";
+const base = "https://pluco.vectolith.workers.dev";
 
 const routes: { path: string; priority: number }[] = [
   { path: "/", priority: 1 },
