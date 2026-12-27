@@ -28,7 +28,6 @@ import {
   Landmark,
   LayoutGrid,
   Loader2,
-  MessageCircle,
   Search,
   SearchX,
   Share2,
@@ -37,10 +36,10 @@ import {
   TriangleAlert,
   User,
   Wallet,
-  AtSign,
   type LucideIcon,
 } from "lucide-react";
 import { CategoryIcon, EmptyState, STAT_ICONS, VerifiedBadge } from "@/components/ui/market-icons";
+import { DiscordIcon, XIcon } from "@/components/ui/brand-icons";
 import {
   basescanAddress,
   readCollectionDetail,
@@ -332,8 +331,8 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   const listedPct = listedPercent(listedCount, data.minted);
   const socials = [
     meta?.website ? { label: "Website", href: meta.website, Icon: Globe } : null,
-    meta?.twitter ? { label: "X (Twitter)", href: meta.twitter, Icon: AtSign } : null,
-    meta?.discord ? { label: "Discord", href: meta.discord, Icon: MessageCircle } : null,
+    meta?.twitter ? { label: "X (Twitter)", href: meta.twitter, Icon: XIcon } : null,
+    meta?.discord ? { label: "Discord", href: meta.discord, Icon: DiscordIcon } : null,
   ].filter((row): row is NonNullable<typeof row> => row !== null);
 
   const toggleTrait = (type: string, value: string) => {

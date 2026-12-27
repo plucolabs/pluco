@@ -8,6 +8,7 @@ export type WalletOption = {
   id: string;
   name: string;
   rdns: string;
+  icon?: string;
   provider: InjectedProvider;
 };
 
@@ -18,7 +19,7 @@ export function announcedWallet(detail: unknown): WalletOption | null {
   if (!detail || typeof detail !== "object") return null;
   const { info, provider } = detail as { info?: unknown; provider?: unknown };
   if (!info || typeof info !== "object" || !provider || typeof provider !== "object") return null;
-  const candidate = info as { uuid?: unknown; name?: unknown; rdns?: unknown };
+  const candidate = info as { uuid?: unknown; name?: unknown; rdns?: unknown; icon?: unknown };
   if (typeof candidate.uuid !== "string" || !candidate.uuid ||
       typeof candidate.name !== "string" || !candidate.name ||
       typeof candidate.rdns !== "string" || !candidate.rdns ||
@@ -27,6 +28,7 @@ export function announcedWallet(detail: unknown): WalletOption | null {
     id: candidate.uuid,
     name: candidate.name,
     rdns: candidate.rdns,
+    ...(typeof candidate.icon === "string" && candidate.icon.startsWith("data:image/") ? { icon: candidate.icon } : {}),
     provider: provider as InjectedProvider,
   };
 }

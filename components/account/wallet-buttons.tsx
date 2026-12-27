@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ArrowRight, Loader2, Wallet } from "lucide-react";
+import { CoinbaseIcon, WalletConnectIcon } from "@/components/ui/brand-icons";
 import { useWallet } from "@/components/account/wallet-provider";
 
 export function WalletButtons({ className = "" }: { className?: string }) {
@@ -31,7 +32,10 @@ export function WalletButtons({ className = "" }: { className?: string }) {
       disabled={connecting}
       className={buttonClass}
     >
-      {connecting && clicked === wallet.id ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Wallet size={15} aria-hidden="true" />}
+      {connecting && clicked === wallet.id ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : wallet.icon ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={wallet.icon} alt="" aria-hidden="true" width={20} height={20} className="rounded" />
+      ) : wallet.rdns.includes("coinbase") ? <CoinbaseIcon size={20} /> : <Wallet size={15} aria-hidden="true" />}
       <span className="flex-1">{wallet.name}</span>
       <ArrowRight size={14} className="text-faint" aria-hidden="true" />
     </button>)}
@@ -42,7 +46,7 @@ export function WalletButtons({ className = "" }: { className?: string }) {
       disabled={connecting}
       className={buttonClass}
     >
-      {connecting && clicked === "hosted" ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Wallet size={15} aria-hidden="true" />}
+      {connecting && clicked === "hosted" ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <WalletConnectIcon size={20} />}
       <span className="flex-1">WalletConnect, email or social</span>
       <ArrowRight size={14} className="text-faint" aria-hidden="true" />
     </button>

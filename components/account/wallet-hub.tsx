@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ArrowDownToLine, Copy, ExternalLink, Loader2, LogOut, RefreshCw, TriangleAlert, Wallet } from "lucide-react";
+import { BaseIcon } from "@/components/ui/brand-icons";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth, loadChainConfig } from "@/lib/chain-config";
@@ -70,7 +71,7 @@ export function WalletHub() {
         </div>
         {account ? (
           <span className="rounded-full border border-line px-3 py-1.5 text-[11px] text-body">
-            {onBase ? "Connected · Base" : "Connected · Wrong network"}
+            {onBase ? <span className="inline-flex items-center gap-1.5"><BaseIcon size={14} className="rounded-full" /> Connected · Base</span> : "Connected · Wrong network"}
           </span>
         ) : (
           <span className="rounded-full border border-line px-3 py-1.5 text-[11px] text-mute">Not connected</span>
