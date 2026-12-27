@@ -81,7 +81,7 @@ export async function switchToBase(provider: InjectedProvider): Promise<void> {
         chainId: BASE_CHAIN_HEX,
         chainName: "Base",
         nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-            rpcUrls: [process.env.NEXT_PUBLIC_BASE_RPC_URL || "https://base-rpc.publicnode.com"],
+            rpcUrls: [process.env.NEXT_PUBLIC_BASE_RPC_URL || "https://mainnet.base.org"],
         blockExplorerUrls: ["https://basescan.org"],
       }],
     });

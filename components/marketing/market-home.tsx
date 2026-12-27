@@ -8,7 +8,7 @@
 
 import { useMemo } from "react";
 import Link from "next/link";
-import { ArrowRight, Compass, Flame, Inbox, LayoutGrid, Loader2, Plus, Sparkles, Store, Trophy, TrendingUp } from "lucide-react";
+import { ArrowRight, Compass, Flame, Inbox, LayoutGrid, Loader2, Plus, RefreshCw, Sparkles, Store, TriangleAlert, Trophy, TrendingUp } from "lucide-react";
 import { categoryIcon, EmptyState, STAT_ICONS, VerifiedBadge } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth } from "@/lib/market/format";
@@ -18,6 +18,18 @@ import { ChangeBadge } from "@/components/market/collection-card";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
 import { listedPercent } from "@/lib/market/collection-stats";
+
+function CatalogError({ error, reload, className = "mt-6" }: { error: string; reload: () => void; className?: string }) {
+  return (
+    <div className={className + " flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-mute"} role="alert">
+      <TriangleAlert size={16} aria-hidden="true" className="shrink-0 text-faint" />
+      <span className="min-w-0 flex-1">{error}</span>
+      <button type="button" onClick={reload} className="btn-secondary h-9 shrink-0 px-4 text-[12.5px]">
+        <RefreshCw size={14} aria-hidden="true" /> Retry
+      </button>
+    </div>
+  );
+}
 
 function collectionHref(c: CollectionSummary) {
   return c.address ? "/collections/" + c.address + "/" : "/explore/?q=" + encodeURIComponent(c.name);
@@ -56,7 +68,7 @@ function FeaturedCard({ item, large }: { item: MarketItem; large?: boolean }) {
 }
 
 export function FeaturedHero() {
-  const { loading, catalog } = useCatalog();
+  const { loading, catalog, error, reload } = useCatalog();
   const items = useMemo(
     () => (catalog?.items ?? []).filter((i) => i.priceEth !== null).slice(0, 5),
     [catalog]
@@ -92,6 +104,8 @@ export function FeaturedHero() {
           <div className="mt-10 flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-10 text-[13px] text-faint" role="status">
             <Loader2 size={16} aria-hidden="true" className="animate-spin" /> Reading featured listings from Base…
           </div>
+        ) : error && !items.length ? (
+          <CatalogError error={error} reload={reload} className="mt-10" />
         ) : items.length ? (
           <div className="mt-10 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
             <FeaturedCard item={items[0]} large />
@@ -117,7 +131,7 @@ export function FeaturedHero() {
 }
 
 export function TrendingTable() {
-  const { loading, catalog } = useCatalog();
+  const { loading, catalog, error, reload } = useCatalog();
   const activityStats = useActivityStats();
   const rows = useMemo(
     () =>
@@ -152,6 +166,8 @@ export function TrendingTable() {
         <div className="mt-6 flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
           <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Ranking collections…
         </div>
+      ) : error && !rows.length ? (
+        <CatalogError error={error} reload={reload} />
       ) : !rows.length ? (
         <EmptyState icon={Inbox} className="mt-6 rounded-2xl border border-line bg-surface px-5 py-8">
           <p className="mt-3 max-w-[480px] text-[13px] leading-6 text-mute">
@@ -269,7 +285,7 @@ export function CategoryStrip() {
 }
 
 export function NotableCollections() {
-  const { loading, catalog } = useCatalog();
+  const { loading, catalog, error, reload } = useCatalog();
   const activityStats = useActivityStats();
   const rows = useMemo(
     () =>
@@ -281,7 +297,7 @@ export function NotableCollections() {
   const coverFor = (c: CollectionSummary) =>
     (catalog?.items ?? []).find((i) => i.collectionKey === c.key && i.image)?.image ?? null;
 
-  if (!loading && !rows.length) return null;
+  if (!loading && !rows.length && !error) return null;
 
   return (
     <section className="wrap py-12 sm:py-14" aria-labelledby="notable-heading">
@@ -296,6 +312,8 @@ export function NotableCollections() {
         <div className="mt-6 flex items-center gap-3 text-[13px] text-faint" role="status">
           <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Loading collections…
         </div>
+      ) : error && !rows.length ? (
+        <CatalogError error={error} reload={reload} />
       ) : (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {rows.map((row) => {

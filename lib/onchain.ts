@@ -9,7 +9,7 @@
 
 import { Contract, JsonRpcProvider, formatEther } from "ethers";
 import { BASE_MAINNET, loadChainConfig } from "./chain-config";
-import { BASE_RPC_URL } from "./rpc";
+import { BASE_RPC_URL, getBaseProvider } from "./rpc";
 
 export const BASE_RPC = BASE_RPC_URL;
 
@@ -43,11 +43,8 @@ const TOKEN_ABI = [
   "function royaltyInfo(uint256 tokenId, uint256 salePrice) view returns (address receiver, uint256 amount)",
 ];
 
-let provider: JsonRpcProvider | null = null;
-
-export function getProvider(): JsonRpcProvider {
-  if (!provider) provider = new JsonRpcProvider(BASE_RPC, BASE_MAINNET, { staticNetwork: true });
-  return provider;
+export function getProvider() {
+  return getBaseProvider();
 }
 
 export type ChainCollection = {

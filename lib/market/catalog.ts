@@ -28,7 +28,7 @@ async function readMetadata(uri: string): Promise<TokenMetadata> {
     if (url.startsWith("data:application/json,")) {
       return parseMetadata(JSON.parse(decodeURIComponent(url.slice(22))) as Record<string, unknown>);
     }
-    const res = await fetch(url, { cache: "force-cache" });
+    const res = await fetch(url, { cache: "force-cache", signal: AbortSignal.timeout(8_000) });
     if (!res.ok) return empty;
     return parseMetadata((await res.json()) as Record<string, unknown>);
   } catch {

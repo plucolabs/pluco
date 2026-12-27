@@ -14,7 +14,7 @@ import { HDNodeWallet, JsonRpcProvider, getBytes, getAddress } from "ethers";
 import type { InjectedProvider } from "@/lib/injected-wallet";
 import { loadWallet, walletFrom } from "./embedded-wallet";
 
-const RPC_URL = process.env.NEXT_PUBLIC_BASE_RPC_URL || "https://base-rpc.publicnode.com";
+const RPC_URL = process.env.NEXT_PUBLIC_BASE_RPC_URL || "https://mainnet.base.org";
 const CHAIN_ID = 8453;
 const DETACHED_KEY = "pluco.embedded.detached";
 

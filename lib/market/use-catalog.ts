@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Catalog, loadCatalog } from "./catalog";
+import { explainRpcError, withTimeout } from "@/lib/rpc";
 
 type CatalogState = {
   loading: boolean;
@@ -26,14 +27,14 @@ export function useCatalog(limit = 220): CatalogState {
 
   useEffect(() => {
     let live = true;
-    loadCatalog(limit)
+    withTimeout(loadCatalog(limit), 30_000, "Reading Base timed out. Retry in a moment.")
       .then((catalog) => {
         if (!live) return;
         setState({ loading: false, catalog, error: catalog.error });
       })
       .catch((err: unknown) => {
         if (!live) return;
-        const message = err instanceof Error ? err.message : "The catalog could not be read.";
+        const message = explainRpcError(err);
         setState({ loading: false, catalog: null, error: message });
       });
     return () => {
