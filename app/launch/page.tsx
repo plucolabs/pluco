@@ -1,12 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Interface, type InterfaceAbi } from "ethers";
 import Link from "next/link";
 import { PageHero } from "@/components/layout/page-hero";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isAddress, loadChainConfig, networkFor, parseEth } from "@/lib/chain-config";
+import {
+  CollectionProfileFields,
+  EMPTY_PROFILE_FORM,
+  profileFormHasContent,
+  publishCollectionProfile,
+  type CollectionProfileForm,
+} from "@/components/creator/collection-profile-fields";
+
+const CATEGORIES = ["Digital Art", "Photography", "Music", "Gaming", "PFPs", "Generative", "3D", "Animation", "Collectibles"];
 
 type Artifact = { abi: InterfaceAbi; bytecode: string };
 
@@ -33,8 +42,27 @@ export default function LaunchPage() {
   const [registryAddress, setRegistryAddress] = useState("");
   const [registrationHash, setRegistrationHash] = useState("");
   const [registrationComplete, setRegistrationComplete] = useState(false);
+  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [profile, setProfile] = useState<CollectionProfileForm>(EMPTY_PROFILE_FORM);
+  const [metadataUri, setMetadataUri] = useState("");
 
   const net = networkFor(chainId);
+  const logoPreview = useMemo(
+    () => (profile.logoFile ? URL.createObjectURL(profile.logoFile) : ""),
+    [profile.logoFile]
+  );
+  const bannerPreview = useMemo(
+    () => (profile.bannerFile ? URL.createObjectURL(profile.bannerFile) : ""),
+    [profile.bannerFile]
+  );
+  useEffect(() => {
+    if (!logoPreview) return;
+    return () => URL.revokeObjectURL(logoPreview);
+  }, [logoPreview]);
+  useEffect(() => {
+    if (!bannerPreview) return;
+    return () => URL.revokeObjectURL(bannerPreview);
+  }, [bannerPreview]);
 
   useEffect(() => {
     void loadChainConfig().then((config) => setRegistryAddress(config.registry));
@@ -102,6 +130,12 @@ export default function LaunchPage() {
 
     setBusy(true);
     try {
+      let profileUri = metadataUri;
+      if (profileFormHasContent(profile) && !profileUri) {
+        setStatus("Publishing collection logo, banner and links…");
+        profileUri = await publishCollectionProfile(name.trim(), profile);
+        setMetadataUri(profileUri);
+      }
       setStatus("Switching your wallet to " + net.name + "…");
       await switchChain(chainId);
       setStatus("Confirm the deployment in your wallet…");
@@ -142,7 +176,7 @@ export default function LaunchPage() {
         return;
       }
       setStatus("Collection deployed. Confirm the separate registry registration in your wallet…");
-      const registrationData = REGISTRY_INTERFACE.encodeFunctionData("register", [deployed, name.trim(), "Digital Art", ""]);
+      const registrationData = REGISTRY_INTERFACE.encodeFunctionData("register", [deployed, name.trim(), category, profileUri]);
       const registerHash = String(await provider!.request({
         method: "eth_sendTransaction",
         params: [{ from: account, to: activeRegistry, data: registrationData }],
@@ -227,6 +261,25 @@ export default function LaunchPage() {
                 />
               </label>
               <label className="block">
+                <span className="text-xs text-body">Category</span>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
+                >
+                  {CATEGORIES.map((row) => <option key={row} value={row}>{row}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-xs text-body">Blockchain</span>
+                <input
+                  value="Base"
+                  disabled
+                  aria-label="Blockchain: Base"
+                  className="mt-2 w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-mute"
+                />
+              </label>
+              <label className="block">
                 <span className="text-xs text-body">Supply</span>
                 <input
                   value={supply}
@@ -281,9 +334,22 @@ export default function LaunchPage() {
               </label>
             </div>
 
+            <div className="mt-8 border-t border-line pt-6">
+              <p className="eyebrow">Collection profile</p>
+              <p className="mt-2 text-xs leading-5 text-faint">
+                Logo, banner, description and links shown on your collection page. Published as
+                public metadata and registered onchain with the collection; you can edit them
+                later in Creator Studio. Uploads need a signed-in PLUCO account.
+              </p>
+              <div className="mt-4">
+                <CollectionProfileFields value={profile} onChange={(next) => { setProfile(next); setMetadataUri(""); }} />
+              </div>
+            </div>
+
             <p className="mt-6 text-xs leading-6 text-faint">
               Deploys to Base mainnet (chain 8453). Mainnet gas is real ETH, so check the
-              price and royalty below before you sign.
+              price and royalty below before you sign. Royalty starts at 7.5% to the receiver
+              above and can be changed later in Creator Studio.
             </p>
 
             {account ? (
@@ -316,7 +382,34 @@ export default function LaunchPage() {
           </div>
 
           <div className="bg-surface p-8">
-            <p className="eyebrow">What you get</p>
+            <p className="eyebrow">Preview</p>
+            <div className="mt-4 overflow-hidden rounded-2xl border border-line bg-ink/40">
+              <div className="aspect-[16/6] bg-surface-2">
+                {bannerPreview || profile.bannerImage ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={bannerPreview || profile.bannerImage || ""} alt="" className="size-full object-cover" />
+                ) : null}
+              </div>
+              <div className="p-4 pt-0">
+                <div className="relative z-10 -mt-7 mb-2 grid size-14 place-items-center overflow-hidden rounded-xl border-4 border-surface bg-surface-2 text-[18px] font-semibold uppercase text-paper">
+                  {logoPreview || profile.coverImage ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={logoPreview || profile.coverImage || ""} alt="" className="size-full object-cover" />
+                  ) : (name.trim() || "P").slice(0, 1)}
+                </div>
+                <p className="truncate text-[16px] font-semibold text-paper">{name.trim() || "Your collection"}</p>
+                <p className="mt-0.5 text-[12px] text-faint">{category} · Base{symbol.trim() ? " · " + symbol.trim().toUpperCase() : ""}</p>
+                {profile.description.trim() ? (
+                  <p className="mt-2 line-clamp-2 text-[12.5px] leading-5 text-mute">{profile.description.trim()}</p>
+                ) : null}
+                <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3 text-center">
+                  <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Supply</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{supply || "—"}</dd></div>
+                  <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Mint price</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{price || "—"} ETH</dd></div>
+                  <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Royalty</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">7.5%</dd></div>
+                </dl>
+              </div>
+            </div>
+            <p className="eyebrow mt-8">What you get</p>
             <ul className="mt-6 grid gap-3 text-sm leading-6 text-body">
               <li>One-of-one tokens, each with its own metadata URI. No editions.</li>
               <li>7.5% EIP-2981 royalty that follows every resale.</li>

@@ -1,0 +1,668 @@
+"use client";
+
+/**
+ * One collection, OpenSea-style: banner with overlapping avatar, creator
+ * line, social links from published metadata, a stats bar, and
+ * Items / Activity / Offers tabs over live Base data.
+ *
+ * Every number is read from chain: registry + token contract for supply,
+ * catalog listings for floor/listed, ownerOf scan for holders, indexed
+ * marketplace events for recent sales/volume, the onchain offer book for
+ * offers. Unavailable values render as —, never estimates.
+ */
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  BadgeCheck,
+  Check,
+  Copy,
+  ExternalLink,
+  Globe,
+  Loader2,
+  MessageCircle,
+  Search,
+  AtSign,
+} from "lucide-react";
+import {
+  basescanAddress,
+  readCollectionDetail,
+  shortAddress,
+  type ChainCollectionDetail,
+} from "@/lib/onchain";
+import { isAddress } from "@/lib/chain-config";
+import { readCollectionMetadata, type CollectionMetadata } from "@/lib/collection-metadata";
+import { useCatalog } from "@/lib/market/use-catalog";
+import { compact, formatEth, timeAgo } from "@/lib/market/format";
+import { activityStatsByCollection, listedPercent, traitFacetsFor } from "@/lib/market/collection-stats";
+import {
+  readCollectionItems,
+  readCollectionOffers,
+  readCollectionOwners,
+  type CollectionItemsResult,
+  type OwnersResult,
+} from "@/lib/market/collection-chain";
+import { readMarketActivity } from "@/lib/market/activity";
+import { loadOffers } from "@/lib/market/offers";
+import type { ActivityEvent, MarketItem, Offer } from "@/lib/market/types";
+import { ItemGrid } from "@/components/market/item-card";
+import { ActivityTable } from "@/components/market/activity-table";
+import { ArtworkUnavailable } from "@/components/market/generative-tile";
+import { EthIcon } from "@/components/ui/eth-icon";
+import { cn } from "@/lib/cn";
+
+type Tab = "items" | "activity" | "offers";
+type ItemSort = "price-asc" | "price-desc" | "token-asc" | "rarity";
+type StatusFilter = "all" | "buy-now";
+
+const SORTS: { key: ItemSort; label: string }[] = [
+  { key: "price-asc", label: "Price: low to high" },
+  { key: "price-desc", label: "Price: high to low" },
+  { key: "token-asc", label: "Token ID" },
+  { key: "rarity", label: "Rarity" },
+];
+
+function Stat({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
+  return (
+    <div className="min-w-0 px-4 py-3.5 sm:px-5">
+      <dt className="truncate text-[11px] text-faint">{label}</dt>
+      <dd className="num mt-1 flex items-center gap-1.5 truncate text-[16px] font-semibold text-paper sm:text-[18px]">
+        {children}
+      </dd>
+      {hint ? <p className="mt-0.5 truncate text-[11px] text-faint">{hint}</p> : null}
+    </div>
+  );
+}
+
+export function CollectionDetail({ address: rawAddress }: { address: string }) {
+  const address = rawAddress.trim();
+  const invalid = Boolean(address) && !isAddress(address);
+  const key = address.toLowerCase();
+  const { catalog } = useCatalog();
+
+  const [detail, setDetail] = useState<{ loading: boolean; data: ChainCollectionDetail | null; error: string | null }>({
+    loading: Boolean(address) && !invalid,
+    data: null,
+    error: null,
+  });
+  const [meta, setMeta] = useState<CollectionMetadata | null>(null);
+  const [owners, setOwners] = useState<OwnersResult | null>(null);
+  const [itemsResult, setItemsResult] = useState<CollectionItemsResult | null>(null);
+  const [events, setEvents] = useState<ActivityEvent[] | null>(null);
+  const [activityError, setActivityError] = useState("");
+  const [chainOffers, setChainOffers] = useState<Offer[] | null | undefined>(undefined);
+  const [copied, setCopied] = useState(false);
+
+  const [tab, setTab] = useState<Tab>("items");
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [sort, setSort] = useState<ItemSort>("price-asc");
+  const [traitFilter, setTraitFilter] = useState<Record<string, string[]>>({});
+
+  const summary = useMemo(
+    () => catalog?.collections.find((row) => row.key === key) ?? null,
+    [catalog, key]
+  );
+  const listedItems = useMemo(
+    () => (catalog?.items ?? []).filter((item) => item.collectionKey === key),
+    [catalog, key]
+  );
+
+  useEffect(() => {
+    if (!address || invalid) return;
+    let live = true;
+    readCollectionDetail(address).then((result) => {
+      if (live) setDetail({ loading: false, data: result.data, error: result.error });
+    });
+    return () => {
+      live = false;
+    };
+  }, [address, invalid]);
+
+  const data = detail.data;
+  const name = meta?.name || data?.name || summary?.name || "Untitled";
+  const category = (data?.category || summary?.category || "Collection").split(" · ")[0];
+
+  useEffect(() => {
+    const uri = data?.metadataURI;
+    if (!uri) return;
+    let live = true;
+    readCollectionMetadata(uri).then((result) => {
+      if (live) setMeta(result);
+    });
+    return () => {
+      live = false;
+    };
+  }, [data]);
+
+  useEffect(() => {
+    if (!data) return;
+    let live = true;
+    readCollectionOwners(data.address, data.minted)
+      .then((result) => {
+        if (live) setOwners(result);
+      })
+      .catch(() => {
+        if (live) setOwners({ owners: null, scanned: 0, partial: true });
+      });
+    return () => {
+      live = false;
+    };
+  }, [data]);
+
+  // Enumerate the full minted set once both registry detail and catalog
+  // listings are in, so listed tokens keep their prices in the grid.
+  const catalogReady = catalog !== null;
+  useEffect(() => {
+    if (!data || !catalogReady) return;
+    let live = true;
+    readCollectionItems(data.address, name, category, data.minted, listedItems)
+      .then((result) => {
+        if (live) setItemsResult(result);
+      })
+      .catch(() => {
+        if (live) setItemsResult({ items: listedItems, partial: true, enumerated: false });
+      });
+    return () => {
+      live = false;
+    };
+    // listedItems/name/category settle with the catalog; re-running on every
+    // identity change would re-scan the chain.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, catalogReady]);
+
+  useEffect(() => {
+    if (!address || invalid) return;
+    let live = true;
+    readMarketActivity()
+      .then((page) => {
+        if (!live) return;
+        setEvents(page.events.filter((event) => event.itemId.startsWith(key + ":")));
+        setActivityError("");
+      })
+      .catch((cause: unknown) => {
+        if (!live) return;
+        setEvents([]);
+        setActivityError(cause instanceof Error ? cause.message : "Recent onchain activity is unavailable.");
+      });
+    return () => {
+      live = false;
+    };
+  }, [address, invalid, key]);
+
+  const items: MarketItem[] = itemsResult?.items ?? listedItems;
+  const tokenIdsKey = items.map((item) => item.tokenId).join(",");
+  useEffect(() => {
+    if (!data || !itemsResult) return;
+    let live = true;
+    readCollectionOffers(data.address, name, tokenIdsKey ? tokenIdsKey.split(",").map(Number) : [])
+      .then((result) => {
+        if (live) setChainOffers(result);
+      })
+      .catch(() => {
+        if (live) setChainOffers([]);
+      });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, itemsResult]);
+
+  const localOffers = useMemo<Offer[]>(() => {
+    if (typeof window === "undefined") return [];
+    return loadOffers(window.localStorage)
+      .filter((offer) => offer.collectionKey === key)
+      .map((offer) => ({
+        id: offer.id,
+        itemId: offer.itemId,
+        collectionKey: offer.collectionKey,
+        collectionName: offer.collectionName,
+        tokenId: offer.tokenId,
+        priceEth: offer.priceEth,
+        from: offer.from,
+        at: offer.at,
+        expiresAt: null,
+        source: "local" as const,
+      }));
+  }, [key]);
+
+  const offers = useMemo(
+    () => [...(chainOffers ?? []), ...localOffers].sort((a, b) => b.priceEth - a.priceEth),
+    [chainOffers, localOffers]
+  );
+  const bestOffer = offers.length ? offers[0].priceEth : summary?.topOfferEth ?? null;
+
+  const saleStats = useMemo(
+    () => (events ? activityStatsByCollection(events).get(key) ?? null : null),
+    [events, key]
+  );
+
+  const facets = useMemo(() => traitFacetsFor(items), [items]);
+  const visibleItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = items.filter((item) => {
+      if (status === "buy-now" && item.priceEth === null) return false;
+      if (q && !item.name.toLowerCase().includes(q) && String(item.tokenId) !== q.replace(/^#/, "")) return false;
+      for (const [type, values] of Object.entries(traitFilter)) {
+        if (!values.length) continue;
+        if (!item.traits.some((trait) => trait.type === type && values.includes(trait.value))) return false;
+      }
+      return true;
+    });
+    const price = (item: MarketItem, fallback: number) => item.priceEth ?? fallback;
+    return [...filtered].sort((a, b) => {
+      switch (sort) {
+        case "price-desc": return price(b, -Infinity) - price(a, -Infinity) || a.tokenId - b.tokenId;
+        case "token-asc": return a.tokenId - b.tokenId;
+        case "rarity": return (a.rarityRank ?? Infinity) - (b.rarityRank ?? Infinity) || a.tokenId - b.tokenId;
+        default: return price(a, Infinity) - price(b, Infinity) || a.tokenId - b.tokenId;
+      }
+    });
+  }, [items, query, status, sort, traitFilter]);
+
+  if (invalid) {
+    return (
+      <main className="wrap py-16">
+        <p role="alert" className="text-sm leading-6 text-gold">That is not a valid contract address.</p>
+      </main>
+    );
+  }
+
+  if (detail.loading) {
+    return (
+      <main className="wrap py-16">
+        <div className="flex items-center gap-3 text-sm text-faint" role="status">
+          <Loader2 size={15} className="animate-spin" /> Reading this collection from Base…
+        </div>
+      </main>
+    );
+  }
+
+  if (detail.error) {
+    return (
+      <main className="wrap py-16">
+        <p role="alert" className="text-sm leading-6 text-gold">{detail.error}</p>
+      </main>
+    );
+  }
+
+  if (!data) {
+    return (
+      <main className="wrap py-16">
+        <p className="eyebrow">Not found</p>
+        <h1 className="mt-4 text-3xl font-semibold">This collection isn&apos;t registered.</h1>
+        <p className="mt-3 max-w-[480px] text-sm leading-6 text-body">
+          Nothing at that address is registered in the PLUCO registry on Base. If you just deployed
+          it, register it first and it will appear here.
+        </p>
+        <Link href="/collections" className="link-underline mt-6 inline-block text-sm text-paper">
+          Back to collections
+        </Link>
+      </main>
+    );
+  }
+
+  const cover = meta?.coverImage ?? listedItems.find((item) => item.image)?.image ?? null;
+  const banner = meta?.bannerImage ?? null;
+  const floor = summary?.floorEth ?? null;
+  const listedCount = summary?.listedCount ?? listedItems.length;
+  const listedPct = listedPercent(listedCount, data.minted);
+  const socials = [
+    meta?.website ? { label: "Website", href: meta.website, Icon: Globe } : null,
+    meta?.twitter ? { label: "X (Twitter)", href: meta.twitter, Icon: AtSign } : null,
+    meta?.discord ? { label: "Discord", href: meta.discord, Icon: MessageCircle } : null,
+  ].filter((row): row is NonNullable<typeof row> => row !== null);
+
+  const toggleTrait = (type: string, value: string) => {
+    setTraitFilter((current) => {
+      const values = current[type] ?? [];
+      const next = values.includes(value) ? values.filter((row) => row !== value) : [...values, value];
+      return { ...current, [type]: next };
+    });
+  };
+
+  return (
+    <main className="pb-16">
+      {/* Banner */}
+      <div className="relative h-[180px] overflow-hidden border-b border-line bg-surface-2 sm:h-[260px]">
+        {banner ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={banner} alt="" className="h-full w-full object-cover" />
+        ) : cover ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={cover} alt="" aria-hidden="true" className="h-full w-full scale-110 object-cover opacity-40 blur-2xl" />
+        ) : (
+          <ArtworkUnavailable label={name} />
+        )}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/35 to-transparent" aria-hidden="true" />
+      </div>
+
+      <div className="wrap">
+        {/* Avatar overlapping the banner, OpenSea-style */}
+        <div className="-mt-12 flex flex-wrap items-end justify-between gap-4 sm:-mt-16">
+          <div className="relative z-10 size-24 shrink-0 overflow-hidden rounded-2xl border-4 border-ink bg-surface shadow-lg sm:size-32">
+            {cover ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={cover} alt={name} className="size-full object-cover" />
+            ) : (
+              <ArtworkUnavailable label={name} />
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pb-1">
+            {socials.map(({ label, href, Icon }) => (
+              <a
+                key={label}
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={label}
+                title={label}
+                className="focus-ring grid size-10 place-items-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper"
+              >
+                <Icon size={16} />
+              </a>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(data.address).then(() => {
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1600);
+                });
+              }}
+              className="focus-ring inline-flex h-10 items-center gap-2 rounded-full border border-line bg-surface px-4 font-mono text-[12px] text-body transition hover:border-line-strong hover:text-paper"
+              aria-label="Copy contract address"
+            >
+              {copied ? <Check size={13} /> : <Copy size={13} />} {shortAddress(data.address)}
+            </button>
+            <a
+              href={basescanAddress(data.address)}
+              target="_blank"
+              rel="noreferrer"
+              className="focus-ring inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-4 text-[12.5px] font-medium text-body transition hover:border-line-strong hover:text-paper"
+            >
+              BaseScan <ExternalLink size={12} />
+            </a>
+          </div>
+        </div>
+
+        <div className="mt-4">
+          <p className="text-[11px] uppercase tracking-[.28em] text-faint">{category}{data.symbol ? " · " + data.symbol : ""}</p>
+          <h1 className="mt-1.5 flex flex-wrap items-center gap-2 text-[32px] font-semibold leading-tight tracking-[-0.02em] sm:text-[40px]">
+            {name}
+            {data.active ? (
+              <BadgeCheck size={24} className="shrink-0 text-accent-2" aria-label="Registered in the PLUCO registry" />
+            ) : null}
+          </h1>
+          <p className="mt-2 text-[13.5px] text-body">
+            Created by{" "}
+            <Link href={"/profile/view/?address=" + data.artist} className="font-mono text-[13px] text-paper hover:underline">
+              {shortAddress(data.artist)}
+            </Link>
+            {" · "}
+            {data.active ? "Listed in the registry" : "Delisted by the artist"}
+            {" · Registered "}
+            {new Date(data.registeredAt * 1000).toLocaleDateString()}
+          </p>
+          {meta?.description ? (
+            <p className="mt-3 max-w-[720px] text-[14px] leading-6 text-body">{meta.description}</p>
+          ) : null}
+          <p className="mt-3 max-w-[720px] text-[12px] leading-5 text-faint">
+            Registry listing confirms this contract is registered, not that artist identity, ownership,
+            artwork authenticity or provenance has been independently verified.
+          </p>
+        </div>
+
+        {/* Stats bar */}
+        <dl className="mt-7 grid grid-cols-2 divide-x divide-line overflow-hidden rounded-2xl border border-line bg-surface sm:grid-cols-3 xl:grid-cols-6 [&>*:nth-child(n+3)]:border-t [&>*:nth-child(n+3)]:border-line sm:[&>*:nth-child(n+3)]:border-t-0 xl:[&>*]:border-t-0">
+          <Stat label="Items" hint={data.maxSupply ? "of " + compact(data.maxSupply) + " max" : undefined}>
+            {data.minted === null ? "—" : compact(data.minted)}
+          </Stat>
+          <Stat label="Owners" hint={owners?.partial ? "partial scan" : undefined}>
+            {owners === null ? "…" : owners.owners === null ? "—" : compact(owners.owners)}
+          </Stat>
+          <Stat label="Floor price">
+            {floor === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(floor)} ETH</>}
+          </Stat>
+          <Stat label="Listed" hint={listedPct === null ? undefined : listedPct.toFixed(1) + "% of items"}>
+            {compact(listedCount)}
+          </Stat>
+          <Stat label="Best offer">
+            {bestOffer === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(bestOffer)} ETH</>}
+          </Stat>
+          <Stat
+            label="Recent volume"
+            hint={saleStats ? compact(saleStats.sales) + " sales in window" : "indexed window"}
+          >
+            {saleStats === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(saleStats.volumeEth)} ETH</>}
+          </Stat>
+        </dl>
+
+        <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1.5 text-[12.5px] text-mute">
+          <span>Mint price <span className="num text-paper">{data.mintPriceEth ? data.mintPriceEth + " ETH" : "—"}</span></span>
+          <span>Sale <span className="text-paper">{data.saleOpen === null ? "—" : data.saleOpen ? "Open" : "Closed"}</span></span>
+          <span>Royalty <span className="num text-paper">{data.royaltyBps === null ? "—" : data.royaltyBps + "%"}</span></span>
+          {saleStats?.lastSaleEth != null ? (
+            <span>
+              Last sale <span className="num text-paper">{formatEth(saleStats.lastSaleEth)} ETH</span>
+              {saleStats.lastSaleAt ? <span className="text-faint"> · {timeAgo(saleStats.lastSaleAt)}</span> : null}
+            </span>
+          ) : null}
+          {data.metadataURI ? (
+            <a
+              href={data.metadataURI.replace(/^ipfs:\/\//, "https://ipfs.io/ipfs/")}
+              target="_blank"
+              rel="noreferrer"
+              className="link-underline inline-flex items-center gap-1 text-paper"
+            >
+              Collection metadata <ExternalLink size={11} />
+            </a>
+          ) : null}
+        </div>
+
+        {/* Tabs */}
+        <div className="mt-8 flex gap-1 border-b border-line" role="tablist" aria-label="Collection sections">
+          {([
+            ["items", "Items", items.length],
+            ["activity", "Activity", events?.length ?? null],
+            ["offers", "Offers", offers.length],
+          ] as const).map(([value, label, count]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={tab === value}
+              onClick={() => setTab(value)}
+              className={cn(
+                "focus-ring -mb-px border-b-2 px-4 py-2.5 text-[13.5px] font-medium transition",
+                tab === value ? "border-paper text-paper" : "border-transparent text-mute hover:text-paper"
+              )}
+            >
+              {label}
+              {count !== null ? <span className="num ml-1.5 text-[12px] text-faint">{compact(count)}</span> : null}
+            </button>
+          ))}
+        </div>
+
+        {tab === "items" ? (
+          <section aria-label="Collection items" className="mt-5">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+              <label className="relative flex-1">
+                <Search size={15} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
+                <input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search by name or token ID"
+                  aria-label="Search items in this collection"
+                  className="h-11 w-full rounded-full border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-faint focus:border-line-strong"
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex rounded-full border border-line bg-surface p-1" role="group" aria-label="Listing status">
+                  {([
+                    ["all", "All"],
+                    ["buy-now", "Buy now"],
+                  ] as const).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={status === value}
+                      onClick={() => setStatus(value)}
+                      className={cn(
+                        "focus-ring rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition",
+                        status === value ? "bg-paper text-ink" : "text-mute hover:text-paper"
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex items-center gap-2 text-[12.5px] text-mute">
+                  Sort
+                  <select
+                    value={sort}
+                    onChange={(event) => setSort(event.target.value as ItemSort)}
+                    aria-label="Sort items"
+                    className="h-11 rounded-full border border-line bg-surface px-4 text-[13px] text-paper outline-none focus:border-line-strong"
+                  >
+                    {SORTS.map((row) => (
+                      <option key={row.key} value={row.key}>{row.label}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            {facets.length ? (
+              <div className="mt-4 space-y-2">
+                {facets.map((facet) => (
+                  <div key={facet.type} className="flex flex-wrap items-center gap-1.5">
+                    <span className="w-24 shrink-0 truncate text-[11px] uppercase tracking-[.12em] text-faint">{facet.type}</span>
+                    {facet.values.map(({ value, count }) => {
+                      const active = (traitFilter[facet.type] ?? []).includes(value);
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleTrait(facet.type, value)}
+                          className={cn(
+                            "focus-ring rounded-full border px-3 py-1.5 text-[12px] font-medium transition",
+                            active
+                              ? "border-paper bg-paper text-ink"
+                              : "border-line bg-surface text-body hover:border-line-strong hover:text-paper"
+                          )}
+                        >
+                          {value} <span className="num opacity-60">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <p className="num mt-4 text-[12px] text-faint" role="status">
+              {visibleItems.length} of {items.length} items
+              {itemsResult?.partial ? " · partial scan of minted supply" : ""}
+              {itemsResult && !itemsResult.enumerated ? " · listed items only (supply not reported)" : ""}
+            </p>
+
+            {!itemsResult ? (
+              <div className="mt-4 flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
+                <Loader2 size={14} className="animate-spin" /> Reading items from Base…
+              </div>
+            ) : visibleItems.length ? (
+              <div className="mt-4">
+                <ItemGrid items={visibleItems} />
+              </div>
+            ) : (
+              <div className="mt-4 rounded-2xl border border-dashed border-line-strong p-10 text-center">
+                <h2 className="text-[18px]">{items.length ? "No items match." : "Nothing minted yet."}</h2>
+                <p className="mx-auto mt-2 max-w-[420px] text-[13px] leading-6 text-mute">
+                  {items.length
+                    ? "Try a different search, status or trait filter."
+                    : "Items appear here automatically as they are minted on Base."}
+                </p>
+              </div>
+            )}
+          </section>
+        ) : tab === "activity" ? (
+          <section aria-label="Collection activity" className="mt-5">
+            {activityError ? <p className="mb-3 text-[12.5px] text-mute">{activityError}</p> : null}
+            {events === null ? (
+              <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
+                <Loader2 size={14} className="animate-spin" /> Reading marketplace activity…
+              </div>
+            ) : (
+              <ActivityTable
+                events={events}
+                empty="No marketplace events for this collection in the recent indexed window."
+              />
+            )}
+          </section>
+        ) : (
+          <section aria-label="Collection offers" className="mt-5">
+            {chainOffers === undefined ? (
+              <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
+                <Loader2 size={14} className="animate-spin" /> Reading the offer book…
+              </div>
+            ) : offers.length ? (
+              <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
+                <table className="w-full min-w-[640px] border-collapse text-left">
+                  <thead>
+                    <tr className="border-b border-line text-[11px] text-faint">
+                      <th scope="col" className="px-4 py-3 font-medium">Offer</th>
+                      <th scope="col" className="px-4 py-3 font-medium">Item</th>
+                      <th scope="col" className="px-4 py-3 font-medium">From</th>
+                      <th scope="col" className="px-4 py-3 font-medium">Expires</th>
+                      <th scope="col" className="px-4 py-3 font-medium">Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {offers.map((offer) => (
+                      <tr key={offer.id} className="border-b border-line/60 last:border-0 hover:bg-paper/[.03]">
+                        <td className="num px-4 py-3 text-[13px] font-semibold text-paper">
+                          <span className="inline-flex items-center gap-1.5"><EthIcon size={9} className="text-accent-2" />{formatEth(offer.priceEth)} ETH</span>
+                        </td>
+                        <td className="px-4 py-3 text-[13px]">
+                          {offer.tokenId !== null ? (
+                            <Link href={"/items/" + encodeURIComponent(offer.itemId) + "/"} className="text-paper hover:underline">
+                              {name} <span className="num text-faint">#{offer.tokenId}</span>
+                            </Link>
+                          ) : (
+                            <span className="text-mute">Any item</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-[11.5px] text-mute">
+                          {offer.from ? (
+                            <Link href={"/profile/view/?address=" + offer.from} className="hover:text-paper hover:underline">
+                              {shortAddress(offer.from)}
+                            </Link>
+                          ) : "—"}
+                        </td>
+                        <td className="num px-4 py-3 text-[12.5px] text-mute">
+                          {offer.expiresAt ? new Date(offer.expiresAt * 1000).toLocaleDateString() : "—"}
+                        </td>
+                        <td className="px-4 py-3 text-[12px] text-mute">{offer.source === "local" ? "This browser" : "Onchain"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-line-strong p-10 text-center">
+                <h2 className="text-[18px]">No active offers.</h2>
+                <p className="mx-auto mt-2 max-w-[440px] text-[13px] leading-6 text-mute">
+                  {chainOffers === null
+                    ? "The onchain offer book is not enabled for this deployment yet."
+                    : "Offers placed on items in this collection appear here, best first."}
+                </p>
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </main>
+  );
+}

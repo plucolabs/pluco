@@ -15,6 +15,8 @@ import { CollectionSummary, MarketItem } from "@/lib/market/types";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { ChangeBadge } from "@/components/market/collection-card";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
+import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
+import { listedPercent } from "@/lib/market/collection-stats";
 
 function collectionHref(c: CollectionSummary) {
   return c.address ? "/collections/" + c.address + "/" : "/explore/?q=" + encodeURIComponent(c.name);
@@ -71,14 +73,15 @@ export function FeaturedHero() {
             Discover, collect and sell <span className="text-shine">art on Base</span>.
           </h1>
           <p className="rise rise-2 mt-4 max-w-[560px] text-[15px] leading-7 text-body">
-            Independent creators launch collections, mint up to 200 pieces and earn royalties on
-            every resale — onchain, without asking anyone for permission.
+            Your art deserves a market that treats it seriously. Independent creators launch
+            collections, mint up to 200 pieces and earn royalties on every resale — onchain,
+            without asking anyone for permission.
           </p>
           <div className="rise rise-3 mt-7 flex flex-wrap gap-3">
             <Link href="/explore" className="btn btn-light h-11 px-5 text-[13.5px]">
               Explore <ArrowRight size={15} />
             </Link>
-            <Link href="/mint" className="btn-secondary h-11 px-5 text-[13.5px]">
+            <Link href="/launch" className="btn-secondary h-11 px-5 text-[13.5px]">
               Create a collection
             </Link>
           </div>
@@ -114,12 +117,19 @@ export function FeaturedHero() {
 
 export function TrendingTable() {
   const { loading, catalog } = useCatalog();
+  const activityStats = useActivityStats();
   const rows = useMemo(
     () =>
       [...(catalog?.collections ?? [])]
-        .sort((a, b) => (b.volumeEth ?? 0) - (a.volumeEth ?? 0) || b.listedCount - a.listedCount || a.name.localeCompare(b.name))
+        .sort((a, b) => {
+          const volumeA = statsFor(activityStats, a.key)?.volumeEth ?? a.volumeEth ?? 0;
+          const volumeB = statsFor(activityStats, b.key)?.volumeEth ?? b.volumeEth ?? 0;
+          const salesA = statsFor(activityStats, a.key)?.sales ?? 0;
+          const salesB = statsFor(activityStats, b.key)?.sales ?? 0;
+          return volumeB - volumeA || salesB - salesA || b.listedCount - a.listedCount || a.name.localeCompare(b.name);
+        })
         .slice(0, 10),
-    [catalog]
+    [catalog, activityStats]
   );
 
   return (
@@ -158,6 +168,8 @@ export function TrendingTable() {
                     <th className="py-2.5 text-right font-medium">Floor</th>
                     <th className="py-2.5 text-right font-medium">7d</th>
                     <th className="py-2.5 pl-3 text-right font-medium">Volume</th>
+                    <th className="hidden py-2.5 pl-3 text-right font-medium sm:table-cell">Sales</th>
+                    <th className="hidden py-2.5 pl-3 text-right font-medium md:table-cell">Listed</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -185,7 +197,14 @@ export function TrendingTable() {
                       </td>
                       <td className="py-3 text-right"><ChangeBadge value={row.floorChange7d} /></td>
                       <td className="num py-3 pl-3 text-right text-[13px] text-body">
-                        {row.volumeEth == null ? <span className="text-faint">—</span> : formatEth(row.volumeEth)}
+                        {(() => { const volume = statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? <span className="text-faint">—</span> : formatEth(volume); })()}
+                      </td>
+                      <td className="num hidden py-3 pl-3 text-right text-[13px] text-body sm:table-cell">
+                        {statsFor(activityStats, row.key) === null ? <span className="text-faint">—</span> : compact(statsFor(activityStats, row.key)!.sales)}
+                      </td>
+                      <td className="num hidden py-3 pl-3 text-right text-[13px] text-body md:table-cell">
+                        {compact(row.listedCount)}
+                        {listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercent(row.listedCount, row.itemCount)!.toFixed(0)}%</span> : null}
                       </td>
                     </tr>
                   ))}
@@ -245,6 +264,7 @@ export function CategoryStrip() {
 
 export function NotableCollections() {
   const { loading, catalog } = useCatalog();
+  const activityStats = useActivityStats();
   const rows = useMemo(
     () =>
       [...(catalog?.collections ?? [])]
@@ -292,14 +312,31 @@ export function NotableCollections() {
                   <p className="mt-1 line-clamp-2 min-h-[36px] text-[12.5px] leading-[18px] text-mute">
                     {row.description || row.category + " collection registered on Base."}
                   </p>
-                  <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3 text-center">
+                  <dl className="mt-4 grid grid-cols-3 gap-x-2 gap-y-3 border-t border-line pt-3 text-center">
                     <div>
                       <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Floor</dt>
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">{row.floorEth === null ? "—" : formatEth(row.floorEth)}</dd>
                     </div>
                     <div>
+                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">7d change</dt>
+                      <dd className="mt-1"><ChangeBadge value={row.floorChange7d} /></dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Volume</dt>
+                      <dd className="num mt-1 text-[13px] font-semibold text-paper">
+                        {(() => { const volume = statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? "—" : formatEth(volume); })()}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Sales</dt>
+                      <dd className="num mt-1 text-[13px] font-semibold text-paper">{statsFor(activityStats, row.key) === null ? "—" : compact(statsFor(activityStats, row.key)!.sales)}</dd>
+                    </div>
+                    <div>
                       <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Listed</dt>
-                      <dd className="num mt-1 text-[13px] font-semibold text-paper">{compact(row.listedCount)}</dd>
+                      <dd className="num mt-1 text-[13px] font-semibold text-paper">
+                        {compact(row.listedCount)}
+                        {listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercent(row.listedCount, row.itemCount)!.toFixed(0)}%</span> : null}
+                      </dd>
                     </div>
                     <div>
                       <dt className="text-[10px] uppercase tracking-[.12em] text-faint">Items</dt>

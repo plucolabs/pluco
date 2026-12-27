@@ -1,47 +1,97 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+/**
+ * Creator Studio, OpenSea-Studio-style: every collection this wallet
+ * registered, with live stats (items, floor, listed, recent sales/volume),
+ * create-item entry points, and per-collection settings — profile
+ * (logo/banner/description/links via registry metadataURI), registry
+ * visibility, primary sale state and EIP-2981 royalty.
+ *
+ * All writes are wallet transactions against the existing contracts;
+ * unsupported calls fail honestly in the notice area.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { BrowserProvider, Contract, formatEther, JsonRpcProvider } from "ethers";
+import { ArrowUpRight, Loader2, Plus, Settings2 } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
-import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
+import { BASE_MAINNET, isAddress, loadChainConfig } from "@/lib/chain-config";
 import { BASE_RPC_URL } from "@/lib/rpc";
 import { shortAddress } from "@/lib/onchain";
+import { readCollectionMetadata, type CollectionMetadata } from "@/lib/collection-metadata";
+import { useCatalog } from "@/lib/market/use-catalog";
+import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
+import { compact, formatEth } from "@/lib/market/format";
+import { EthIcon } from "@/components/ui/eth-icon";
+import {
+  CollectionProfileFields,
+  EMPTY_PROFILE_FORM,
+  publishCollectionProfile,
+  type CollectionProfileForm,
+} from "@/components/creator/collection-profile-fields";
+import { cn } from "@/lib/cn";
 
 type StudioCollection = {
   address: string;
   name: string;
   symbol: string;
+  category: string;
+  metadataURI: string;
+  active: boolean;
   owner: string;
   minted: number | null;
   supply: number | null;
   price: string | null;
   saleOpen: boolean | null;
+  royaltyPercent: number | null;
+  meta: CollectionMetadata | null;
 };
 
-const REGISTRY_READ = [
+const REGISTRY_ABI = [
   "function collectionsByArtist(address artist) view returns(address[])",
+  "function get(address collection) view returns((address collection, address artist, string name, string category, string metadataURI, uint64 registeredAt, bool active))",
+  "function setMetadataURI(address collection, string metadataURI)",
+  "function setActive(address collection, bool active)",
 ];
 const COLLECTION_READ = [
   "function owner() view returns(address)",
   "function name() view returns(string)",
   "function symbol() view returns(string)",
   "function totalMinted() view returns(uint256)",
+  "function totalSupply() view returns(uint256)",
   "function maxSupply() view returns(uint256)",
+  "function MAX_SUPPLY() view returns(uint256)",
   "function mintPrice() view returns(uint256)",
   "function saleOpen() view returns(bool)",
+  "function royaltyInfo(uint256 tokenId, uint256 salePrice) view returns(address receiver, uint256 amount)",
 ];
-const COLLECTION_WRITE = ["function setSaleOpen(bool open)"];
+const COLLECTION_WRITE = [
+  "function setSaleOpen(bool open)",
+  "function setDefaultRoyalty(address receiver, uint96 feeNumerator)",
+];
 const MARKET_READ = ["function credits(address account) view returns(uint256)", "function withdraw()"];
+
+function errorMessage(error: unknown, fallback: string): string {
+  const code = (error as { code?: number }).code;
+  if (code === 4001) return "Transaction cancelled in wallet.";
+  return error instanceof Error ? error.message : fallback;
+}
 
 export function CreatorStudio() {
   const { account, provider, switchChain, onBase } = useWallet();
+  const { catalog } = useCatalog();
+  const activityStats = useActivityStats();
   const [collections, setCollections] = useState<StudioCollection[]>([]);
   const [credit, setCredit] = useState("0");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [txHash, setTxHash] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [profileForm, setProfileForm] = useState<CollectionProfileForm>(EMPTY_PROFILE_FORM);
+  const [royaltyInput, setRoyaltyInput] = useState("");
+  const [royaltyReceiver, setRoyaltyReceiver] = useState("");
 
   const refresh = useCallback(async () => {
     if (!account) {
@@ -50,135 +100,508 @@ export function CreatorStudio() {
       return;
     }
     setLoading(true);
-    setNotice("");
     try {
       const config = await loadChainConfig();
       if (config.chainId !== BASE_MAINNET || !config.registry || !config.marketplace) {
         throw new Error("PLUCO's Base registry or marketplace is not configured.");
       }
       const read = new JsonRpcProvider(BASE_RPC_URL, BASE_MAINNET, { staticNetwork: true });
-      const registry = new Contract(config.registry, REGISTRY_READ, read);
-      const addresses = await registry.collectionsByArtist(account) as string[];
-      const rows = await Promise.all(addresses.map(async (address) => {
-        const collection = new Contract(address, COLLECTION_READ, read);
-        const [owner, name, symbol, minted, supply, price, sale] = await Promise.all([
-          collection.owner().catch(() => ""),
-          collection.name().catch(() => "Unknown collection"),
-          collection.symbol().catch(() => ""),
-          collection.totalMinted().catch(() => null),
-          collection.maxSupply().catch(() => null),
-          collection.mintPrice().catch(() => null),
-          collection.saleOpen().catch(() => null),
-        ]);
-        return {
-          address,
-          name: String(name),
-          symbol: String(symbol),
-          owner: String(owner),
-          minted: minted === null ? null : Number(minted),
-          supply: supply === null ? null : Number(supply),
-          price: price === null ? null : formatEther(price as bigint),
-          saleOpen: sale === null ? null : Boolean(sale),
-        };
-      }));
+      const registry = new Contract(config.registry, REGISTRY_ABI, read);
+      const addresses = (await registry.collectionsByArtist(account)) as string[];
+      const rows = await Promise.all(
+        addresses.map(async (address) => {
+          const collection = new Contract(address, COLLECTION_READ, read);
+          const [registered, owner, name, symbol, minted, supply, price, sale, royalty] = await Promise.all([
+            registry.get(address).catch(() => null),
+            collection.owner().catch(() => ""),
+            collection.name().catch(() => "Unknown collection"),
+            collection.symbol().catch(() => ""),
+            collection.totalMinted().catch(() => collection.totalSupply().catch(() => null)),
+            collection.maxSupply().catch(() => collection.MAX_SUPPLY().catch(() => null)),
+            collection.mintPrice().catch(() => null),
+            collection.saleOpen().catch(() => null),
+            collection.royaltyInfo(0, BigInt(10_000)).catch(() => null),
+          ]);
+          const metadataURI = registered ? String(registered[4] ?? "") : "";
+          const meta = metadataURI ? await readCollectionMetadata(metadataURI) : null;
+          return {
+            address,
+            name: meta?.name || String(name),
+            symbol: String(symbol),
+            category: registered ? String(registered[3] ?? "") : "",
+            metadataURI,
+            active: registered ? Boolean(registered[6]) : true,
+            owner: String(owner),
+            minted: minted === null ? null : Number(minted),
+            supply: supply === null ? null : Number(supply),
+            price: price === null ? null : formatEther(price as bigint),
+            saleOpen: sale === null ? null : Boolean(sale),
+            royaltyPercent: royalty ? Number((royalty as [string, bigint])[1]) / 100 : null,
+            meta,
+          } satisfies StudioCollection;
+        })
+      );
       const market = new Contract(config.marketplace, MARKET_READ, read);
       const balance = await market.credits(account).catch(() => BigInt(0));
       setCollections(rows);
       setCredit(formatEther(balance as bigint));
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not load your creator studio.");
+      setNotice(errorMessage(error, "Could not load your creator studio."));
     } finally {
       setLoading(false);
     }
   }, [account]);
 
-  useEffect(() => { queueMicrotask(() => void refresh()); }, [refresh]);
+  useEffect(() => {
+    queueMicrotask(() => void refresh());
+  }, [refresh]);
 
-  async function toggleSale(row: StudioCollection) {
-    if (!provider || !account) {
-      setNotice("Connect the wallet that owns this collection.");
-      return;
+  const totals = useMemo(() => {
+    let items = 0;
+    let listed = 0;
+    let sales = 0;
+    let volume = 0;
+    for (const row of collections) {
+      items += row.minted ?? 0;
+      const summary = catalog?.collections.find((entry) => entry.key === row.address.toLowerCase());
+      listed += summary?.listedCount ?? 0;
+      const stats = statsFor(activityStats, row.address);
+      sales += stats?.sales ?? 0;
+      volume += stats?.volumeEth ?? 0;
     }
-    if (row.owner.toLowerCase() !== account.toLowerCase()) {
-      setNotice("Only the collection's current owner can change its sale status.");
-      return;
-    }
-    setBusy(row.address);
+    return { items, listed, sales, volume };
+  }, [collections, catalog, activityStats]);
+
+  async function signerContract(address: string, abi: string[]) {
+    if (!provider || !account) throw new Error("Connect the wallet that owns this collection.");
+    await switchChain(BASE_MAINNET);
+    const wallet = new BrowserProvider(provider as never);
+    const signer = await wallet.getSigner();
+    return new Contract(address, abi, signer);
+  }
+
+  async function runTx(label: string, action: () => Promise<{ hash: string; wait: () => Promise<{ status: number } | null> }>, done: string) {
+    setBusy(label);
     setNotice("");
     setTxHash("");
     try {
-      await switchChain(BASE_MAINNET);
-      const wallet = new BrowserProvider(provider as never);
-      const signer = await wallet.getSigner();
-      const collection = new Contract(row.address, [...COLLECTION_READ, ...COLLECTION_WRITE], signer);
-      await collection.setSaleOpen.staticCall(!row.saleOpen);
-      const tx = await collection.setSaleOpen(!row.saleOpen);
+      const tx = await action();
       setTxHash(tx.hash);
-      setNotice("Sale-status transaction submitted. Waiting for Base confirmation…");
+      setNotice("Transaction submitted. Waiting for Base confirmation…");
       const receipt = await tx.wait();
-      if (!receipt || receipt.status !== 1) throw new Error("Sale-status transaction did not confirm.");
-      setNotice(!row.saleOpen ? "Primary sale opened." : "Primary sale paused.");
+      if (!receipt || receipt.status !== 1) throw new Error("Transaction did not confirm.");
+      setNotice(done);
       await refresh();
     } catch (error) {
-      const code = (error as { code?: number }).code;
-      setNotice(code === 4001 ? "Transaction cancelled in wallet." : error instanceof Error ? error.message : "Could not update sale status.");
+      setNotice(errorMessage(error, "Transaction failed."));
     } finally {
       setBusy("");
     }
   }
 
-  async function withdraw() {
-    if (!provider || !account) return;
-    setBusy("withdraw");
+  function openEditor(row: StudioCollection) {
+    if (editing === row.address) {
+      setEditing(null);
+      return;
+    }
+    setEditing(row.address);
+    setProfileForm({
+      description: row.meta?.description ?? "",
+      website: row.meta?.website ?? "",
+      twitter: row.meta?.twitter ? row.meta.twitter.replace(/^https:\/\/(www\.)?(x|twitter)\.com\//i, "") : "",
+      discord: row.meta?.discord ?? "",
+      logoFile: null,
+      bannerFile: null,
+      coverImage: row.meta?.coverImage ?? null,
+      bannerImage: row.meta?.bannerImage ?? null,
+    });
+    setRoyaltyInput(row.royaltyPercent === null ? "" : String(row.royaltyPercent));
+    setRoyaltyReceiver(account ?? "");
+  }
+
+  async function saveProfile(row: StudioCollection) {
+    setBusy("profile-" + row.address);
     setNotice("");
     setTxHash("");
     try {
-      await switchChain(BASE_MAINNET);
+      setNotice("Publishing collection profile…");
+      const uri = await publishCollectionProfile(row.name, profileForm);
       const config = await loadChainConfig();
-      if (!config.marketplace) throw new Error("Marketplace is not configured.");
-      const wallet = new BrowserProvider(provider as never);
-      const signer = await wallet.getSigner();
-      const market = new Contract(config.marketplace, MARKET_READ, signer);
-      const amount = await market.credits(account) as bigint;
-      if (amount <= BigInt(0)) throw new Error("There are no marketplace proceeds to withdraw.");
-      await market.withdraw.staticCall();
-      const tx = await market.withdraw();
+      const registry = await signerContract(config.registry, REGISTRY_ABI);
+      await registry.setMetadataURI.staticCall(row.address, uri);
+      const tx = await registry.setMetadataURI(row.address, uri);
       setTxHash(tx.hash);
-      setNotice("Withdrawal submitted. Waiting for Base confirmation…");
+      setNotice("Profile published. Confirming the registry update on Base…");
       const receipt = await tx.wait();
-      if (!receipt || receipt.status !== 1) throw new Error("Withdrawal did not confirm.");
-      setNotice("Marketplace proceeds withdrawn to your connected wallet.");
+      if (!receipt || receipt.status !== 1) throw new Error("Registry update did not confirm.");
+      setNotice("Collection profile updated. The collection page now shows the new logo, banner and links.");
       await refresh();
     } catch (error) {
-      const code = (error as { code?: number }).code;
-      setNotice(code === 4001 ? "Transaction cancelled in wallet." : error instanceof Error ? error.message : "Withdrawal failed.");
+      setNotice(errorMessage(error, "Could not update the collection profile."));
     } finally {
       setBusy("");
     }
+  }
+
+  async function saveRoyalty(row: StudioCollection) {
+    const percent = Number(royaltyInput);
+    if (!Number.isFinite(percent) || percent < 0 || percent > 20) {
+      setNotice("Royalty must be between 0% and 20%.");
+      return;
+    }
+    if (!isAddress(royaltyReceiver.trim())) {
+      setNotice("Royalty receiver must be a valid address.");
+      return;
+    }
+    await runTx(
+      "royalty-" + row.address,
+      async () => {
+        const collection = await signerContract(row.address, COLLECTION_WRITE);
+        const bps = BigInt(Math.round(percent * 100));
+        await collection.setDefaultRoyalty.staticCall(royaltyReceiver.trim(), bps);
+        return collection.setDefaultRoyalty(royaltyReceiver.trim(), bps);
+      },
+      "Royalty updated to " + percent + "% for future resales."
+    );
   }
 
   if (!account) {
-    return <div className="border border-line bg-surface p-8 sm:p-10"><p className="eyebrow">Creator studio</p><h1 className="mt-3 text-3xl">Your work, in one place.</h1><p className="mt-3 max-w-xl text-sm leading-6 text-mute">Connect the wallet you use to register collections to manage primary sales and withdraw marketplace proceeds.</p><Link href="/launch" className="btn mt-6 inline-flex">Create a collection</Link></div>;
+    return (
+      <div className="rounded-2xl border border-line bg-surface p-8 sm:p-10">
+        <p className="eyebrow">Creator studio</p>
+        <h1 className="mt-3 text-3xl">Your work, in one place.</h1>
+        <p className="mt-3 max-w-xl text-sm leading-6 text-mute">
+          Connect the wallet you use to register collections to create collections and items,
+          edit collection settings, and withdraw marketplace proceeds.
+        </p>
+        <div className="mt-6 flex flex-wrap gap-2">
+          <Link href="/launch" className="btn">Create a collection</Link>
+          <Link href="/connect" className="btn-secondary">Connect wallet</Link>
+        </div>
+      </div>
+    );
   }
 
-  return <div className="space-y-8">
-    <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-6">
-      <div><p className="eyebrow">Creator studio</p><h1 className="mt-3 text-3xl sm:text-4xl">Your studio</h1><p className="mt-2 font-mono text-xs text-mute">{shortAddress(account)} · {onBase ? "Base mainnet" : "Switch to Base to transact"}</p></div>
-      <div className="flex gap-2"><Link href="/launch" className="btn">New collection</Link><button type="button" onClick={() => void refresh()} className="btn-secondary">Refresh</button></div>
-    </header>
-    <section className="grid gap-3 sm:grid-cols-3">
-      <div className="border border-line bg-surface p-5"><p className="text-xs text-faint">Registered collections</p><p className="num mt-2 text-3xl">{collections.length}</p></div>
-      <div className="border border-line bg-surface p-5"><p className="text-xs text-faint">Marketplace proceeds</p><p className="num mt-2 text-3xl">{Number(credit).toLocaleString(undefined,{maximumFractionDigits:6})} ETH</p></div>
-      <div className="border border-line bg-surface p-5"><p className="text-xs text-faint">Network</p><p className="mt-2 text-2xl">Base</p></div>
-    </section>
-    <section className="border border-line bg-surface p-5 sm:p-7">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="eyebrow">Earnings</p><h2 className="mt-2 text-xl">Marketplace proceeds</h2><p className="mt-1 text-xs leading-5 text-mute">Your sale proceeds are credited by the marketplace contract and can be withdrawn to this wallet.</p></div><button type="button" disabled={busy !== "" || Number(credit) <= 0} onClick={() => void withdraw()} className="btn disabled:opacity-40">{busy === "withdraw" ? "Withdrawing…" : "Withdraw proceeds"}</button></div>
-    </section>
-    <section>
-      <div className="mb-4 flex items-end justify-between"><div><p className="eyebrow">Your collections</p><h2 className="mt-2 text-xl">Collection management</h2></div><span className="text-xs text-faint">{collections.length} registered</span></div>
-      {loading ? <p className="border border-line bg-surface p-6 text-sm text-mute">Reading your collections from Base…</p> : collections.length === 0 ? <div className="border border-line bg-surface p-7"><h3 className="text-lg">No registered collections found.</h3><p className="mt-2 text-sm text-mute">Collections registered by this wallet will appear here. A wallet that only owns pieces from other creators will not show those pieces in this creator list.</p><Link href="/launch" className="btn mt-5 inline-flex">Launch your first collection</Link></div> : <div className="space-y-3">{collections.map((row) => <article key={row.address} className="border border-line bg-surface p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div><h3 className="text-lg">{row.name}</h3><p className="mt-1 font-mono text-xs text-faint">{shortAddress(row.address)}{row.symbol ? " · "+row.symbol : ""}</p><p className="mt-3 text-xs text-mute">{row.minted === null ? "Supply unavailable" : row.minted+" minted"}{row.supply === null ? "" : " of "+row.supply}{row.price === null ? "" : " · "+row.price+" ETH primary price"}</p></div><div className="flex flex-wrap items-center gap-2"><span className={"border px-2.5 py-1 text-xs "+(row.saleOpen ? "border-emerald-500/30 text-emerald-300" : "border-line text-mute")}>{row.saleOpen === null ? "Sale state unavailable" : row.saleOpen ? "Sale open" : "Sale paused"}</span><Link href={"/mint?collection="+row.address} className="btn-secondary">Create piece</Link><a href={"https://basescan.org/address/"+row.address} target="_blank" rel="noreferrer" className="btn-secondary">Contract</a></div></div>{row.owner.toLowerCase() === account.toLowerCase() && row.saleOpen !== null ? <div className="mt-4 border-t border-line pt-4"><button type="button" disabled={busy !== ""} onClick={() => void toggleSale(row)} className="btn-secondary">{busy === row.address ? "Confirming…" : row.saleOpen ? "Pause primary sale" : "Open primary sale"}</button></div> : <p className="mt-4 border-t border-line pt-4 text-xs text-mute">This wallet is not the current collection owner; sale controls are read-only.</p>}</article>)}</div>}
-    </section>
-    {notice ? <p role="status" className="break-all border border-line bg-surface p-4 text-sm">{notice}{txHash ? <a className="link-underline ml-2" href={"https://basescan.org/tx/"+txHash} target="_blank" rel="noreferrer">View transaction</a> : null}</p> : null}
-    <p className="text-xs leading-5 text-faint">This studio currently reports collections registered by this wallet and marketplace proceeds. Token ownership is not enumerable from the deployed V1 contracts; your complete wallet holdings are not represented here.</p>
-  </div>;
+  return (
+    <div className="space-y-8">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-6">
+        <div>
+          <p className="eyebrow">Creator studio</p>
+          <h1 className="mt-3 text-3xl sm:text-4xl">Your studio</h1>
+          <p className="mt-2 font-mono text-xs text-mute">
+            {shortAddress(account)} · {onBase ? "Base mainnet" : "Switch to Base to transact"}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/launch" className="btn"><Plus size={14} /> New collection</Link>
+          <Link href="/mint" className="btn-secondary">Create item</Link>
+          <button type="button" onClick={() => void refresh()} className="btn-secondary">Refresh</button>
+        </div>
+      </header>
+
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Studio totals">
+        {[
+          { label: "Collections", value: compact(collections.length) },
+          { label: "Items minted", value: compact(totals.items) },
+          { label: "Listed now", value: compact(totals.listed) },
+          {
+            label: "Recent sales",
+            value: activityStats.available ? compact(totals.sales) : "—",
+            hint: activityStats.available ? formatEth(totals.volume) + " ETH volume" : "activity unavailable",
+          },
+          {
+            label: "Proceeds to withdraw",
+            value: Number(credit).toLocaleString(undefined, { maximumFractionDigits: 6 }) + " ETH",
+          },
+        ].map((stat) => (
+          <div key={stat.label} className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
+            <p className="text-[11px] text-faint">{stat.label}</p>
+            <p className="num mt-1.5 text-[22px] font-semibold tracking-tight">{stat.value}</p>
+            {stat.hint ? <p className="num mt-0.5 text-[11px] text-faint">{stat.hint}</p> : null}
+          </div>
+        ))}
+      </section>
+
+      <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="eyebrow">Earnings</p>
+            <h2 className="mt-2 text-xl">Marketplace proceeds</h2>
+            <p className="mt-1 text-xs leading-5 text-mute">
+              Sale proceeds are credited by the marketplace contract and can be withdrawn to this wallet.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy !== "" || Number(credit) <= 0}
+            onClick={() =>
+              void runTx(
+                "withdraw",
+                async () => {
+                  const config = await loadChainConfig();
+                  const market = await signerContract(config.marketplace, MARKET_READ);
+                  const amount = (await market.credits(account)) as bigint;
+                  if (amount <= BigInt(0)) throw new Error("There are no marketplace proceeds to withdraw.");
+                  await market.withdraw.staticCall();
+                  return market.withdraw();
+                },
+                "Marketplace proceeds withdrawn to your connected wallet."
+              )
+            }
+            className="btn disabled:opacity-40"
+          >
+            {busy === "withdraw" ? "Withdrawing…" : "Withdraw proceeds"}
+          </button>
+        </div>
+      </section>
+
+      <section>
+        <div className="mb-4 flex items-end justify-between">
+          <div>
+            <p className="eyebrow">Your collections</p>
+            <h2 className="mt-2 text-xl">Collection management</h2>
+          </div>
+          <span className="text-xs text-faint">{collections.length} registered</span>
+        </div>
+
+        {loading ? (
+          <p className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-6 text-sm text-mute" role="status">
+            <Loader2 size={14} className="animate-spin" /> Reading your collections from Base…
+          </p>
+        ) : collections.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-line-strong p-8 text-center">
+            <h3 className="text-lg">No registered collections found.</h3>
+            <p className="mx-auto mt-2 max-w-[460px] text-sm leading-6 text-mute">
+              Collections registered by this wallet appear here with stats and settings. Create
+              your first collection to get started.
+            </p>
+            <Link href="/launch" className="btn mt-5 inline-flex">Create a collection</Link>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {collections.map((row) => {
+              const summary = catalog?.collections.find((entry) => entry.key === row.address.toLowerCase());
+              const stats = statsFor(activityStats, row.address);
+              const cover =
+                row.meta?.coverImage ??
+                (catalog?.items ?? []).find((i) => i.collectionKey === row.address.toLowerCase() && i.image)?.image ??
+                null;
+              const isOwner = row.owner.toLowerCase() === account.toLowerCase();
+              const isEditing = editing === row.address;
+              return (
+                <article key={row.address} className="overflow-hidden rounded-2xl border border-line bg-surface">
+                  {row.meta?.bannerImage ? (
+                    <div className="h-24 overflow-hidden bg-surface-2 sm:h-32">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={row.meta.bannerImage} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                    </div>
+                  ) : null}
+                  <div className="p-5 sm:p-6">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="flex min-w-0 items-start gap-4">
+                        <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl border border-line bg-surface-2 text-[18px] font-semibold uppercase text-paper">
+                          {cover ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                          ) : (
+                            row.name.slice(0, 1)
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <h3 className="flex flex-wrap items-center gap-2 text-lg font-semibold">
+                            <Link href={"/collections/" + row.address + "/"} className="hover:underline">{row.name}</Link>
+                            <span className={cn("rounded-full border px-2 py-0.5 text-[10.5px] font-medium", row.active ? "border-emerald-500/30 text-emerald-300" : "border-line text-mute")}>
+                              {row.active ? "Listed in registry" : "Delisted"}
+                            </span>
+                            {row.saleOpen !== null ? (
+                              <span className={cn("rounded-full border px-2 py-0.5 text-[10.5px] font-medium", row.saleOpen ? "border-emerald-500/30 text-emerald-300" : "border-line text-mute")}>
+                                {row.saleOpen ? "Sale open" : "Sale paused"}
+                              </span>
+                            ) : null}
+                          </h3>
+                          <p className="mt-1 font-mono text-xs text-faint">
+                            {shortAddress(row.address)}
+                            {row.symbol ? " · " + row.symbol : ""}
+                            {row.category ? " · " + row.category : ""}
+                          </p>
+                          {row.meta?.description ? (
+                            <p className="mt-2 line-clamp-2 max-w-[560px] text-[12.5px] leading-5 text-mute">{row.meta.description}</p>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link href={"/mint?collection=" + row.address} className="btn-secondary"><Plus size={13} /> Create item</Link>
+                        <button
+                          type="button"
+                          aria-expanded={isEditing}
+                          onClick={() => openEditor(row)}
+                          className={cn("btn-secondary", isEditing && "border-paper text-paper")}
+                        >
+                          <Settings2 size={13} /> Settings
+                        </button>
+                        <Link href={"/collections/" + row.address + "/"} className="btn-secondary">
+                          View <ArrowUpRight size={13} />
+                        </Link>
+                      </div>
+                    </div>
+
+                    <dl className="mt-5 grid grid-cols-2 gap-3 border-t border-line pt-4 text-center sm:grid-cols-3 lg:grid-cols-6">
+                      {[
+                        { label: "Items", value: row.minted === null ? "—" : compact(row.minted) + (row.supply ? " / " + compact(row.supply) : "") },
+                        { label: "Floor", value: summary?.floorEth == null ? "—" : formatEth(summary.floorEth) + " ETH" },
+                        { label: "Listed", value: summary ? compact(summary.listedCount) : "—" },
+                        { label: "Recent sales", value: stats === null ? "—" : compact(stats.sales) },
+                        { label: "Recent volume", value: stats === null ? "—" : formatEth(stats.volumeEth) + " ETH" },
+                        { label: "Royalty", value: row.royaltyPercent === null ? "—" : row.royaltyPercent + "%" },
+                      ].map((stat) => (
+                        <div key={stat.label}>
+                          <dt className="text-[10px] uppercase tracking-[.1em] text-faint">{stat.label}</dt>
+                          <dd className="num mt-1 flex items-center justify-center gap-1 text-[13px] font-semibold text-paper">
+                            {stat.label === "Floor" && summary?.floorEth != null ? <EthIcon size={9} className="text-accent-2" /> : null}
+                            {stat.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <p className="mt-3 text-[11.5px] text-faint">
+                      {row.price === null ? "No primary mint price on this contract." : "Primary mint price " + row.price + " ETH (fixed at deploy)."}
+                      {" "}Supply and price cannot be changed after deployment.
+                    </p>
+
+                    {isEditing ? (
+                      <div className="mt-5 space-y-6 border-t border-line pt-5">
+                        <div>
+                          <h4 className="text-[14px] font-semibold">Collection profile</h4>
+                          <p className="mt-1 text-[12px] leading-5 text-mute">
+                            Logo, banner, description and links on the collection page. Saving
+                            publishes new metadata and updates the registry in one wallet transaction.
+                          </p>
+                          <div className="mt-4">
+                            <CollectionProfileFields value={profileForm} onChange={setProfileForm} />
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busy !== ""}
+                            onClick={() => void saveProfile(row)}
+                            className="btn mt-4 disabled:opacity-40"
+                          >
+                            {busy === "profile-" + row.address ? "Saving…" : "Save profile"}
+                          </button>
+                        </div>
+
+                        <div className="grid gap-6 lg:grid-cols-2">
+                          <div>
+                            <h4 className="text-[14px] font-semibold">Visibility &amp; sale</h4>
+                            <p className="mt-1 text-[12px] leading-5 text-mute">
+                              Registry visibility controls whether the collection appears in PLUCO
+                              discovery. Sale state controls primary minting where the contract supports it.
+                            </p>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={busy !== ""}
+                                onClick={() =>
+                                  void runTx(
+                                    "active-" + row.address,
+                                    async () => {
+                                      const config = await loadChainConfig();
+                                      const registry = await signerContract(config.registry, REGISTRY_ABI);
+                                      await registry.setActive.staticCall(row.address, !row.active);
+                                      return registry.setActive(row.address, !row.active);
+                                    },
+                                    row.active ? "Collection delisted from the registry." : "Collection relisted in the registry."
+                                  )
+                                }
+                                className="btn-secondary disabled:opacity-40"
+                              >
+                                {busy === "active-" + row.address ? "Confirming…" : row.active ? "Delist collection" : "Relist collection"}
+                              </button>
+                              {isOwner && row.saleOpen !== null ? (
+                                <button
+                                  type="button"
+                                  disabled={busy !== ""}
+                                  onClick={() =>
+                                    void runTx(
+                                      "sale-" + row.address,
+                                      async () => {
+                                        const collection = await signerContract(row.address, COLLECTION_WRITE);
+                                        await collection.setSaleOpen.staticCall(!row.saleOpen);
+                                        return collection.setSaleOpen(!row.saleOpen);
+                                      },
+                                      row.saleOpen ? "Primary sale paused." : "Primary sale opened."
+                                    )
+                                  }
+                                  className="btn-secondary disabled:opacity-40"
+                                >
+                                  {busy === "sale-" + row.address ? "Confirming…" : row.saleOpen ? "Pause primary sale" : "Open primary sale"}
+                                </button>
+                              ) : null}
+                            </div>
+                            {!isOwner ? (
+                              <p className="mt-2 text-[11.5px] text-faint">
+                                This wallet registered the collection but is not its current owner; sale and royalty controls need the owner wallet.
+                              </p>
+                            ) : null}
+                          </div>
+
+                          <div>
+                            <h4 className="text-[14px] font-semibold">Creator royalties</h4>
+                            <p className="mt-1 text-[12px] leading-5 text-mute">
+                              EIP-2981 royalty on resales, currently{" "}
+                              {row.royaltyPercent === null ? "unavailable" : row.royaltyPercent + "%"}.
+                              Marketplaces decide whether to honor it.
+                            </p>
+                            <div className="mt-3 grid gap-3 sm:grid-cols-[120px_1fr]">
+                              <label className="block">
+                                <span className="text-xs text-body">Royalty %</span>
+                                <input
+                                  value={royaltyInput}
+                                  onChange={(event) => setRoyaltyInput(event.target.value)}
+                                  inputMode="decimal"
+                                  placeholder="7.5"
+                                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
+                                />
+                              </label>
+                              <label className="block">
+                                <span className="text-xs text-body">Receiver</span>
+                                <input
+                                  value={royaltyReceiver}
+                                  onChange={(event) => setRoyaltyReceiver(event.target.value)}
+                                  placeholder="0x…"
+                                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper"
+                                />
+                              </label>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busy !== "" || !isOwner}
+                              onClick={() => void saveRoyalty(row)}
+                              className="btn-secondary mt-3 disabled:opacity-40"
+                            >
+                              {busy === "royalty-" + row.address ? "Confirming…" : "Save royalty"}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {notice ? (
+        <p role="status" className="break-all rounded-2xl border border-line bg-surface p-4 text-sm">
+          {notice}
+          {txHash ? (
+            <a className="link-underline ml-2" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">
+              View transaction
+            </a>
+          ) : null}
+        </p>
+      ) : null}
+    </div>
+  );
 }

@@ -5,7 +5,7 @@ import Image from "next/image";
 import { ImagePlus, Loader2, UploadCloud } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase";
 import { uploadArtworkAndMetadata } from "@/lib/artwork-storage";
-import { validateArtworkFile } from "@/lib/artwork";
+import { parseTraits, validateArtworkFile } from "@/lib/artwork";
 
 export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -13,6 +13,7 @@ export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => v
   const [preview, setPreview] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [traits, setTraits] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
 
@@ -49,7 +50,7 @@ export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => v
       if (error) throw new Error("Could not verify your PLUCO account: " + error.message);
       const userId = data.session?.user.id;
       if (!userId) throw new Error("Sign in to your PLUCO account before uploading artwork. Wallet connection alone is not an account session.");
-      const uri = await uploadArtworkAndMetadata(supabase, userId, file, name, description);
+      const uri = await uploadArtworkAndMetadata(supabase, userId, file, name, description, parseTraits(traits));
       onUploaded(uri);
       setStatus("Artwork uploaded and public metadata verified. The metadata URL is ready to mint.");
     } catch (error) {
@@ -76,6 +77,11 @@ export function ArtworkUploader({ onUploaded }: { onUploaded: (uri: string) => v
       <label className="mt-3 block">
         <span className="text-xs text-body">Description <span className="text-faint">(optional)</span></span>
         <textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={1000} rows={3} placeholder="Tell collectors about the work" className="focus-ring mt-2 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper" />
+      </label>
+
+      <label className="mt-3 block">
+        <span className="text-xs text-body">Traits <span className="text-faint">(optional, one per line as Type: Value)</span></span>
+        <textarea value={traits} onChange={(event) => setTraits(event.target.value)} rows={3} placeholder={"Background: Obsidian\nFinish: Matte"} className="focus-ring mt-2 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper" />
       </label>
 
       <input

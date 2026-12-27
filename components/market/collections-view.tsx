@@ -11,12 +11,15 @@ import { EthIcon } from "@/components/ui/eth-icon";
 import { ChangeBadge } from "@/components/market/collection-card";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { cn } from "@/lib/cn";
+import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
+import { listedPercent } from "@/lib/market/collection-stats";
 
-type Sort = "listed" | "floor-asc" | "floor-desc" | "volume" | "name";
+type Sort = "listed" | "floor-asc" | "floor-desc" | "volume" | "sales" | "name";
 
 const SORTS: { key: Sort; label: string }[] = [
   { key: "listed", label: "Most listed" },
-  { key: "volume", label: "Volume" },
+  { key: "volume", label: "Recent volume" },
+  { key: "sales", label: "Recent sales" },
   { key: "floor-asc", label: "Floor: low to high" },
   { key: "floor-desc", label: "Floor: high to low" },
   { key: "name", label: "Name" },
@@ -24,6 +27,7 @@ const SORTS: { key: Sort; label: string }[] = [
 
 export function CollectionsView() {
   const { loading, catalog, error } = useCatalog();
+  const activityStats = useActivityStats();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [sort, setSort] = useState<Sort>("listed");
@@ -45,14 +49,15 @@ export function CollectionsView() {
     const floor = (v: number | null, fallback: number) => v ?? fallback;
     return [...filtered].sort((a, b) => {
       switch (sort) {
-        case "volume": return (b.volumeEth ?? -1) - (a.volumeEth ?? -1);
+        case "volume": return (statsFor(activityStats, b.key)?.volumeEth ?? b.volumeEth ?? -1) - (statsFor(activityStats, a.key)?.volumeEth ?? a.volumeEth ?? -1);
+        case "sales": return (statsFor(activityStats, b.key)?.sales ?? -1) - (statsFor(activityStats, a.key)?.sales ?? -1);
         case "floor-asc": return floor(a.floorEth, Infinity) - floor(b.floorEth, Infinity);
         case "floor-desc": return floor(b.floorEth, -Infinity) - floor(a.floorEth, -Infinity);
         case "name": return a.name.localeCompare(b.name);
         default: return b.listedCount - a.listedCount || a.name.localeCompare(b.name);
       }
     });
-  }, [collections, query, category, sort]);
+  }, [collections, query, category, sort, activityStats]);
 
   if (loading) {
     return (
@@ -123,16 +128,19 @@ export function CollectionsView() {
               ? "Try a different search or category."
               : "The first collection registered on Base appears here automatically."}
           </p>
-          <Link href="/mint" className="btn btn-light mt-5 h-10 px-5 text-[13px]">Create a collection</Link>
+          <Link href="/launch" className="btn btn-light mt-5 h-10 px-5 text-[13px]">Create a collection</Link>
         </div>
       ) : (
         <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {rows.map((row) => {
             const cover = (catalog?.items ?? []).find((i) => i.collectionKey === row.key && i.image)?.image ?? null;
             const href = row.address ? "/collections/" + row.address + "/" : "/explore/?q=" + encodeURIComponent(row.name);
+            const stats = statsFor(activityStats, row.key);
+            const volume = stats?.volumeEth ?? row.volumeEth ?? null;
+            const listedPct = listedPercent(row.listedCount, row.itemCount);
             return (
               <Link key={row.key} href={href} className="lift group overflow-hidden rounded-2xl border border-line bg-surface focus-ring">
-                <div className="aspect-[16/9] overflow-hidden bg-surface-2">
+                <div className="relative aspect-[16/9] overflow-hidden bg-surface-2">
                   {cover ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={cover} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]" />
@@ -140,13 +148,25 @@ export function CollectionsView() {
                     <ArtworkUnavailable label={row.name} />
                   )}
                 </div>
-                <div className="p-4">
+                <div className="p-4 pt-0">
+                  <div className="relative z-10 -mt-7 mb-2 size-14 overflow-hidden rounded-xl border-4 border-surface bg-surface-2">
+                    {cover ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                    ) : (
+                      <span className="grid size-full place-items-center text-[18px] font-semibold uppercase text-paper">{row.name.slice(0, 1)}</span>
+                    )}
+                  </div>
                   <p className="flex items-center gap-1.5 text-[15px] font-semibold text-paper">
                     <span className="truncate">{row.name}</span>
                     <BadgeCheck size={14} className="shrink-0 text-mute" aria-label="Registered" />
                   </p>
-                  <p className="mt-0.5 text-[12px] text-faint">{row.category}</p>
-                  <dl className="mt-4 grid grid-cols-4 gap-2 border-t border-line pt-3 text-center">
+                  <p className="mt-0.5 truncate text-[12px] text-faint">
+                    {row.category}
+                    {row.itemCount !== null ? " · " + compact(row.itemCount) + " items" : ""}
+                    {row.ownerCount !== null ? " · " + compact(row.ownerCount) + " owners" : ""}
+                  </p>
+                  <dl className="mt-4 grid grid-cols-3 gap-x-2 gap-y-3 border-t border-line pt-3 text-center">
                     <div>
                       <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Floor</dt>
                       <dd className="num mt-1 flex items-center justify-center gap-1 text-[12.5px] font-semibold text-paper">
@@ -154,16 +174,27 @@ export function CollectionsView() {
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">7d</dt>
+                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">7d change</dt>
                       <dd className="mt-1"><ChangeBadge value={row.floorChange7d} /></dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Volume</dt>
-                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{row.volumeEth == null ? "—" : formatEth(row.volumeEth)}</dd>
+                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Best offer</dt>
+                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{row.topOfferEth == null ? "—" : formatEth(row.topOfferEth)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Recent volume</dt>
+                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{volume === null ? "—" : formatEth(volume)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Sales</dt>
+                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{stats === null ? "—" : compact(stats.sales)}</dd>
                     </div>
                     <div>
                       <dt className="text-[10px] uppercase tracking-[.1em] text-faint">Listed</dt>
-                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{compact(row.listedCount)}</dd>
+                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">
+                        {compact(row.listedCount)}
+                        {listedPct !== null ? <span className="text-faint"> · {listedPct.toFixed(0)}%</span> : null}
+                      </dd>
                     </div>
                   </dl>
                 </div>

@@ -8,8 +8,10 @@ import { compact, formatEth } from "@/lib/market/format";
 import { CollectionSummary } from "@/lib/market/types";
 import { cn } from "@/lib/cn";
 import { EthIcon } from "@/components/ui/eth-icon";
+import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
+import { listedPercent } from "@/lib/market/collection-stats";
 
-type SortField = "floor" | "change" | "volume" | "topOffer" | "listed" | "items" | "owners" | "name";
+type SortField = "floor" | "change" | "volume" | "sales" | "topOffer" | "listed" | "items" | "owners" | "name";
 
 function numeric(row: CollectionSummary, field: SortField): number {
   switch (field) {
@@ -47,18 +49,24 @@ function avatarFor(key: string): string {
 
 export function RankingsView() {
   const { loading, catalog } = useCatalog();
+  const activityStats = useActivityStats();
   const [field, setField] = useState<SortField>("floor");
   const [descending, setDescending] = useState(true);
 
   const rows = useMemo(() => {
     const list = [...(catalog?.collections ?? [])];
+    const value = (row: CollectionSummary) => {
+      if (field === "volume") return statsFor(activityStats, row.key)?.volumeEth ?? numeric(row, field);
+      if (field === "sales") return statsFor(activityStats, row.key)?.sales ?? Number.NEGATIVE_INFINITY;
+      return numeric(row, field);
+    };
     list.sort((a, b) => {
       if (field === "name") return a.name.localeCompare(b.name) * (descending ? -1 : 1);
-      const diff = numeric(a, field) - numeric(b, field);
+      const diff = value(a) - value(b);
       return (diff === 0 ? a.name.localeCompare(b.name) : diff) * (descending ? -1 : 1);
     });
     return list;
-  }, [catalog, field, descending]);
+  }, [catalog, field, descending, activityStats]);
 
   if (loading) {
     return <div className="flex items-center gap-3 text-[13px] text-faint"><Loader2 size={14} className="animate-spin" /> Ranking collections…</div>;
@@ -70,7 +78,8 @@ export function RankingsView() {
     { key: "name", label: "Collection" },
     { key: "floor", label: "Floor", numeric: true },
     { key: "change", label: "7d change", numeric: true },
-    { key: "volume", label: "Volume", numeric: true },
+    { key: "volume", label: "Recent volume", numeric: true },
+    { key: "sales", label: "Sales", numeric: true },
     { key: "topOffer", label: "Top offer", numeric: true },
     { key: "listed", label: "Listed", numeric: true },
     { key: "items", label: "Items", numeric: true },
@@ -106,9 +115,14 @@ export function RankingsView() {
                 <td className="num px-5 py-3 text-[12px] text-faint">{index + 1}</td>
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-3">
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[13px] font-semibold text-white" style={{ backgroundImage: avatarFor(row.key) }}>
-                      {row.name.slice(0, 1).toUpperCase()}
-                    </span>
+                    {(() => { const cover = (catalog?.items ?? []).find((i) => i.collectionKey === row.key && i.image)?.image; return cover ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={cover} alt="" loading="lazy" decoding="async" className="h-9 w-9 shrink-0 rounded-lg border border-line object-cover" />
+                    ) : (
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[13px] font-semibold text-white" style={{ backgroundImage: avatarFor(row.key) }}>
+                        {row.name.slice(0, 1).toUpperCase()}
+                      </span>
+                    ); })()}
                     {row.address ? (
                       <Link href={"/collections/" + row.address + "/"} className="text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
                     ) : (
@@ -124,9 +138,10 @@ export function RankingsView() {
                 <td className={cn("num px-4 py-3 text-right text-[12.5px] font-medium", change == null ? "text-faint" : change >= 0 ? "text-emerald-400" : "text-red-400")}>
                   {change == null ? "—" : (change >= 0 ? "▲ " : "▼ ") + Math.abs(change).toFixed(1) + "%"}
                 </td>
-                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.volumeEth == null ? "—" : formatEth(row.volumeEth)}</td>
+                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{(() => { const volume = statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? "—" : formatEth(volume); })()}</td>
+                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{statsFor(activityStats, row.key) === null ? "—" : compact(statsFor(activityStats, row.key)!.sales)}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.topOfferEth == null ? "—" : formatEth(row.topOfferEth)}</td>
-                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{compact(row.listedCount)}</td>
+                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{compact(row.listedCount)}{listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercent(row.listedCount, row.itemCount)!.toFixed(0)}%</span> : null}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.itemCount === null ? "—" : compact(row.itemCount)}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.ownerCount == null ? "—" : compact(row.ownerCount)}</td>
                 <td className="px-5 py-3 text-[12px] text-mute">{row.category}</td>

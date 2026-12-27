@@ -202,3 +202,38 @@ test("mint receipt verification rejects wrong recipients, missing mint events an
     receipt: { status: "0x1", logs: [] }, contractInterface, contract, recipient, metadataUri, provider,
   }), /does not contain the expected PLUCO artwork mint event/);
 });
+
+test("traits parse from Type: Value lines, deduped and bounded", async () => {
+  const { parseTraits } = await import("../lib/artwork.ts");
+  assert.deepEqual(
+    parseTraits("Background: Obsidian\nFinish: Matte\nbackground: Duplicate\nno colon line\nEmpty:"),
+    [
+      { trait_type: "Background", value: "Obsidian" },
+      { trait_type: "Finish", value: "Matte" },
+    ]
+  );
+  assert.deepEqual(parseTraits(""), []);
+});
+
+test("collection profile builder validates links and keeps images", async () => {
+  const { buildCollectionProfile } = await import("../lib/artwork.ts");
+  assert.deepEqual(
+    buildCollectionProfile({
+      name: " Alpha ",
+      description: " Desc ",
+      coverImage: "https://example.com/logo.png",
+      twitter: "@alpha",
+      website: "https://example.com",
+    }),
+    {
+      name: "Alpha",
+      description: "Desc",
+      coverImage: "https://example.com/logo.png",
+      website: "https://example.com/",
+      twitter: "alpha",
+    }
+  );
+  assert.throws(() => buildCollectionProfile({ name: "A", website: "http://example.com" }), /https/);
+  assert.throws(() => buildCollectionProfile({ name: "A", twitter: "not a handle!" }), /X handle/);
+  assert.throws(() => buildCollectionProfile({ name: " " }), /collection name/);
+});

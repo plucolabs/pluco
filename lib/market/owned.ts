@@ -7,6 +7,7 @@ import { resolveUri, safeImageUri } from "./uri";
 
 const OWNERSHIP_ABI = [
   "function totalMinted() view returns (uint256)",
+  "function totalSupply() view returns (uint256)",
   "function ownerOf(uint256 tokenId) view returns (address)",
   "function balanceOf(address owner) view returns (uint256)",
   "function tokenOfOwnerByIndex(address owner,uint256 index) view returns (uint256)",
@@ -108,7 +109,7 @@ export async function readOwnedItems(address: string): Promise<OwnedItemsResult>
     if (!enumerable) {
       let minted: number | null = null;
       try {
-        const value = BigInt(await contract.totalMinted());
+        const value = BigInt(await contract.totalMinted().catch(() => contract.totalSupply()));
         if (value <= BigInt(Number.MAX_SAFE_INTEGER)) minted = Number(value);
       } catch { /* Generic ERC-721 contracts may not expose a minted counter. */ }
       if (minted !== null) {

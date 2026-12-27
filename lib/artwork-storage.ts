@@ -1,5 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { artworkExtension, ARTWORK_BUCKET, buildArtworkMetadata, validateArtworkFile } from "./artwork";
+import {
+  artworkExtension,
+  ARTWORK_BUCKET,
+  buildArtworkMetadata,
+  buildCollectionProfile,
+  validateArtworkFile,
+  type CollectionProfileInput,
+} from "./artwork";
 import { verifyPublicTokenMetadata } from "./metadata-validation";
 
 export async function uploadArtworkAndMetadata(
@@ -8,6 +15,7 @@ export async function uploadArtworkAndMetadata(
   file: File,
   name: string,
   description: string,
+  traits: { trait_type: string; value: string }[] = [],
 ): Promise<string> {
   const validation = validateArtworkFile(file);
   if (validation) throw new Error(validation);
@@ -39,7 +47,7 @@ export async function uploadArtworkAndMetadata(
   const imageUrl = storage.getPublicUrl(imagePath).data.publicUrl;
   let metadata: ReturnType<typeof buildArtworkMetadata>;
   try {
-    metadata = buildArtworkMetadata(name, description, imageUrl);
+    metadata = buildArtworkMetadata(name, description, imageUrl, traits);
   } catch (error) {
     await storage.remove([imagePath]);
     throw error;
@@ -69,4 +77,64 @@ export async function uploadArtworkAndMetadata(
   }
 
   return metadataUrl;
+}
+
+async function uploadProfileImage(
+  supabase: SupabaseClient,
+  userId: string,
+  file: File,
+  kind: "logo" | "banner"
+): Promise<string> {
+  const validation = validateArtworkFile(file);
+  if (validation) throw new Error(validation);
+  const extension = artworkExtension(file.type);
+  if (!extension) throw new Error("Unsupported image format.");
+  const path = userId + "/collection-" + kind + "-" + crypto.randomUUID() + "." + extension;
+  const storage = supabase.storage.from(ARTWORK_BUCKET);
+  const result = await storage.upload(path, file, {
+    cacheControl: "31536000",
+    contentType: file.type,
+    upsert: false,
+  });
+  if (result.error) {
+    if (/bucket not found|not found/i.test(result.error.message)) {
+      throw new Error("PLUCO artwork storage is not configured yet. The pluco-artwork bucket setup must be applied in Supabase.");
+    }
+    if (/row-level security|policy|permission/i.test(result.error.message)) {
+      throw new Error("Supabase blocked this upload. Apply the PLUCO artwork storage policies and make sure you are signed in to your PLUCO account.");
+    }
+    throw new Error("Image upload failed: " + result.error.message);
+  }
+  return storage.getPublicUrl(path).data.publicUrl;
+}
+
+/**
+ * Upload logo/banner (when provided) and the collection profile JSON, and
+ * return its public URL for the registry metadataURI. Existing image URLs
+ * pass through, so editing text fields does not force a re-upload.
+ */
+export async function uploadCollectionProfile(
+  supabase: SupabaseClient,
+  userId: string,
+  input: CollectionProfileInput & { logoFile?: File | null; bannerFile?: File | null }
+): Promise<string> {
+  if (!userId || userId.includes("/")) throw new Error("Your PLUCO account session is invalid.");
+  const coverImage = input.logoFile
+    ? await uploadProfileImage(supabase, userId, input.logoFile, "logo")
+    : input.coverImage ?? null;
+  const bannerImage = input.bannerFile
+    ? await uploadProfileImage(supabase, userId, input.bannerFile, "banner")
+    : input.bannerImage ?? null;
+  const profile = buildCollectionProfile({ ...input, coverImage, bannerImage });
+  const storage = supabase.storage.from(ARTWORK_BUCKET);
+  const path = userId + "/collection-" + crypto.randomUUID() + ".json";
+  const result = await storage.upload(
+    path,
+    new Blob([JSON.stringify(profile, null, 2)], { type: "application/json" }),
+    { cacheControl: "31536000", contentType: "application/json", upsert: false }
+  );
+  if (result.error) {
+    throw new Error("The collection profile could not be saved: " + result.error.message);
+  }
+  return storage.getPublicUrl(path).data.publicUrl;
 }

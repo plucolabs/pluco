@@ -43,9 +43,9 @@ function TraitGrid({ item, siblings }: { item: MarketItem; siblings: MarketItem[
   );
 }
 
-export function ItemDetail() {
+export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   const params = useSearchParams();
-  const id = (params.get("id") || "").trim();
+  const id = (idProp || params.get("id") || "").trim();
   const { loading, catalog, error } = useCatalog();
   const { account, provider, switchChain } = useWallet();
   const [busy, setBusy] = useState(false);
@@ -171,7 +171,7 @@ export function ItemDetail() {
         <Link href="/explore" className="hover:text-paper">Explore</Link>
         <span>/</span>
         {collection?.address ? (
-          <Link href={"/collections/view/?address=" + collection.address} className="hover:text-paper">{item.collectionName}</Link>
+          <Link href={"/collections/" + collection.address + "/"} className="hover:text-paper">{item.collectionName}</Link>
         ) : (
           <span className="text-mute">{item.collectionName}</span>
         )}
@@ -293,7 +293,7 @@ export function ItemDetail() {
           <div className="mt-4 flex items-center justify-between text-[11.5px] text-faint">
             <span>Collection</span>
             {collection?.address ? (
-              <Link href={"/collections/view/?address=" + collection.address} className="flex items-center gap-1 text-paper hover:underline">Open <ArrowUpRight size={11} /></Link>
+              <Link href={"/collections/" + collection.address + "/"} className="flex items-center gap-1 text-paper hover:underline">Open <ArrowUpRight size={11} /></Link>
             ) : (
               <span>{collection?.name ?? item.collectionName}</span>
             )}

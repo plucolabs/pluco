@@ -27,3 +27,19 @@ leaves the page as it is today (name and registry table only).
 The creator sets it by calling `VectolithRegistry.setMetadataURI(collection, uri)`; the
 registry only accepts that call from the artist. Artwork files and their URIs are stored the
 way [artwork-storage.md](artwork-storage.md) describes.
+
+Optional creator links are shown on the collection page when present:
+
+```json
+{
+  "website": "https://example.com",
+  "twitter": "handle-or-https://x.com/handle",
+  "discord": "https://discord.gg/invite"
+}
+```
+
+`external_url` is accepted as an alias of `website`, and `x` as an alias of
+`twitter`. Links must be `https://` (a bare X handle is also accepted);
+anything else is ignored. Creators set all of this from the launch flow or
+Creator Studio, which publishes the JSON and updates the registry
+`metadataURI` in one wallet transaction.

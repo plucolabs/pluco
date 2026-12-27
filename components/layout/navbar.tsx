@@ -25,7 +25,7 @@ const primary = [
   ["Collections", "/collections"],
   ["Rankings", "/rankings"],
   ["Activity", "/activity"],
-  ["Create", "/mint"],
+  ["Create", "/studio"],
 ];
 
 const siteLinks = [
@@ -37,6 +37,7 @@ const siteLinks = [
 
 const accountLinks = [
   { label: "Profile", href: "/profile/view", icon: CircleUser },
+  { label: "Creator Studio", href: "/studio", icon: Settings },
   { label: "Wallets", href: "/app/wallet", icon: Wallet },
   { label: "Watchlist", href: "/explore", icon: Star },
   { label: "Activity", href: "/activity", icon: Activity },

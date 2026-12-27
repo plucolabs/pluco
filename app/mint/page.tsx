@@ -10,6 +10,8 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth, loadChainConfig, networkFor, short, type ChainConfig } from "@/lib/chain-config";
 import { verifyPublicTokenMetadata } from "@/lib/metadata-validation";
 import { verifyMintReceipt } from "@/lib/mint-receipt";
+import { Contract, JsonRpcProvider } from "ethers";
+import { BASE_RPC_URL } from "@/lib/rpc";
 
 const READS = ["totalMinted", "maxSupply", "saleOpen", "mintPrice", "owner"] as const;
 
@@ -27,6 +29,7 @@ export default function MintPage() {
   const [status, setStatus] = useState("");
   const [txHash, setTxHash] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [ownCollections, setOwnCollections] = useState<{ address: string; name: string }[]>([]);
 
   const contract = selectedContract || config?.originals || "";
   const net = config ? networkFor(config.chainId) : null;
@@ -62,6 +65,38 @@ export default function MintPage() {
       queueMicrotask(() => setSelectedContract(requested));
     }
   }, []);
+
+  // Creator's own collections, for the create-item picker.
+  useEffect(() => {
+    if (!account || !config?.registry) return;
+    let live = true;
+    void (async () => {
+      try {
+        const read = new JsonRpcProvider(BASE_RPC_URL, 8453, { staticNetwork: true });
+        const registry = new Contract(
+          config.registry,
+          [
+            "function collectionsByArtist(address artist) view returns(address[])",
+            "function get(address collection) view returns((address collection, address artist, string name, string category, string metadataURI, uint64 registeredAt, bool active))",
+          ],
+          read
+        );
+        const addresses = (await registry.collectionsByArtist(account)) as string[];
+        const rows = await Promise.all(
+          addresses.map(async (address) => {
+            const registered = await registry.get(address).catch(() => null);
+            return { address, name: registered ? String(registered[2] || address) : address };
+          })
+        );
+        if (live) setOwnCollections(rows);
+      } catch {
+        if (live) setOwnCollections([]);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [account, config]);
 
   useEffect(() => {
     const { provider, contract, onBase } = readContext;
@@ -282,6 +317,27 @@ export default function MintPage() {
               <p className="text-sm text-body">Sold out. Secondary listings live on OpenSea and Rarible.</p>
             ) : (
               <>
+                {ownCollections.length ? (
+                  <label className="mb-4 block">
+                    <span className="text-xs text-body">Collection</span>
+                    <select
+                      value={contract}
+                      onChange={(event) => setSelectedContract(event.target.value)}
+                      aria-label="Collection to create the item in"
+                      className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2.5 text-sm text-paper"
+                    >
+                      {ownCollections.map((row) => (
+                        <option key={row.address} value={row.address}>{row.name}</option>
+                      ))}
+                      {!ownCollections.some((row) => row.address.toLowerCase() === contract.toLowerCase()) ? (
+                        <option value={contract}>{short(contract)} (selected)</option>
+                      ) : null}
+                    </select>
+                    <span className="mt-1.5 block text-[11px] text-faint">
+                      Your registered collections. Manage them in <Link href="/studio" className="link-underline text-body">Creator Studio</Link>.
+                    </span>
+                  </label>
+                ) : null}
                 <ArtworkUploader onUploaded={setUri} />
                 <label className="mt-5 block">
                   <span className="text-xs text-body">Metadata JSON URI <span className="text-faint">(or paste an existing public URI)</span></span>

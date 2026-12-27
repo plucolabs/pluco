@@ -151,6 +151,20 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
   }
   const chainItems = [...groups.values()].flatMap((group) => withRarity(group));
 
+  // Minted supply per registered collection, so items/listed-% stats are real.
+  const mintedByKey = new Map<string, number | null>();
+  await Promise.all(
+    registry.map(async (collection) => {
+      try {
+        const token = new Contract(collection.address, ["function totalMinted() view returns (uint256)", "function totalSupply() view returns (uint256)"], getProvider());
+        const value = BigInt(await token.totalMinted().catch(() => token.totalSupply()));
+        mintedByKey.set(collection.address.toLowerCase(), value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null);
+      } catch {
+        mintedByKey.set(collection.address.toLowerCase(), null);
+      }
+    })
+  );
+
   const chainCollections: CollectionSummary[] = registry.map((collection) => {
     const key = collection.address.toLowerCase();
     const owned = chainItems.filter((item) => item.collectionKey === key);
@@ -163,7 +177,7 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       collection.artist,
       "Registered on Base through the PLUCO registry.",
       "chain",
-      null
+      mintedByKey.get(key) ?? null
     );
   });
 

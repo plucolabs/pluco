@@ -8,13 +8,24 @@ import { useCatalog } from "@/lib/market/use-catalog";
 import { useWallet } from "@/components/account/wallet-provider";
 import { ItemGrid } from "@/components/market/item-card";
 import { ActivityTable } from "@/components/market/activity-table";
-import { shortAddress } from "@/lib/market/format";
+import { compact, formatEth, shortAddress } from "@/lib/market/format";
 import { isAddress } from "@/lib/chain-config";
 import type { ActivityEvent, MarketItem } from "@/lib/market/types";
 import { readMarketActivity } from "@/lib/market/activity";
 import { readOwnedItems, type OwnedItemsResult } from "@/lib/market/owned";
 
-type Tab = "collected" | "listed" | "activity";
+type Tab = "collected" | "listed" | "created" | "activity";
+
+type Shelf = {
+  key: string;
+  name: string;
+  address: string | null;
+  cover: string | null;
+  count: number;
+  floorEth: number | null;
+  listedCount: number;
+  itemCount: number | null;
+};
 
 export function ProfileView() {
   const params = useSearchParams();
@@ -31,6 +42,42 @@ export function ProfileView() {
 
   const listed = useMemo(
     () => catalog ? catalog.items.filter((item) => item.seller?.toLowerCase() === address) : [],
+    [catalog, address]
+  );
+
+  const shelves = useMemo<Shelf[]>(() => {
+    const byKey = new Map<string, Shelf>();
+    const add = (item: MarketItem, owned: boolean) => {
+      const shelf = byKey.get(item.collectionKey) ?? {
+        key: item.collectionKey,
+        name: item.collectionName,
+        address: item.collectionKey,
+        cover: null,
+        count: 0,
+        floorEth: null,
+        listedCount: 0,
+        itemCount: null,
+      };
+      if (owned) shelf.count += 1;
+      if (!shelf.cover && item.image) shelf.cover = item.image;
+      byKey.set(item.collectionKey, shelf);
+    };
+    for (const item of owned?.items ?? []) add(item, true);
+    for (const item of listed) add(item, false);
+    for (const shelf of byKey.values()) {
+      const summary = catalog?.collections.find((row) => row.key === shelf.key);
+      if (summary) {
+        shelf.floorEth = summary.floorEth;
+        shelf.listedCount = summary.listedCount;
+        shelf.itemCount = summary.itemCount;
+        shelf.name = summary.name;
+      }
+    }
+    return [...byKey.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [owned, listed, catalog]);
+
+  const created = useMemo(
+    () => (catalog?.collections ?? []).filter((row) => row.artist?.toLowerCase() === address),
     [catalog, address]
   );
 
@@ -111,10 +158,11 @@ export function ProfileView() {
             {ownProfile ? <Link href="/connect" className="btn-secondary text-[11.5px]">Wallet settings</Link> : null}
           </div>
         </div>
-        <div className="relative mt-7 grid grid-cols-3 gap-2 sm:gap-3">
+        <div className="relative mt-7 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
           {[
             { label: "Collected", value: ownedLoading ? "—" : String(collected.length) },
             { label: "Listed", value: catalogLoading ? "—" : String(listed.length) },
+            { label: "Created", value: catalogLoading ? "—" : String(created.length) },
             { label: "Activity", value: String(events.length) },
           ].map((stat) => (
             <div key={stat.label} className="rounded-xl border border-line bg-surface/80 px-3 py-3 sm:px-4">
@@ -131,6 +179,7 @@ export function ProfileView() {
             {([
               ["collected", "Collected", Grid2X2],
               ["listed", "Listed", ListFilter],
+              ["created", "Created", Grid2X2],
               ["activity", "Activity", Activity],
             ] as const).map(([value, label, Icon]) => (
               <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => setTab(value)}
@@ -147,7 +196,73 @@ export function ProfileView() {
             {activityError ? <p className="mb-3 text-xs text-mute">{activityError}</p> : null}
             <ActivityTable events={events} empty="No recent onchain marketplace events involve this address." />
           </div>
+        ) : tab === "created" ? (
+          <div className="mt-4">
+            {catalogLoading ? (
+              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} className="animate-spin" /> Reading created collections from Base…</div>
+            ) : created.length ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {created.map((row) => {
+                  const cover = (catalog?.items ?? []).find((i) => i.collectionKey === row.key && i.image)?.image ?? null;
+                  return (
+                    <Link key={row.key} href={"/collections/" + (row.address ?? row.key) + "/"} className="lift group flex items-center gap-4 rounded-2xl border border-line bg-surface p-4 focus-ring">
+                      <span className="size-14 shrink-0 overflow-hidden rounded-xl border border-line bg-surface-2">
+                        {cover ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                        ) : (
+                          <span className="grid size-full place-items-center text-[18px] font-semibold uppercase text-paper">{row.name.slice(0, 1)}</span>
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[15px] font-semibold text-paper">{row.name}</span>
+                        <span className="num mt-0.5 block text-[12px] text-mute">
+                          {row.category} · {row.itemCount === null ? "—" : compact(row.itemCount)} items · {compact(row.listedCount)} listed
+                          {row.floorEth !== null ? " · floor " + formatEth(row.floorEth) + " ETH" : ""}
+                        </span>
+                      </span>
+                      <ArrowUpRight size={15} className="shrink-0 text-faint group-hover:text-paper" />
+                    </Link>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-line bg-surface px-5 py-12 text-center">
+                <p className="text-[14px] font-medium">No collections created by this address</p>
+                <p className="mt-2 text-[12px] text-mute">Collections registered on Base by this wallet appear here.</p>
+                {ownProfile ? <Link href="/studio" className="btn-secondary mt-5">Open Creator Studio</Link> : null}
+              </div>
+            )}
+          </div>
         ) : (
+          <>
+          {tab === "collected" && shelves.length ? (
+            <div className="mt-5">
+              <h2 className="text-[15px] font-semibold">Collections</h2>
+              <div className="scrollbar-hide -mx-1 mt-3 flex gap-3 overflow-x-auto px-1 pb-1">
+                {shelves.map((shelf) => (
+                  <Link key={shelf.key} href={"/collections/" + shelf.key + "/"} className="lift group w-[220px] shrink-0 overflow-hidden rounded-2xl border border-line bg-surface focus-ring">
+                    <span className="block aspect-[16/9] overflow-hidden bg-surface-2">
+                      {shelf.cover ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={shelf.cover} alt="" loading="lazy" decoding="async" className="size-full object-cover transition duration-500 group-hover:scale-[1.04]" />
+                      ) : (
+                        <span className="grid size-full place-items-center text-[24px] font-semibold uppercase text-paper">{shelf.name.slice(0, 1)}</span>
+                      )}
+                    </span>
+                    <span className="block p-3.5">
+                      <span className="block truncate text-[13.5px] font-semibold text-paper">{shelf.name}</span>
+                      <span className="num mt-0.5 block text-[12px] text-mute">
+                        {compact(shelf.count)} owned
+                        {shelf.floorEth !== null ? " · floor " + formatEth(shelf.floorEth) + " ETH" : ""}
+                        {" · "}{compact(shelf.listedCount)} listed
+                      </span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <div className="mt-4">
             {loadingItems ? (
               <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} className="animate-spin" /> Reading verified ownership from Base…</div>
@@ -164,6 +279,7 @@ export function ProfileView() {
             {tab === "collected" && owned?.unsupportedCollections ? <p className="mt-2 text-[11px] leading-5 text-mute">{owned.unsupportedCollections} registered collection(s) do not expose a supported minted-supply counter and could not be enumerated.</p> : null}
             {ownedError ? <p role="alert" className="mt-3 text-[11px] text-gold">{ownedError}</p> : null}
           </div>
+          </>
         )}
       </section>
     </div>

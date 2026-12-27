@@ -33,6 +33,7 @@ const TOKEN_ABI = [
   "function totalSupply() view returns (uint256)",
   "function totalMinted() view returns (uint256)",
   "function maxSupply() view returns (uint256)",
+  "function MAX_SUPPLY() view returns (uint256)",
   "function mintPrice() view returns (uint256)",
   "function saleOpen() view returns (bool)",
   "function tokenURI(uint256 tokenId) view returns (string)",
@@ -164,8 +165,10 @@ export async function readCollectionDetail(address: string): Promise<ReadResult<
   const token = new Contract(address, TOKEN_ABI, getProvider());
   const [symbol, minted, maxSupply, mintPrice, saleOpen, royalty] = await Promise.all([
     token.symbol().catch(() => ""),
-    token.totalMinted().catch(() => null),
-    token.maxSupply().catch(() => null),
+    // PLUCOCollection reports totalSupply/MAX_SUPPLY; Originals reports
+    // totalMinted/maxSupply. Accept either, never invent a number.
+    token.totalMinted().catch(() => token.totalSupply().catch(() => null)),
+    token.maxSupply().catch(() => token.MAX_SUPPLY().catch(() => null)),
     token.mintPrice().catch(() => null),
     token.saleOpen().catch(() => null),
     token.royaltyInfo(0, BigInt(10_000)).catch(() => null),
