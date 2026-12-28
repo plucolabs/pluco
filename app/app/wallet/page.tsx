@@ -14,7 +14,7 @@ import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth } from "@/lib/chain-config";
 import { baseProvider, readEthBalance, readToken } from "@/lib/wallet/assets";
-import { CURATED_TOKENS, NATIVE_ETH } from "@/lib/tokens";
+import { CURATED_TOKENS, NATIVE_ETH, tokenPagePath } from "@/lib/tokens";
 import { TokenIcon } from "@/components/ui/token-icon";
 import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
 import { LiveIndicator, LivePrice } from "@/components/market/live-price";
@@ -197,10 +197,10 @@ export default function AppWallet() {
               <ul className="mt-3 divide-y divide-line">
                 {CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH).map((token) => (
                   <li key={token.address} className="flex items-center justify-between gap-3 py-2.5">
-                    <span className="flex items-center gap-2.5 text-[13px] text-paper">
-                      <TokenIcon symbol={token.symbol} address={token.address} size={22} chain="base" />
+                    <Link href={tokenPagePath(token)} className="flex min-h-[44px] items-center gap-2.5 text-[13px] text-paper" aria-label={token.symbol + " price and data"}>
+                      <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
                       {token.symbol} <span className="text-[11px] text-mute">{token.name}</span>
-                    </span>
+                    </Link>
                     <span className="text-right">
                       <span className="num block text-[13px] text-body">{tokenBalances[token.address.toLowerCase()] ?? "…"} {token.symbol}</span>
                       <span className="num block text-[11px] text-mute">

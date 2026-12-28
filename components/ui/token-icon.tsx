@@ -16,16 +16,19 @@ const CHAIN_BADGE: Record<string, string> = { base: "/tokens/base.png" };
 export function TokenIcon({
   symbol,
   address,
-  size = 20,
+  size = 32,
   chain,
+  logoUrl,
 }: {
   symbol: string;
   address?: string;
   size?: number;
   chain?: keyof typeof CHAIN_BADGE;
+  /** Official logoURI from the verified token list, for discovered tokens. */
+  logoUrl?: string;
 }) {
   const key = ((address ?? symbol) || "").toLowerCase();
-  const url = LOGOS[key] ?? LOGOS[symbol.toLowerCase()] ?? null;
+  const url = LOGOS[key] ?? LOGOS[symbol.toLowerCase()] ?? (logoUrl && logoUrl.startsWith("https://") ? logoUrl : null);
   const [failed, setFailed] = useState(false);
 
   const mark = !url || failed ? (
@@ -53,13 +56,14 @@ export function TokenIcon({
   const badge = chain ? CHAIN_BADGE[chain] : null;
   if (!badge) return mark;
 
-  const badgeSize = Math.max(12, Math.round(size * 0.52));
+  // Tiny corner badge only — never covering the token logo itself.
+  const badgeSize = Math.max(10, Math.round(size * 0.34));
   return (
     <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
       {mark}
       <span
         className="absolute overflow-hidden rounded-full border border-ink bg-ink"
-        style={{ width: badgeSize, height: badgeSize, right: -2, bottom: -2 }}
+        style={{ width: badgeSize, height: badgeSize, right: -1, bottom: -1 }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={badge} alt="" aria-hidden="true" style={{ width: badgeSize, height: badgeSize }} />

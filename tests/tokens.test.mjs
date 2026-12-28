@@ -8,7 +8,8 @@ const entries = [...source.matchAll(/symbol: "([^"]+)", name: "([^"]+)", address
   .map((m) => ({ symbol: m[1], name: m[2], address: m[3] ?? "0x0000000000000000000000000000000000000000", decimals: Number(m[4]), icon: m[5] }));
 
 test("curated tokens: unique verified-format addresses and sane decimals", () => {
-  assert.ok(entries.length >= 14, "expected at least 14 curated tokens");
+  assert.ok(entries.length >= 50, "expected at least 50 curated tokens");
+  assert.equal(new Set(entries.map((t) => t.symbol.toLowerCase())).size, entries.length, "symbols/slugs must be unique");
   assert.equal(new Set(entries.map((t) => t.address.toLowerCase())).size, entries.length);
   for (const token of entries) {
     assert.match(token.address, /^0x[0-9a-fA-F]{40}$/);

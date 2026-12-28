@@ -41,6 +41,9 @@ export type TokenPrice = {
   marketCap?: number;
   fdv?: number;
   pairUrl?: string;
+  pairAddress?: string;
+  dexId?: string;
+  txns24h?: { buys: number; sells: number };
 };
 
 export type TokenPricesState = {
@@ -56,8 +59,15 @@ export type TokenPricesState = {
 const EMPTY: TokenPricesState = { prices: {}, updatedAt: 0, stale: false, loading: true };
 
 const ERC20_ADDRESSES = CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH).map((t) => t.address);
-export const DEXSCREENER_ENDPOINT =
-  "https://api.dexscreener.com/tokens/v1/base/" + ERC20_ADDRESSES.join(",");
+// DexScreener accepts at most 30 addresses per request; batch the
+// expanded curated list into parallel chunk requests.
+export const DEXSCREENER_ENDPOINTS: string[] = [];
+for (let i = 0; i < ERC20_ADDRESSES.length; i += 30) {
+  DEXSCREENER_ENDPOINTS.push(
+    "https://api.dexscreener.com/tokens/v1/base/" + ERC20_ADDRESSES.slice(i, i + 30).join(",")
+  );
+}
+export const DEXSCREENER_ENDPOINT = DEXSCREENER_ENDPOINTS[0];
 
 /** CoinGecko ids for gap-filling, keyed by lowercase address. USDbC has
  *  no CoinGecko market (verified 2026-12-27) and is intentionally absent. */
@@ -99,7 +109,8 @@ export function parseDexScreenerPrices(json: unknown): Record<string, TokenPrice
   if (!Array.isArray(json)) return out;
   const wanted = new Set(ERC20_ADDRESSES.map((a) => a.toLowerCase()));
   type Candidate = { price: number; change: number | null; liquidity: number; direct: boolean;
-    volume24h?: number; marketCap?: number; fdv?: number; pairUrl?: string };
+    volume24h?: number; marketCap?: number; fdv?: number; pairUrl?: string;
+    pairAddress?: string; dexId?: string; txns24h?: { buys: number; sells: number } };
   const best = new Map<string, Candidate>();
   for (const raw of json) {
     if (!raw || typeof raw !== "object") continue;
@@ -126,6 +137,10 @@ export function parseDexScreenerPrices(json: unknown): Record<string, TokenPrice
       marketCap: positive(pair.marketCap) ?? undefined,
       fdv: positive(pair.fdv) ?? undefined,
       pairUrl: typeof pair.url === "string" && pair.url.startsWith("https://dexscreener.com/") ? pair.url : undefined,
+      pairAddress: typeof pair.pairAddress === "string" && /^0x[a-fA-F0-9]{40}$/.test(pair.pairAddress) ? pair.pairAddress : undefined,
+      dexId: typeof pair.dexId === "string" ? pair.dexId : undefined,
+      txns24h: (() => { const h24 = (pair.txns as Record<string, unknown> | undefined)?.h24 as Record<string, unknown> | undefined;
+        return h24 && typeof h24.buys === "number" && typeof h24.sells === "number" ? { buys: h24.buys, sells: h24.sells } : undefined; })(),
     });
     const priceNative = positive(pair.priceNative);
     if (priceNative !== null) {
@@ -135,7 +150,8 @@ export function parseDexScreenerPrices(json: unknown): Record<string, TokenPrice
   for (const [address, candidate] of best) {
     out[address] = { priceUsd: candidate.price, change24h: candidate.change, source: "dexscreener",
       liquidityUsd: candidate.liquidity || undefined, volume24h: candidate.volume24h,
-      marketCap: candidate.marketCap, fdv: candidate.fdv, pairUrl: candidate.pairUrl };
+      marketCap: candidate.marketCap, fdv: candidate.fdv, pairUrl: candidate.pairUrl,
+      pairAddress: candidate.pairAddress, dexId: candidate.dexId, txns24h: candidate.txns24h };
   }
   const weth = out["0x4200000000000000000000000000000000000006"];
   if (weth) out[NATIVE_ETH] = { ...weth };
@@ -187,6 +203,7 @@ export function mergePrices(
 /** True when any curated token lacks a price or a 24h change. */
 export function hasPriceGaps(prices: Record<string, TokenPrice>): boolean {
   return CURATED_TOKENS.some((token) => {
+    if (!COINGECKO_ID_BY_ADDRESS[token.address.toLowerCase()]) return false;
     const row = prices[token.address.toLowerCase()];
     return !row || row.change24h === null;
   });
@@ -253,7 +270,8 @@ async function fetchJson(url: string): Promise<unknown> {
 
 async function poll(): Promise<void> {
   try {
-    const primary = parseDexScreenerPrices(await fetchJson(DEXSCREENER_ENDPOINT));
+    const batches = await Promise.all(DEXSCREENER_ENDPOINTS.map((url) => fetchJson(url)));
+    const primary = parseDexScreenerPrices(batches.flatMap((b) => (Array.isArray(b) ? b : [])));
     if (!Object.keys(primary).length) throw new Error("DexScreener returned no curated prices");
     let prices = primary;
     if (hasPriceGaps(prices) && Date.now() - lastCoinGeckoAt >= COINGECKO_MIN_INTERVAL_MS) {

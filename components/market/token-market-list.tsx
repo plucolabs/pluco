@@ -11,7 +11,8 @@
 import { useEffect, useState } from "react";
 import { ChartColumn, ChevronDown, Coins, Landmark, Loader2, ScrollText, TriangleAlert } from "lucide-react";
 import { TokenIcon } from "@/components/ui/token-icon";
-import { CURATED_TOKENS } from "@/lib/tokens";
+import Link from "next/link";
+import { CURATED_TOKENS, tokenBySlug, tokenPagePath } from "@/lib/tokens";
 import { COINGECKO_ID_BY_ADDRESS, priceFor, useTokenPrices } from "@/lib/token-prices";
 import { Change24h, LiveIndicator, LivePrice } from "@/components/market/live-price";
 
@@ -97,14 +98,15 @@ export function TokenMarketList() {
           const live = priceFor(priceFeed, token.address);
           return (
             <li key={token.symbol}>
+              <div className="flex w-full items-center gap-3 py-2.5">
               <button
                 type="button"
                 aria-expanded={open}
                 aria-label={`${token.name} (${token.symbol}) market details`}
                 onClick={() => setSelected(open ? null : token.symbol)}
-                className="flex w-full items-center gap-3 py-2.5 text-left"
+                className="flex min-w-0 flex-1 items-center gap-3 text-left"
               >
-                <TokenIcon symbol={token.symbol} address={token.address} size={26} chain="base" />
+                <TokenIcon symbol={token.symbol} address={token.address} size={40} chain="base" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium text-paper">{token.name}</span>
                   <span className="num flex items-center gap-1 text-[11px] text-mute">
@@ -115,6 +117,14 @@ export function TokenMarketList() {
                 <LivePrice price={live} className="shrink-0 text-[12.5px] text-body" />
                 <ChevronDown size={16} aria-hidden="true" className={"shrink-0 text-faint transition " + (open ? "rotate-180" : "")} />
               </button>
+              {tokenBySlug(token.symbol) ? (
+                <Link href={tokenPagePath(tokenBySlug(token.symbol)!)}
+                  aria-label={token.symbol + " price and data"}
+                  className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-full text-mute hover:text-paper">
+                  <ChartColumn size={16} aria-hidden="true" />
+                </Link>
+              ) : null}
+              </div>
               {open ? (
                 <div className="pb-3">
                   {path ? (

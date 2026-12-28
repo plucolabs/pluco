@@ -657,7 +657,7 @@ export function WalletPanel() {
         <p className="eyebrow">Balances</p>
         {showEth ? (
           <p className="num mt-2 flex items-center gap-1.5 text-[12.5px] text-mute">
-            <TokenIcon symbol="ETH" size={16} /> {eth} ETH · ETH $
+            <TokenIcon symbol="ETH" size={20} /> {eth} ETH · ETH $
             {ethUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}
           </p>
         ) : null}
@@ -666,7 +666,7 @@ export function WalletPanel() {
             {shownTokens.map((token) => (
               <li key={token.address} className="flex items-center justify-between gap-2 text-[13px] text-paper">
                 <span className="flex min-w-0 items-center gap-2">
-                  <TokenIcon symbol={token.symbol} address={token.address} size={28} chain="base" />
+                  <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
                   <span className="truncate">{token.name}</span>
                   <span className="text-mute">({token.symbol})</span>
                 </span>

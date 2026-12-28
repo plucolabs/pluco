@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { readAllRegistry } from "@/lib/onchain";
 import { SITE_ORIGIN, guardedRead } from "@/lib/seo";
+import { CURATED_TOKENS, tokenPagePath } from "@/lib/tokens";
 
 // Not force-static: registered collection pages come from the onchain
 // registry at request time. Revalidation keeps that to one registry read
@@ -46,6 +47,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     url: path === "/" ? `${base}/` : `${base}${path}/`,
     priority,
   }));
+
+  // Curated token data pages (live price/chart/swap per token).
+  for (const token of CURATED_TOKENS) {
+    entries.push({ url: `${base}${tokenPagePath(token)}`, priority: 0.6 });
+  }
 
   // Registered collection pages, read from the registry and time-boxed.
   // Any failure (timeout, RPC error, registry unconfigured) falls back to

@@ -1,7 +1,7 @@
 /**
  * Curated Base token list for trading and portfolio balances.
  *
- * Every address/decimals pair was verified two ways on 2026-12-27:
+ * Every address/decimals pair was verified two ways on 2026-12-27 (majors added same day):
  * LI.FI's verified token list for chain 8453, and an onchain
  * symbol()/decimals() read on Base mainnet. Do not add a token here
  * without both checks — a wrong address trades a fake token.
@@ -38,6 +38,42 @@ export const CURATED_TOKENS: CuratedToken[] = [
   { symbol: "GHO", name: "Gho Token", address: "0x6Bb7a212910682DCFdbd5BCBb3e28FB4E8da10Ee", decimals: 18, icon: "/tokens/gho.png", kind: "stablecoin" },
   { symbol: "cbBTC", name: "Coinbase Wrapped BTC", address: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", decimals: 8, icon: "/tokens/cbbtc.webp", kind: "major" },
   { symbol: "AERO", name: "Aerodrome Finance", address: "0x940181a94A35A4569E4529A3CDfB74e38FD98631", decimals: 18, icon: "/tokens/aero.png", kind: "major" },
+  { symbol: "VIRTUAL", name: "Virtuals Protocol", address: "0x0b3e328455c4059EEb9e3f84b5543F74E24e7E1b", decimals: 18, icon: "/tokens/virtual.png", kind: "major" },
+  { symbol: "DEGEN", name: "Degen", address: "0x4ed4E862860beD51a9570b96d89aF5E1B0Efefed", decimals: 18, icon: "/tokens/degen.png", kind: "major" },
+  { symbol: "BRETT", name: "Brett", address: "0x532f27101965dd16442E59d40670FaF5eBB142E4", decimals: 18, icon: "/tokens/brett.png", kind: "major" },
+  { symbol: "MORPHO", name: "Morpho", address: "0xBAa5CC21fd487B8Fcc2F632f3F4E8D37262a0842", decimals: 18, icon: "/tokens/morpho.png", kind: "major" },
+  { symbol: "AAVE", name: "Aave", address: "0x63706e401c06ac8513145b7687A14804d17f814b", decimals: 18, icon: "/tokens/aave.png", kind: "major" },
+  { symbol: "LINK", name: "ChainLink Token", address: "0x88Fb150BDc53A65fe94Dea0c9BA0a6dAf8C6e196", decimals: 18, icon: "/tokens/link.png", kind: "major" },
+  { symbol: "UNI", name: "Uniswap", address: "0xc3De830EA07524a0761646a6a4e4be0e114a3C83", decimals: 18, icon: "/tokens/uni.png", kind: "major" },
+  { symbol: "COMP", name: "Compound", address: "0x9e1028F5F1D5eDE59748FFceE5532509976840E0", decimals: 18, icon: "/tokens/comp.png", kind: "major" },
+  { symbol: "CRV", name: "Curve DAO", address: "0x8Ee73c484A26e0A5df2Ee2a4960B789967dd0415", decimals: 18, icon: "/tokens/crv.png", kind: "major" },
+  { symbol: "ENA", name: "ENA", address: "0x58538e6A46E07434d7E7375Bc268D3cb839C0133", decimals: 18, icon: "/tokens/ena.png", kind: "major" },
+  { symbol: "PENDLE", name: "Pendle", address: "0xA99F6e6785Da0F5d6fB42495Fe424BCE029Eeb3E", decimals: 18, icon: "/tokens/pendle.png", kind: "major" },
+  { symbol: "WELL", name: "Moonwell", address: "0xA88594D404727625A9437C3f886C7643872296AE", decimals: 18, icon: "/tokens/well.png", kind: "major" },
+  { symbol: "SEAM", name: "Seamless", address: "0x1C7a460413dD4e964f96D8dFC56E7223cE88CD85", decimals: 18, icon: "/tokens/seam.png", kind: "major" },
+  { symbol: "WBTC", name: "Wrapped BTC", address: "0x0555E30da8f98308EdB960aa94C0Db47230d2B9c", decimals: 8, icon: "/tokens/wbtc.png", kind: "major" },
+  { symbol: "SOL", name: "Base Bridged SOL (Base)", address: "0x311935Cd80B76769bF2ecC9D8Ab7635b2139cf82", decimals: 9, icon: "/tokens/sol.png", kind: "major" },
+  { symbol: "INJ", name: "Injective", address: "0xB783f2D2e031a7C4aA48AedaC4c58bE85BfA04d3", decimals: 18, icon: "/tokens/inj.png", kind: "major" },
+  { symbol: "ICP", name: "Internet Computer", address: "0x00f3C42833C3170159af4E92dbb451Fb3F708917", decimals: 8, icon: "/tokens/icp.png", kind: "major" },
+  { symbol: "CHZ", name: "Chiliz", address: "0x70c8392DE9b39a1E48d12A70Af6FF4Be25D6D0A2", decimals: 18, icon: "/tokens/chz.png", kind: "major" },
+  { symbol: "CAKE", name: "PancakeSwap", address: "0x3055913c90Fcc1A6CE9a358911721eEb942013A1", decimals: 18, icon: "/tokens/cake.png", kind: "major" },
+  { symbol: "CLANKER", name: "tokenbot", address: "0x1bc0c42215582d5A085795f4baDbaC3ff36d1Bcb", decimals: 18, icon: "/tokens/clanker.png", kind: "major" },
+  { symbol: "ZORA", name: "Zora", address: "0x1111111111166b7FE7bd91427724B487980aFc69", decimals: 18, icon: "/tokens/zora.png", kind: "major" },
+  { symbol: "KAITO", name: "Kaito", address: "0x98d0baa52b2D063E780DE12F615f963Fe8537553", decimals: 18, icon: "/tokens/kaito.png", kind: "major" },
+  { symbol: "KEYCAT", name: "Keyboard Cat (Base)", address: "0x9a26F5433671751C3276a065f57e5a02D2817973", decimals: 18, icon: "/tokens/keycat.png", kind: "major" },
+  { symbol: "HIGHER", name: "higher", address: "0x0578d8A44db98B23BF096A382e016e29a5Ce0ffe", decimals: 18, icon: "/tokens/higher.png", kind: "major" },
+  { symbol: "AIXBT", name: "aixbt by Virtuals", address: "0x4F9Fd6Be4a90f2620860d680c0d4d5Fb53d1A825", decimals: 18, icon: "/tokens/aixbt.png", kind: "major" },
+  { symbol: "VVV", name: "Venice Token", address: "0xacfE6019Ed1A7Dc6f7B508C02d1b04ec88cC21bf", decimals: 18, icon: "/tokens/vvv.png", kind: "major" },
+  { symbol: "FAI", name: "Freysa AI", address: "0xb33Ff54b9F7242EF1593d2C9Bcd8f9df46c77935", decimals: 18, icon: "/tokens/fai.png", kind: "major" },
+  { symbol: "LUNA", name: "Luna by Virtuals", address: "0x55cD6469F597452B5A7536e2CD98fDE4c1247ee4", decimals: 18, icon: "/tokens/luna.png", kind: "major" },
+  { symbol: "cbXRP", name: "Coinbase Wrapped XRP", address: "0xcb585250f852C6c6bf90434AB21A00f02833a4af", decimals: 6, icon: "/tokens/cbxrp.png", kind: "major" },
+  { symbol: "cbADA", name: "Coinbase Wrapped ADA", address: "0xcbADA732173e39521CDBE8bf59a6Dc85A9fc7b8c", decimals: 6, icon: "/tokens/cbada.png", kind: "major" },
+  { symbol: "cbLTC", name: "Coinbase Wrapped LTC", address: "0xcb17C9Db87B595717C857a08468793f5bAb6445F", decimals: 8, icon: "/tokens/cbltc.png", kind: "major" },
+  { symbol: "W", name: "Wormhole Token", address: "0xB0fFa8000886e57F86dd5264b9582b2Ad87b2b91", decimals: 18, icon: "/tokens/w.png", kind: "major" },
+  { symbol: "sUSDe", name: "sUSDe", address: "0x211Cc4DD073734dA055fbF44a2b4667d5E5fE5d2", decimals: 18, icon: "/tokens/susde.png", kind: "stablecoin" },
+  { symbol: "USDe", name: "USDe", address: "0x5d3a1Ff2b6BAb83b63cd9AD0787074081a52ef34", decimals: 18, icon: "/tokens/usde.png", kind: "stablecoin" },
+  { symbol: "LUSD", name: "Liquity USD", address: "0x368181499736d0c0CC614DBB145E2EC1AC86b8c6", decimals: 18, icon: "/tokens/lusd.png", kind: "stablecoin" },
+  { symbol: "BOLD", name: "BOLD Stablecoin", address: "0x03569CC076654F82679C4BA2124D64774781B01D", decimals: 18, icon: "/tokens/bold.png", kind: "stablecoin" },
 ];
 
 export const TOKEN_ICON_BY_ADDRESS: Record<string, string> = Object.fromEntries(
@@ -47,3 +83,14 @@ export const TOKEN_ICON_BY_ADDRESS: Record<string, string> = Object.fromEntries(
 export const TOKEN_ICON_BY_SYMBOL: Record<string, string> = Object.fromEntries(
   CURATED_TOKENS.map((token) => [token.symbol.toLowerCase(), token.icon])
 );
+
+/** Data-page slug for a curated token, e.g. /trade/virtual/ */
+export function tokenSlug(token: CuratedToken): string {
+  return token.symbol.toLowerCase();
+}
+export function tokenBySlug(slug: string): CuratedToken | undefined {
+  return CURATED_TOKENS.find((t) => tokenSlug(t) === slug.toLowerCase());
+}
+export function tokenPagePath(token: CuratedToken): string {
+  return "/trade/" + tokenSlug(token) + "/";
+}
