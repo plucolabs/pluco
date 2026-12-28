@@ -5,68 +5,93 @@
   </picture>
 </p>
 
-Digital art marketplace on Base. Creators launch collections and mint artwork; collectors connect a wallet and buy or sell.
+# PLUCO
+
+PLUCO is a curated digital ownership and provenance protocol for digital art on Base.
+
+![Base](https://img.shields.io/badge/Base-mainnet-0052FF) ![Stack](https://img.shields.io/badge/Next.js%20%2B%20TypeScript-app-black) ![Contracts](https://img.shields.io/badge/Solidity%20%2B%20Foundry-contracts-363636) ![Deploy](https://img.shields.io/badge/Cloudflare-Workers-F38020) ![License](https://img.shields.io/badge/license-MIT-blue)
+
+Creators launch collections of up to 100,000 pieces and mint art. Wallet-connected collectors buy and sell; creators earn royalties on resales. Transactions are onchain, with fees and registry rules disclosed up front.
+
+## Screenshots
+
+![PLUCO homepage hero with the empty-market card](docs/screenshots/homepage.png)
+
+*Homepage hero and empty-market card. There is no active artwork yet.*
+
+![Creator Studio / Launch sign-in gate](docs/screenshots/creator-signin.png)
+
+*Creator Studio / Launch sign-in gate.*
+
+## Live demo
 
 [pluco.vectolith.workers.dev](https://pluco.vectolith.workers.dev)
 
+## Features
+
+- Launch collections of up to 100,000 pieces and mint digital art.
+- Wallet-connected collectors can buy and sell.
+- Creators earn onchain royalties on resales; fees and registry rules are disclosed up front.
+
+## Technology
+
+Next.js App Router · TypeScript · Solidity · Foundry · Supabase · Privy · Cloudflare Workers via OpenNext
+
+## Quick start
+
+Install the root project dependencies, compile the contracts from their own package, then run the contract tests:
+
+```bash
+npm install
+cd contracts
+npm install
+npm run compile
+cd ..
+npm test
+```
+
+For verbose Foundry output with a gas report:
+
+```bash
+cd contracts
+forge test -vvv --gas-report
+```
+
+CI runs `forge test -vvv`. The app reads `NEXT_PUBLIC_BASE_PATH`; consult the application configuration for any other required runtime configuration.
+
+Foundry configuration is in `contracts/foundry.toml`: Solidity 0.8.26, Cancun EVM, optimizer enabled for 200 runs, and fuzzing set to 256 runs.
+
 ## Project layout
 
-- `app/`: Next.js App Router pages, one folder per route (server-rendered; deployed to Cloudflare Workers via OpenNext).
-- `components/layout/`: navbar, footer, logo, page hero, mobile bottom nav.
-- `components/marketing/`: landing page sections (hero, marquee, creator pitch, showcase, live listings, protocol stats).
-- `components/market/`: explore, item, collection, activity, profile and rankings views.
-- `components/account/`: wallet provider, Privy bridge, WalletConnect modal, wallet button/hub/panel, legacy device wallet setup and account gate.
-- `components/ui/`: shared primitives (button, token icon, charts, uploader, reveal/motion, brand icons, circuitry).
-- `components/creator/`: creator studio, claim form and claim history.
-- `lib/`: chain config, Supabase, RPC, market data and wallet helpers.
-- `public/`: static brand, artwork, token and config assets.
-- `contracts/`: Solidity sources, Foundry tests and deploy scripts.
-- `supabase/`: SQL migrations and the manual storage setup script.
-- `auth/`: account identity notes, plus an optional self-hosted Keycloak scaffold (not used by the deployed site).
-- `scripts/`: operator scripts (marketplace event indexer; see `.env.example` for its variables).
-- `.github/workflows/`: CI — build, contract CI, Solidity tests and dependency-lockfile refresh.
-- `tests/`: Node test suite for the shared libraries.
-- `docs/`: engineering and hosting documentation.
+- `app/`: Next.js App Router pages, one folder per route.
+- `auth/`: authentication.
+- `components/`: reusable UI components.
+- `contracts/`: Solidity contracts and Foundry project.
+- `docs/`: documentation and screenshots.
+- `lib/`: shared application logic and utilities, including chain configuration.
+- `public/`: static assets.
+- `scripts/`: project scripts.
+- `supabase/`: Supabase project files.
+- `tests/`: tests.
 
-## Accounts & wallets
+## Fees and royalties
 
-Sign in with email, Google or a passkey through Privy and PLUCO creates a
-self-custodial embedded wallet for you — no seed phrase to manage, and PLUCO
-never holds its keys. Prefer your own wallet? Connect Coinbase Wallet,
-MetaMask or WalletConnect instead. A legacy device wallet from earlier
-PLUCO can still be unlocked or restored from its seed phrase to recover
-funds. PLUCO email/password accounts (Supabase Auth) are separate from
-wallets. Details and custody/recovery honesty:
-[docs/accounts-and-wallets.md](docs/accounts-and-wallets.md).
+Applicable fees and registry rules are disclosed before a transaction. Creators earn royalties on resales, handled onchain. Review the collection and transaction details before confirming; this README does not specify fee or royalty amounts.
 
-## Contracts (Base mainnet)
+## Contracts & trust
 
-| Contract | Address |
-| --- | --- |
-| Collection registry | `0x9218b355bb2e69a0f53e072c697e74e1ad63f9ff` |
-| Originals collection | `0x1f49c091da217f73493a5b517f490865dbabe15d` |
-| Marketplace | `0x0bbdc74bd7144a32f29196753fd7727995df8e3c` |
+The contracts are deployed on Base mainnet (chain ID `8453`). Verify these addresses on [Basescan](https://basescan.org):
 
-## Docs
+- **Registry:** [`0x9218b355bb2e69a0f53e072c697e74e1ad63f9ff`](https://basescan.org/address/0x9218b355bb2e69a0f53e072c697e74e1ad63f9ff)
+- **Originals:** [`0x1f49c091da217f73493a5b517f490865dbabe15d`](https://basescan.org/address/0x1f49c091da217f73493a5b517f490865dbabe15d)
+- **Marketplace:** [`0x0bbdc74bd7144a32f29196753fd7727995df8e3c`](https://basescan.org/address/0x0bbdc74bd7144a32f29196753fd7727995df8e3c)
 
-- [Development](docs/development.md)
-- [Hosting](docs/hosting.md)
-- [Accounts and wallets](docs/accounts-and-wallets.md)
-- [Fees](docs/fees.md)
-- [Artwork storage](docs/artwork-storage.md)
-- [Market data](docs/market-data.md)
-- [Base token exchange](docs/base-token-exchange.md)
-- [Collections](docs/collections.md)
-- [Collection metadata](docs/collection-metadata.md)
-- [Creator attestation model](docs/creator-attestation-model.md)
-- [Contract CI](docs/contracts-ci.md)
-- [Marketplace V2 security hardening](docs/marketplace-v2-security-hardening.md)
-- [Security review notes](docs/SECURITY_REVIEW_NOTES.md)
-- [Dependency and release remediation](docs/REMEDIATION.md)
-- [Auth identity](auth/README.md)
-- [Contracts](contracts/README.md)
-- [Security policy](SECURITY.md)
+Before signing, buyers can compare the relevant contract address with this list and inspect it on Basescan, then review the transaction details in their wallet.
 
-Internal review notes (dated engineering/security reviews and test plans,
-not product documentation) live under `docs/engineering/` and
-`docs/security/` and are not indexed here.
+## Contributing
+
+Contributions are welcome; open an issue or pull request with the proposed change.
+
+## License
+
+[MIT](LICENSE) — Copyright (c) 2026 vectolith.
