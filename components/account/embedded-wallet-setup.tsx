@@ -21,7 +21,7 @@ import {
 
 type Step = "intro" | "backup" | "passphrase" | "restore" | "done" | "restored";
 
-const inputClass = "focus-ring rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper";
+const inputClass = "focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper";
 
 export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => void }) {
   const [step, setStep] = useState<Step>("intro");
@@ -143,10 +143,17 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
           <h2 className="mt-3 flex items-center gap-2 text-[20px]"><Wallet size={18} aria-hidden="true" /> Wallet on this device</h2>
           <p className="mt-2 break-all font-mono text-[13px] text-paper">{existing}</p>
           <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-body">
-            This is the wallet stored on this device. Unlock it above to see balances and send.
+            This is the wallet stored on this device. Unlock it in the panel above to see balances and send.
             Creating or restoring another wallet here would replace it.
           </p>
-          <div className="mt-5">
+          <div className="mt-5 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+              className="btn inline-flex items-center gap-1.5 text-[12px]"
+            >
+              <KeyRound size={13} aria-hidden="true" /> Scroll to unlock
+            </button>
             <button
               type="button"
               onClick={() => { setError(null); setReplacing(true); }}
@@ -222,7 +229,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
         {copyFailed ? (
           <p role="alert" className="mt-2 text-[12.5px] text-gold">Copy is unavailable in this browser. Write the words down instead.</p>
         ) : null}
-        <label className="mt-4 flex items-center gap-2 text-[12.5px] text-body">
+        <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 py-2 text-[12.5px] text-body">
           <input type="checkbox" checked={saved} onChange={(event) => setSaved(event.target.checked)} />
           I have written down my seed phrase
         </label>

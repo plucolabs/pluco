@@ -42,20 +42,24 @@ export function WalletHub() {
 
   async function openFunding() {
     // No hosted onramp: funding happens in the user's own wallet app or by
-    // sending ETH on Base to the connected address. Only offered once an
-    // account is connected — disconnected, WalletButtons above is the way in.
+    // sending ETH on Base to the connected address.
     if (!account) return;
-    await copyAddress();
-    setNotice("Address copied. Send ETH on Base to it, or use the Buy feature inside your wallet app. PLUCO does not sell crypto.");
+    const copied = await copyAddress();
+    if (copied) {
+      setNotice("Address copied. Send ETH on Base to it, or use the Buy feature inside your wallet app. PLUCO does not sell crypto.");
+    }
   }
 
-  async function copyAddress() {
-    if (!account) return;
+  async function copyAddress(): Promise<boolean> {
+    if (!account) return false;
     try {
+      if (!navigator.clipboard) throw new Error("clipboard unavailable");
       await navigator.clipboard.writeText(account);
       setNotice("Wallet address copied.");
+      return true;
     } catch {
-      setNotice("Copy is unavailable in this browser. Select the address to copy it manually.");
+      setNotice("Copy is unavailable in this browser. Select the address above to copy it manually, then send ETH on Base to it.");
+      return false;
     }
   }
 
@@ -86,10 +90,10 @@ export function WalletHub() {
             <p className="text-[11px] text-faint">Connected address</p>
             <p className="num mt-2 break-all text-[14px] text-paper">{account}</p>
             <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" onClick={() => void copyAddress()} className="btn-secondary h-9">
+              <button type="button" onClick={() => void copyAddress()} className="btn-secondary">
                 <Copy size={13} /> Copy address
               </button>
-              <a className="btn-secondary h-9" href={"https://basescan.org/address/" + account} target="_blank" rel="noreferrer">
+              <a className="btn-secondary" href={"https://basescan.org/address/" + account} target="_blank" rel="noreferrer">
                 <ExternalLink size={13} /> BaseScan
               </a>
             </div>
@@ -100,7 +104,7 @@ export function WalletHub() {
             <p className="num mt-2 break-all text-[25px] leading-tight text-paper">
               {refreshing && balance === null ? "…" : balance === null ? "— ETH" : balance + " ETH"}
             </p>
-            <button type="button" onClick={() => void refreshBalance()} disabled={refreshing} className="mt-3 inline-flex items-center gap-2 text-[12px] text-body hover:text-paper disabled:opacity-60">
+            <button type="button" onClick={() => void refreshBalance()} disabled={refreshing} className="mt-1 inline-flex min-h-11 items-center gap-2 text-[12px] text-body hover:text-paper disabled:opacity-60">
               <RefreshCw size={12} aria-hidden="true" className={refreshing ? "animate-spin" : undefined} /> Refresh
             </button>
             {balanceError && <p role="alert" className="mt-2 text-[11px] text-gold">{balanceError}</p>}

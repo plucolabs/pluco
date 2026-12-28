@@ -5,7 +5,7 @@ import { Heart, Trash2 } from "lucide-react";
 import { collectionAddressFromWatchId, useWatchlist } from "@/lib/watchlist";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { formatUsd, useEthUsd } from "@/lib/eth-price";
-import { formatEth } from "@/lib/market/format";
+import { formatEth, shortAddress } from "@/lib/market/format";
 import { ItemCard } from "./item-card";
 import { EmptyState } from "@/components/ui/market-icons";
 
@@ -49,7 +49,9 @@ export function WatchlistView() {
           ? "Reading watched items from Base…"
           : error && !catalog
             ? "Couldn't read the catalog right now, so prices are unknown — your watched list itself is intact below."
-            : `${ids.length} watched (${collectionIds.length} collections, ${itemIds.length} items) · ${resolved.length} items in the current catalog scan`}
+            : error && catalog
+              ? "Catalog refresh failed — showing the last read catalog; prices may be stale."
+              : `${ids.length} watched (${collectionIds.length} collections, ${itemIds.length} items) · ${resolved.length} items in the current catalog scan`}
       </p>
 
       {collectionIds.length > 0 ? (
@@ -92,20 +94,21 @@ export function WatchlistView() {
       ) : null}
 
       {resolved.length > 0 ? (
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="market-grid mt-6">
           {resolved.map((item) => {
             const floor = floorByCollection.get(item!.collectionKey.toLowerCase());
             const usd = formatUsd(item!.priceEth, rate);
             return (
               <div key={item!.id}>
                 <ItemCard item={item!} />
-                <p className="num mt-1.5 px-1 text-[11.5px] leading-5 text-faint">
+                <p className="num mt-1.5 min-h-[20px] px-1 text-[11.5px] leading-5 text-faint">
                   {item!.priceEth !== null && floor !== null && floor !== undefined
-                    ? item!.priceEth <= floor
-                      ? "At collection floor"
+                    ? item!.priceEth < floor
+                      ? "Below the scanned collection floor"
+                      : item!.priceEth === floor
+                        ? "At collection floor"
                       : `${formatEth(item!.priceEth - floor)} ETH above floor (${formatEth(floor)} ETH)`
                     : "Collection floor unknown"}
-                  {usd ? ` · ≈ ${usd}` : ""}
                 </p>
               </div>
             );
@@ -123,8 +126,8 @@ export function WatchlistView() {
           <ul className="mt-3 divide-y divide-line border border-line">
             {unresolved.map((id) => (
               <li key={id} className="flex items-center gap-3 px-4 py-2">
-                <Link href={"/items/" + encodeURIComponent(id) + "/"} className="focus-ring num min-w-0 flex-1 truncate text-[12.5px] text-body hover:text-paper">
-                  {id}
+                <Link href={"/items/" + encodeURIComponent(id) + "/"} className="focus-ring num flex min-h-11 min-w-0 flex-1 items-center truncate text-[12.5px] text-body hover:text-paper">
+                  {id.includes(":") ? shortAddress(id.split(":")[0]) + " · #" + id.split(":").slice(1).join(":") : id}
                 </Link>
                 <button
                   type="button"

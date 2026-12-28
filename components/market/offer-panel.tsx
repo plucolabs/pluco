@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BrowserProvider, Contract, formatEther, parseEther } from "ethers";
+import { formatEth } from "@/lib/market/format";
 import { Check, Clock, ExternalLink, HandCoins, History, Loader2, RefreshCw, TriangleAlert, Wallet, X } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
@@ -59,7 +60,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
 
   useEffect(() => {
     const sync = window.setTimeout(() => setClock(Date.now()), 0);
-    const timer = window.setInterval(() => setClock(Date.now()), 1_000);
+    const timer = window.setInterval(() => setClock(Date.now()), 30_000);
     return () => {
       window.clearTimeout(sync);
       window.clearInterval(timer);
@@ -233,7 +234,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         <div key={entry.address} className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2">
           <div>
             <p className="flex items-center gap-1.5 text-[10px] text-faint"><Wallet size={14} aria-hidden="true" />{entry.legacy ? "Previous marketplace balance" : "Marketplace balance"}</p>
-            <p className="num text-[13px] text-paper">{entry.balance === null ? "— unknown (read failed)" : formatEther(entry.balance) + " ETH"}</p>
+            <p className="num text-[13px] text-paper">{entry.balance === null ? "— unknown (read failed)" : formatEth(Number(formatEther(entry.balance))) + " ETH"}</p>
           </div>
           <button type="button" onClick={() => void act("withdraw", undefined, entry.address)}
             disabled={busy || entry.balance === null || entry.balance <= 0n} className="btn-secondary text-[11px] disabled:opacity-40">
@@ -255,7 +256,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       <p className="flex items-start gap-1.5"><TriangleAlert size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
         <span>Offers could not be refreshed from Base: {loadError}{rows.length ? " The offers below may be stale." : ""}</span>
       </p>
-      <button type="button" onClick={() => void refresh()} disabled={loading} className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-paper underline disabled:opacity-50">
+      <button type="button" onClick={() => void refresh()} disabled={loading} className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-[11px] text-paper disabled:opacity-50">
         <RefreshCw size={12} aria-hidden="true" className={loading ? "animate-spin" : ""} /> Retry
       </button>
     </div>
@@ -294,7 +295,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
     <section id="make-offer" className="mt-4 scroll-mt-24 rounded-2xl border border-line bg-surface p-4" aria-label="Onchain offers">
       <div className="flex items-center justify-between gap-3">
         <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.14em] text-faint"><HandCoins size={14} aria-hidden="true" />Onchain offers</p>
-        <button type="button" onClick={() => void refresh()} disabled={busy || loading} className="inline-flex items-center gap-1.5 text-[11px] text-mute underline disabled:opacity-50">
+        <button type="button" onClick={() => void refresh()} disabled={busy || loading} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-[11px] text-mute disabled:opacity-50">
           <RefreshCw size={14} aria-hidden="true" className={loading ? "animate-spin" : ""} />{loading ? "Refreshing…" : "Refresh"}
         </button>
       </div>
@@ -314,7 +315,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
             <div className="mt-3 flex gap-2">
               <input value={amount} disabled={busy} onChange={(event) => setAmount(event.target.value)} inputMode="decimal"
                 placeholder="Offer in ETH" aria-label="Offer amount in ETH"
-                className="min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper disabled:opacity-50" />
+                className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper disabled:opacity-50" />
               <button type="button" onClick={() => void act("make")} disabled={busy || !amount.trim()} className="btn-secondary text-[11px] disabled:opacity-40">
                 {busy ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <HandCoins size={14} aria-hidden="true" />}Make offer
               </button>
@@ -327,7 +328,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
               </p>
             ) : null}
             <p className="mt-2 text-[11px] leading-5 text-faint">
-              Your ETH is escrowed by the marketplace contract until {expiryDate.toLocaleDateString()} (7 days),
+              Your ETH is escrowed by the marketplace contract until {expiryDate.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} (7 days),
               unless the owner accepts sooner or you cancel. After expiry anyone can release the escrow back to
               your withdrawable balance. If accepted, the marketplace fee
               {feeBps !== null ? " (" + Number(feeBps) / 100 + "%)" : ""} and any EIP-2981 royalty come out of
@@ -345,28 +346,28 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
             <div key={row.id.toString()} className={"flex items-center justify-between gap-3 py-3 " + (expired ? "opacity-60" : "")}>
               <div className="min-w-0">
                 <p className="num text-[13px] text-paper">
-                  {formatEther(row.amount)} ETH
+                  {formatEth(Number(formatEther(row.amount)))} ETH
                   {expired ? <span className="ml-2 rounded-full border border-line px-1.5 py-0.5 text-[9.5px] uppercase tracking-wide text-gold">Expired</span> : null}
                 </p>
                 <p className="flex items-center gap-1 truncate font-mono text-[10px] text-faint">
                   <Wallet size={14} aria-hidden="true" className="shrink-0" />{row.bidder.slice(0, 6)}…{row.bidder.slice(-4)}
                   {" · "}<Clock size={14} aria-hidden="true" className="shrink-0" />
-                  {expired ? "expired " : "expires "}{new Date(Number(row.expiresAt) * 1000).toLocaleDateString()}
+                  {expired ? "expired " : "expires "}{new Date(Number(row.expiresAt) * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
                 </p>
               </div>
               {expired
-                ? <button type="button" onClick={() => void act("expire", row.id)} disabled={busy || !account} className="inline-flex items-center gap-1.5 text-[11px] underline disabled:opacity-50"><History size={14} aria-hidden="true" />Release expired escrow</button>
+                ? <button type="button" onClick={() => void act("expire", row.id)} disabled={busy || !account} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><History size={14} aria-hidden="true" />Release expired escrow</button>
                 : mine
-                  ? <button type="button" onClick={() => void act("cancel", row.id)} disabled={busy} className="inline-flex items-center gap-1.5 text-[11px] underline disabled:opacity-50"><X size={14} aria-hidden="true" />Cancel</button>
+                  ? <button type="button" onClick={() => void act("cancel", row.id)} disabled={busy} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><X size={14} aria-hidden="true" />Cancel</button>
                   : isOwner
-                    ? <button type="button" onClick={() => void act("accept", row.id)} disabled={busy} className="inline-flex items-center gap-1.5 text-[11px] underline disabled:opacity-50"><Check size={14} aria-hidden="true" />Accept</button>
+                    ? <button type="button" onClick={() => void act("accept", row.id)} disabled={busy} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><Check size={14} aria-hidden="true" />Accept</button>
                     : account
                       ? <span className="text-[10.5px] text-faint">Only the owner can accept</span>
                       : null}
             </div>
           );
         })}
-        <p className="py-2 text-[10.5px] leading-4 text-faint">{OFFER_SCAN_NOTE}</p>
+        {rows.length ? <p className="py-2 text-[10.5px] leading-4 text-faint">{OFFER_SCAN_NOTE}</p> : null}
         {!rows.length && !loading && !loadError ? (
           <p className="flex items-center gap-2 py-3 text-[12px] text-mute"><HandCoins size={14} aria-hidden="true" />No active onchain offers for this item.</p>
         ) : null}

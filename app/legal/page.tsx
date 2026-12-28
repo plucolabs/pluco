@@ -52,7 +52,7 @@ export default function LegalPage() {
         title="The fine print, plainly."
         body="PLUCO's terms, fee model and privacy practices, in plain language."
       />
-      <section className="wrap grid gap-16 py-16 lg:grid-cols-[0.6fr_1.4fr]">
+      <section className="wrap grid gap-10 py-12 sm:py-16 lg:grid-cols-[0.6fr_1.4fr] lg:gap-16">
         <div>
           <p className="eyebrow">Terms &amp; privacy</p>
           <p className="mt-4 max-w-[260px] text-[13px] leading-6 text-mute">
@@ -62,7 +62,7 @@ export default function LegalPage() {
             href="https://github.com/vectolith/pluco"
             target="_blank"
             rel="noreferrer"
-            className="focus-ring mt-6 inline-block text-[13px] text-paper underline decoration-white/30 underline-offset-4 hover:decoration-white/60"
+            className="focus-ring mt-4 inline-flex min-h-11 items-center break-all text-[13px] text-paper underline decoration-white/30 underline-offset-4 hover:decoration-white/60"
           >
             github.com/vectolith/pluco
           </a>
@@ -71,7 +71,7 @@ export default function LegalPage() {
           {sections.map((s, i) => (
             <div
               key={s.h}
-              className="grid grid-cols-[48px_1fr] gap-4 border-b border-line py-6"
+              className="grid grid-cols-[36px_1fr] gap-3 border-b border-line py-5 sm:grid-cols-[48px_1fr] sm:gap-4 sm:py-6"
             >
               <span className="num text-[11px] tracking-[.18em] text-faint">
                 {String(i + 1).padStart(2, "0")}

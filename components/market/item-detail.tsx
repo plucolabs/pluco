@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { BrowserProvider, Contract, Interface, formatEther } from "ethers";
-import { Activity, ArrowLeft, ArrowUpRight, ChartLine, Check, CheckCheck, ChevronRight, Compass, Copy, ExternalLink, Gem, Hash, Info, Landmark, Layers, Loader2, ScrollText, SearchX, Share2, Shapes, ShoppingBag, Tag, TriangleAlert, Users, Wallet } from "lucide-react";
+import { Activity, ArrowLeft, ArrowUpRight, Check, CheckCheck, ChevronRight, Compass, Copy, ExternalLink, Gem, Hash, Info, Landmark, Layers, Loader2, ScrollText, SearchX, Share2, Shapes, ShoppingBag, Tag, TriangleAlert, Users, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { loadItemById } from "@/lib/market/catalog";
@@ -25,6 +25,7 @@ import { ACTIVITY_WINDOW_LABEL, CATALOG_SCAN_NOTE } from "@/lib/market/collectio
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { ListingManager } from "@/components/market/listing-manager";
 import { OfferPanel } from "@/components/market/offer-panel";
+import { WalletButton } from "@/components/account/wallet-button";
 import { WatchButton } from "@/components/market/watch-button";
 import { formatUsd, useEthUsd } from "@/lib/eth-price";
 import { ItemGrid } from "@/components/market/item-card";
@@ -47,8 +48,8 @@ function TraitGrid({ item, siblings }: { item: MarketItem; siblings: MarketItem[
         const share = traitShare(siblings, trait);
         return (
               <div key={trait.type + trait.value} className="rounded-xl border border-line bg-surface px-4 py-3 transition hover:border-accent/50">
-            <p className="text-[10px] uppercase tracking-[.16em] text-faint">{trait.type}</p>
-            <p className="mt-1 truncate text-[13px] text-paper">{trait.value}</p>
+            <p title={trait.type} className="truncate text-[10px] uppercase tracking-[.16em] text-faint">{trait.type}</p>
+            <p title={trait.value} className="mt-1 truncate text-[13px] text-paper">{trait.value}</p>
             <p className="num mt-0.5 flex items-center gap-1 text-[11px] text-mute"><Users size={14} aria-hidden="true" className="text-faint" />{share === null ? "—" : share.toFixed(1) + "% of listed in this collection"}</p>
           </div>
         );
@@ -259,12 +260,12 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   const usdLabel = formatUsd(item.priceEth, ethUsdRate);
 
   return (
-    <article>
+    <article className="pb-24 lg:pb-0">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-[12px] text-faint">
-        <Link href="/explore" className="inline-flex items-center gap-1.5 hover:text-paper"><Compass size={14} aria-hidden="true" />Explore</Link>
+        <Link href="/explore" className="inline-flex min-h-11 items-center gap-1.5 hover:text-paper"><Compass size={14} aria-hidden="true" />Explore</Link>
         <ChevronRight size={14} aria-hidden="true" />
         {collection?.address ? (
-          <Link href={"/collections/" + collection.address + "/"} className="hover:text-paper">{item.collectionName}</Link>
+          <Link href={"/collections/" + collection.address + "/"} className="inline-flex min-h-11 items-center hover:text-paper">{item.collectionName}</Link>
         ) : (
           <span className="text-mute">{item.collectionName}</span>
         )}
@@ -287,7 +288,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
           <div className="mt-8">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-[15px] font-medium"><Shapes size={16} aria-hidden="true" className="text-mute" />Traits</h2>
-              {item.rarityRank !== null ? <p className="num inline-flex items-center gap-1.5 text-[11.5px] text-faint"><Gem size={14} aria-hidden="true" />Rarity rank {item.rarityRank} of {siblings.length} listed in this collection</p> : null}
+              {item.rarityRank !== null ? <p className="num inline-flex items-center gap-1.5 text-[11.5px] text-faint"><Gem size={14} aria-hidden="true" />Rarity rank {item.rarityRank} of {siblings.length} listed in scan</p> : null}
             </div>
             <div className="mt-3"><TraitGrid item={item} siblings={siblings} /></div>
           </div>
@@ -329,7 +330,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                       <li key={point.t + "-" + i} className="num flex min-h-11 items-center justify-between gap-3 py-1 text-[12.5px] text-body">
                         <span className="capitalize">{point.kind === "update" ? "Price change" : point.kind}</span>
                         <span>{point.p} ETH</span>
-                        <span className="text-faint">{new Date(point.t * 1000).toLocaleDateString()}</span>
+                        <span className="text-faint">{new Date(point.t * 1000).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</span>
                       </li>
                     ))}
                   </ul>
@@ -339,7 +340,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
           </div>
         </div>
 
-        <div className="lg:sticky lg:top-[80px] lg:self-start">
+        <div id="buy-panel" className="scroll-mt-20 lg:sticky lg:top-[80px] lg:max-h-[calc(100dvh-96px)] lg:self-start lg:overflow-y-auto lg:pr-1">
           <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.2em] text-faint"><Layers size={14} aria-hidden="true" />{item.collectionName}</p>
               <div className="mt-2 flex items-start justify-between gap-3">
                 <p aria-hidden="true" className="text-[30px] leading-tight">{item.name}</p>
@@ -400,17 +401,22 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   <Info size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
                   <span>This token has no active marketplace listing and cannot be purchased here.</span>
                 </p>
+              ) : !account ? (
+                <div className="flex flex-col gap-2">
+                  <p className="text-[12px] leading-5 text-mute">Log in or connect a wallet to buy this piece.</p>
+                  <WalletButton />
+                </div>
               ) : (
                 <button type="button" onClick={() => void buy()} disabled={busy || purchaseComplete || isOwnListing || saleWouldRevert} className="btn justify-center text-[12.5px] disabled:opacity-50">
                   {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : isOwnListing ? <><Wallet size={14} aria-hidden="true" />You listed this item</> : saleWouldRevert ? <><TriangleAlert size={14} aria-hidden="true" />Sale would revert — see breakdown</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now</>}
                 </button>
               )}
-              {collection?.address ? (
+              {collection?.address && item.priceEth !== null ? (
                 <a href="#make-offer" className="btn-secondary flex min-h-11 items-center justify-center gap-1.5 text-[12.5px]">
                   <Tag size={14} aria-hidden="true" /> Make an offer
                 </a>
               ) : null}
-              <div className="flex gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:flex">
                 <a
                   href={"https://twitter.com/intent/tweet?text=" + encodeURIComponent(item.name + " on PLUCO — collect art on Base") + "&url=" + encodeURIComponent(SITE_ORIGIN + "/items/" + encodeURIComponent(item.id) + "/")}
                   target="_blank"
@@ -484,14 +490,6 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
 
           {collection?.address ? <OfferPanel collection={collection.address} tokenId={item.tokenId} /> : null}
 
-              {collection?.priceHistory && collection.priceHistory.length > 1 ? (
-                    <div className="mt-4 rounded-2xl border border-line bg-surface p-4">
-                      <div className="flex items-center justify-between gap-3">
-                        <p className="flex items-center gap-1.5 text-[11px] text-faint"><ChartLine size={14} aria-hidden="true" />Price history · 30d</p>
-                    <PriceSpark points={collection.priceHistory} width={140} height={36} />
-                  </div>
-                </div>
-              ) : null}
 
                   <dl className="mt-4 divide-y divide-line rounded-2xl border border-line bg-surface text-[12px]">
             {[
@@ -502,8 +500,8 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
               { label: "Collection floor (scan)", value: collection?.floorEth != null ? ethLabel(collection.floorEth) : "—", icon: Tag },
             ].map(({ label, value, icon: Icon }) => (
               <div key={label} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                <dt className="flex items-center gap-1.5 text-faint"><Icon size={14} aria-hidden="true" />{label}</dt>
-                <dd className={"num truncate text-paper " + (label === "Contract" ? "font-mono text-[11px]" : "")}>{value}</dd>
+                <dt className="flex shrink-0 items-center gap-1.5 text-faint"><Icon size={12} aria-hidden="true" />{label}</dt>
+                <dd title={value} className={"num min-w-0 flex-1 truncate text-right text-paper " + (label === "Contract" ? "font-mono text-[11px]" : "")}>{value}</dd>
               </div>
             ))}
           </dl>
@@ -512,7 +510,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
           <div className="mt-4 flex items-center justify-between text-[11.5px] text-faint">
             <span className="inline-flex items-center gap-1.5"><Layers size={14} aria-hidden="true" />Collection</span>
             {collection?.address ? (
-              <Link href={"/collections/" + collection.address + "/"} className="flex items-center gap-1 text-paper hover:underline">Open <ArrowUpRight size={14} aria-hidden="true" /></Link>
+              <Link href={"/collections/" + collection.address + "/"} className="flex min-h-11 items-center gap-1 text-paper hover:underline">Open <ArrowUpRight size={14} aria-hidden="true" /></Link>
             ) : (
               <span>{collection?.name ?? item.collectionName}</span>
             )}
@@ -554,13 +552,22 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
             {similar.length ? (
               <section aria-label="Similar listed items" className="mt-10">
                 <h2 className="flex items-center gap-2 text-[15px] font-medium"><Layers size={16} aria-hidden="true" className="text-mute" />More from {item.collectionName}</h2>
-                <p className="mt-1 text-[11px] text-faint">Listed items sharing the most traits with this piece, cheapest first.</p>
+                <p className="mt-1 text-[11px] text-faint">Other listed items from this collection, most shared traits first, then cheapest.</p>
                 <div className="mt-4"><ItemGrid items={similar} /></div>
               </section>
             ) : null}
           </>
         );
       })()}
+      <div className="fixed inset-x-3 bottom-3 z-40 lg:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
+        <div className="flex items-center gap-3 rounded-2xl border border-line-strong bg-ink/95 px-4 py-3 shadow-[0_18px_50px_rgba(0,0,0,.55)] backdrop-blur-xl">
+          <div className="min-w-0 flex-1">
+            <p title={item.name} className="truncate text-[11px] text-faint">{item.name}</p>
+            <p className="num truncate text-[15px] font-semibold text-paper">{item.priceEth === null ? "Not listed" : formatEth(item.priceEth) + " ETH"}</p>
+          </div>
+          <a href="#buy-panel" className="focus-ring inline-flex min-h-11 shrink-0 items-center rounded-full bg-paper px-5 text-[13px] font-semibold text-ink">{item.priceEth === null ? "View item" : "Buy"}</a>
+        </div>
+      </div>
     </article>
   );
 }

@@ -31,7 +31,7 @@ export function AppBottomNav() {
   }
 
   return (
-    <nav aria-label="App" className="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
+    <nav aria-label="App" className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 flex justify-center px-3">
       <div className="glass pointer-events-auto flex items-center gap-1 rounded-full px-2 py-1.5">
         {ITEMS.map((item) => {
           const active = item.href === "/app"
@@ -45,8 +45,8 @@ export function AppBottomNav() {
               aria-current={active ? "page" : undefined}
               className={
                 active
-                  ? "flex min-w-[68px] flex-col items-center gap-0.5 rounded-full bg-white/10 px-3 py-1.5 text-[10px] text-paper"
-                  : "flex min-w-[68px] flex-col items-center gap-0.5 rounded-full px-3 py-1.5 text-[10px] text-mute"
+                  ? "flex min-h-11 min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-full bg-white/10 px-2.5 py-1.5 text-[10px] text-paper sm:min-w-[68px] sm:px-3"
+                  : "flex min-h-11 min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-full px-2.5 py-1.5 text-[10px] text-mute sm:min-w-[68px] sm:px-3"
               }
             >
               <Icon size={18} strokeWidth={1.6} aria-hidden="true" />

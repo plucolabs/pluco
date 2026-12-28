@@ -27,9 +27,13 @@ export function TokenIcon({
   /** Official logoURI from the verified token list, for discovered tokens. */
   logoUrl?: string;
 }) {
-  const key = ((address ?? symbol) || "").toLowerCase();
-  const url = LOGOS[key] ?? LOGOS[symbol.toLowerCase()] ?? (logoUrl && logoUrl.startsWith("https://") ? logoUrl : null);
-  const [failed, setFailed] = useState(false);
+  // Address is identity: a different contract reusing a symbol must not
+  // inherit the official logo. Symbol lookup only without an address.
+  const url = address
+    ? LOGOS[address.toLowerCase()] ?? (logoUrl && logoUrl.startsWith("https://") ? logoUrl : null)
+    : LOGOS[symbol.toLowerCase()] ?? (logoUrl && logoUrl.startsWith("https://") ? logoUrl : null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = failedUrl !== null && failedUrl === url;
 
   const mark = !url || failed ? (
     <span
@@ -47,8 +51,8 @@ export function TokenIcon({
       aria-hidden="true"
       width={size}
       height={size}
-      onError={() => setFailed(true)}
-      className="rounded-full"
+      onError={() => setFailedUrl(url)}
+      className="shrink-0 rounded-full object-cover"
       style={{ width: size, height: size }}
     />
   );
@@ -57,16 +61,16 @@ export function TokenIcon({
   if (!badge) return mark;
 
   // Tiny corner badge only — never covering the token logo itself.
-  const badgeSize = Math.max(10, Math.round(size * 0.34));
+  const badgeSize = Math.max(9, Math.round(size * 0.28));
   return (
     <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
       {mark}
       <span
         className="absolute overflow-hidden rounded-full border border-ink bg-ink"
-        style={{ width: badgeSize, height: badgeSize, right: -1, bottom: -1 }}
+        style={{ width: badgeSize, height: badgeSize, right: 0, bottom: 0 }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={badge} alt="" aria-hidden="true" style={{ width: badgeSize, height: badgeSize }} />
+        <img src={badge} alt="" aria-hidden="true" className="object-cover" style={{ width: badgeSize, height: badgeSize }} />
       </span>
     </span>
   );

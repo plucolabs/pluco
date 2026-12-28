@@ -22,9 +22,12 @@ export function PortfolioChart({ points }: { points: ValuePoint[] }) {
     const min = Math.min(...values);
     const max = Math.max(...values);
     const span = max - min || 1;
+    const t0 = series[0].t;
+    const t1 = series[series.length - 1].t;
+    const tSpan = t1 - t0 || 1;
     path = series
       .map((p, index) => {
-        const x = (index / (series.length - 1)) * width;
+        const x = ((p.t - t0) / tSpan) * width;
         const y = height - ((p.usd - min) / span) * (height - 12) - 6;
         return `${index === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
       })
@@ -46,6 +49,13 @@ export function PortfolioChart({ points }: { points: ValuePoint[] }) {
           </p>
         )}
       </div>
+      {series.length > 1 ? (
+        <div className="num mt-2 flex flex-wrap justify-between gap-2 text-[11px] text-mute">
+          <span>{new Date(series[0].t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · ${series[0].usd.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+          <span>{new Date(series[series.length - 1].t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · ${series[series.length - 1].usd.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+        </div>
+      ) : null}
+      <p className="mt-1 text-[11px] text-faint">ETH value only — token balances are not included in this history.</p>
       <div className="mt-3 flex gap-2">
         {RANGES.map((option) => (
           <button
@@ -56,8 +66,8 @@ export function PortfolioChart({ points }: { points: ValuePoint[] }) {
             aria-label={`Show last ${option}`}
             className={
               range === option
-                ? "rounded-full border border-paper px-3 py-1 text-[12px] text-paper"
-                : "rounded-full border border-line px-3 py-1 text-[12px] text-mute"
+                ? "inline-flex min-h-11 items-center rounded-full border border-paper px-4 py-1 text-[12px] text-paper"
+                : "inline-flex min-h-11 items-center rounded-full border border-line px-4 py-1 text-[12px] text-mute"
             }
           >
             {option}

@@ -12,7 +12,7 @@ import {
   CircleUser,
   Compass,
   Copy,
-  Gift,
+  Users,
   Heart,
   Info,
   LayoutGrid,
@@ -58,7 +58,7 @@ const accountLinks = [
   { label: "Creator Studio", href: "/studio", icon: Brush },
   { label: "Portfolio", href: "/app/wallet", icon: Wallet },
   { label: "Watchlist", href: "/watchlist", icon: Heart },
-  { label: "Community", href: "/community", icon: Gift },
+  { label: "Community", href: "/community", icon: Users },
   { label: "Account", href: "/connect", icon: Settings },
 ];
 
@@ -85,6 +85,7 @@ export function Navbar() {
     const value = query.trim();
     setOpen(false);
     setMenuOpen(false);
+    setQuery("");
     router.push(value ? "/explore/?q=" + encodeURIComponent(value) : "/explore/");
   }
 
@@ -183,7 +184,7 @@ export function Navbar() {
             <Logo small />
           </div>
 
-          <form onSubmit={search} className="relative hidden min-w-0 flex-1 md:block" role="search">
+          <form onSubmit={search} className="glass relative hidden min-w-[220px] flex-1 items-center rounded-xl border border-line md:flex" role="search">
             <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
             <input
               data-bare
@@ -193,14 +194,14 @@ export function Navbar() {
               onBlur={() => window.setTimeout(() => setSearchFocused(false), 150)}
               placeholder="Search tokens, collections and items"
               aria-label="Search tokens, collections and items"
-              className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-11 text-[13.5px] text-paper outline-none transition placeholder:text-faint hover:border-line-strong focus:border-line-strong"
+              className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-faint"
             />
             {query ? (
               <button
                 type="button"
                 aria-label="Clear search"
                 onClick={() => setQuery("")}
-                className="focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint transition hover:text-paper"
+                className="touch-target focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint transition hover:text-paper"
               >
                 <X size={14} aria-hidden="true" />
               </button>
@@ -210,7 +211,7 @@ export function Navbar() {
             ) : null}
           </form>
 
-          <nav className="hidden shrink-0 items-center gap-0.5 lg:flex" aria-label="Primary">
+          <nav className="hidden shrink-0 items-center gap-0.5 xl:flex" aria-label="Primary">
             {primary.map(({ label, href, icon: Icon }) => {
               const active = pathname === href || pathname.startsWith(href + "/");
               return (
@@ -218,7 +219,7 @@ export function Navbar() {
                   key={href}
                   href={href}
                   aria-current={active ? "page" : undefined}
-                  className={`focus-ring inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[13.5px] font-semibold transition hover:bg-paper/[.06] hover:text-paper ${active ? "text-paper" : "text-body"}`}
+                  className={`focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-2 text-[13.5px] font-semibold transition hover:bg-paper/[.06] hover:text-paper ${active ? "text-paper" : "text-body"}`}
                 >
                   <Icon size={16} aria-hidden="true" />
                   {label}
@@ -232,8 +233,8 @@ export function Navbar() {
                   type="button"
                   aria-label={menuOpen ? "Close menu" : "Open menu"}
                   aria-expanded={menuOpen}
-                  onClick={() => setMenuOpen((value) => !value)}
-                  className="touch-target glass focus-ring inline-flex h-9 w-9 items-center justify-center rounded-full text-paper lg:hidden"
+                  onClick={() => { setOpen(false); setMenuOpen((value) => !value); }}
+                  className="touch-target glass focus-ring inline-flex h-9 w-9 items-center justify-center rounded-full text-paper xl:hidden"
                 >
                   {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
                 </button>
@@ -244,23 +245,24 @@ export function Navbar() {
                 aria-label="Account menu"
                 aria-haspopup="true"
                 aria-expanded={open}
-                onClick={() => setOpen((value) => !value)}
-                className="focus-ring inline-flex h-10 items-center rounded-full transition hover:opacity-90"
+                onClick={() => { setMenuOpen(false); setOpen((value) => !value); }}
+                className="focus-ring inline-flex h-11 min-w-11 items-center justify-center rounded-full transition hover:opacity-90"
               >
                 <WalletAvatar address={address} size={36} />
               </button>
             ) : (
-              <WalletButton className="h-9 px-3 text-[12px]" />
+              <WalletButton className="px-3 text-[12px]" />
             )}
           </div>
         </div>
       </header>
 
           {menuOpen && (
-            <div className="fixed inset-x-0 top-[52px] z-[80] max-h-[calc(100dvh-52px)] overflow-y-auto overscroll-contain border-b border-line bg-ink/95 px-6 pb-5 pt-2 backdrop-blur-xl sm:top-[64px] sm:max-h-[calc(100dvh-64px)] lg:hidden">
-              <form onSubmit={search} className="relative mb-3 md:hidden" role="search">
+            <div className="fixed inset-x-0 top-[52px] z-[80] max-h-[calc(100dvh-52px)] overflow-y-auto overscroll-contain border-b border-line bg-ink/95 px-[18px] pb-5 pt-2 backdrop-blur-xl sm:top-[64px] sm:max-h-[calc(100dvh-64px)] sm:px-6 xl:hidden">
+              <form onSubmit={search} className="glass relative mb-3 flex items-center rounded-xl border border-line md:hidden" role="search">
                 <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
-                <input data-bare value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-faint" />
+                <input data-bare value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-faint" />
+                {query ? <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="touch-target focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint hover:text-paper"><X size={14} aria-hidden="true" /></button> : null}
               </form>
               <SearchResults query={query} variant="inline" onNavigate={() => { setMenuOpen(false); setQuery(""); }} />
               <nav className="grid gap-0.5" aria-label="Menu">
@@ -270,7 +272,7 @@ export function Navbar() {
                     href={href}
                     onClick={() => setMenuOpen(false)}
                     aria-current={pathname === href || pathname.startsWith(href + "/") ? "page" : undefined}
-                    className="focus-ring flex items-center gap-3 rounded-xl px-2 py-2.5 text-[15px] font-medium text-paper transition hover:bg-paper/[.05]"
+                    className="focus-ring flex min-h-11 items-center gap-3 rounded-xl px-2 py-2.5 text-[15px] font-medium text-paper transition hover:bg-paper/[.05]"
                   >
                     <Icon size={18} aria-hidden="true" className="text-mute" />
                     {label}
@@ -282,7 +284,7 @@ export function Navbar() {
                     key={href}
                     href={href}
                     onClick={() => setMenuOpen(false)}
-                    className="focus-ring flex items-center gap-3 rounded-xl px-2 py-2.5 text-[14px] text-body transition hover:bg-paper/[.05] hover:text-paper"
+                    className="focus-ring flex min-h-11 items-center gap-3 rounded-xl px-2 py-2.5 text-[14px] text-body transition hover:bg-paper/[.05] hover:text-paper"
                   >
                     <Icon size={16} aria-hidden="true" className="text-faint" />
                     {label}
@@ -344,7 +346,7 @@ export function Navbar() {
                 <button
                   type="button"
                   onClick={() => void copyAddress()}
-                  className="focus-ring mt-2 inline-flex h-9 items-center gap-2 rounded-full border border-line-strong px-3.5 text-[12px] font-medium text-paper transition hover:bg-paper/[.06]"
+                  className="focus-ring mt-2 inline-flex h-11 items-center gap-2 rounded-full border border-line-strong px-3.5 text-[12px] font-medium text-paper transition hover:bg-paper/[.06]"
                 >
                   {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                   {copied ? "Copied" : "Copy address"}

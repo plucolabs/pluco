@@ -36,8 +36,8 @@ export function Toolbar({
       <button
         type="button"
         onClick={onToggleFilters}
-        aria-expanded={filtersOpen}
-        className="focus-ring flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-[12px] font-medium text-paper lg:hidden"
+        aria-expanded={filtersOpen} aria-controls="explore-filters"
+        className="focus-ring flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-[12px] font-medium text-paper lg:hidden"
       >
         <SlidersHorizontal size={14} aria-hidden="true" /> Filters
       </button>
@@ -56,7 +56,7 @@ export function Toolbar({
             type="button"
             aria-label="Clear search"
             onClick={() => onQuery("")}
-            className="focus-ring absolute right-2 grid h-8 w-8 place-items-center rounded-full text-faint transition hover:text-paper"
+            className="touch-target focus-ring absolute right-2 grid h-8 w-8 place-items-center rounded-full text-faint transition hover:text-paper"
           >
             <X size={14} aria-hidden="true" />
           </button>
@@ -89,18 +89,17 @@ export function Toolbar({
 
 export function Segmented<T extends string>({ options, value, onChange, label }: { options: { key: T; label: string; count?: number; icon?: LucideIcon }[]; value: T; onChange: (next: T) => void; label: string }) {
   return (
-    <div role="tablist" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-full border border-line bg-surface p-1">
+    <div role="group" aria-label={label} className="scrollbar-hide inline-flex max-w-full flex-nowrap gap-1 overflow-x-auto rounded-full border border-line bg-surface p-1">
       {options.map((option) => {
         const OptionIcon = option.icon;
         return (
         <button
           key={option.key}
           type="button"
-          role="tab"
-          aria-selected={value === option.key}
+          aria-pressed={value === option.key}
           onClick={() => onChange(option.key)}
           className={cn(
-            "focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-medium transition",
+            "focus-ring inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-medium transition",
             value === option.key ? "bg-accent text-ink" : "text-mute hover:text-paper"
           )}
         >

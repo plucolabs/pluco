@@ -9,7 +9,8 @@ import { EthIcon } from "@/components/ui/eth-icon";
 import { TokenMarketList } from "@/components/market/token-market-list";
 
 export default function AppExplore() {
-  const { catalog, loading, error, reload } = useCatalog();
+  const { catalog, loading, error, reload, stale } = useCatalog();
+  const [visibleCount, setVisibleCount] = useState(36);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -27,7 +28,7 @@ export default function AppExplore() {
   }, []);
 
   const rows = useMemo(() => {
-    const all = (catalog?.items ?? []).filter((item) => item.image);
+    const all = (catalog?.items ?? []).filter((item) => item.image && item.priceEth !== null);
     const q = query.trim().toLowerCase();
     if (!q) return all;
     return all.filter((item) =>
@@ -41,28 +42,29 @@ export default function AppExplore() {
     <main>
       <h1 className="text-3xl font-semibold sm:text-4xl">Explore</h1>
 
-      <div className="mt-5 flex max-w-[420px] items-center gap-2 rounded-full border border-line px-3 py-2">
+      <div className="mt-5 flex h-11 max-w-[420px] items-center gap-2 rounded-full border border-line px-3 py-1">
         <Search size={15} className="shrink-0 text-mute" aria-hidden="true" />
         <input
           id="app-explore-search"
           ref={searchRef}
           data-bare
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => { setQuery(event.target.value); setVisibleCount(36); }}
           placeholder="Search artwork, collections, categories"
           aria-label="Search artwork, collections and categories"
           className="w-full bg-transparent text-[13px] text-paper outline-none placeholder:text-mute"
         />
         {query ? (
-          <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="shrink-0 text-mute hover:text-paper">
+          <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="touch-target grid h-8 w-8 shrink-0 place-items-center rounded-full text-mute hover:text-paper">
             <X size={14} aria-hidden="true" />
           </button>
         ) : null}
       </div>
 
+      {stale && rows.length ? <p role="status" className="mt-4 text-[12px] text-gold">Showing the last read catalog — refresh in progress.</p> : null}
       {rows.length ? (
-        <ol className="mt-5 divide-y divide-line border-y border-line">
-          {rows.map((item, index) => {
+        <ol className="mt-5 max-w-[860px] divide-y divide-line border-y border-line">
+          {rows.slice(0, visibleCount).map((item, index) => {
             return (
               <li key={item.id}>
                 <Link
@@ -80,7 +82,7 @@ export default function AppExplore() {
                   </span>
                   {item.priceEth !== null ? (
                     <span className="num flex w-16 shrink-0 items-center justify-end gap-1 text-[12.5px] text-body">
-                      <EthIcon size={10} />
+                      <EthIcon size={11} />
                       {formatEth(item.priceEth)}
                     </span>
                   ) : null}
@@ -89,7 +91,9 @@ export default function AppExplore() {
             );
           })}
         </ol>
-      ) : loading ? (
+      ) : null}
+      {rows.length > visibleCount ? <button type="button" onClick={() => setVisibleCount((v) => v + 36)} className="btn-secondary mt-5 text-[12px]">Show {Math.min(36, rows.length - visibleCount)} more of {rows.length}</button> : null}
+      {!rows.length && loading ? (
         <p className="mt-6 flex items-center gap-2 text-[13px] text-body" role="status">
           <Loader2 size={13} className="animate-spin" aria-hidden="true" /> Reading artwork from Base…
         </p>
@@ -103,7 +107,7 @@ export default function AppExplore() {
       ) : (
         <p className="mt-6 flex items-center gap-2 text-[13px] text-body">
           <SearchX size={14} aria-hidden="true" />
-          {query.trim() ? <>Nothing matches “{query.trim()}”. <button type="button" onClick={() => setQuery("")} className="underline underline-offset-4">Clear search</button></> : "No artwork listed right now."}
+          {query.trim() ? <>Nothing matches “{query.trim()}”. <button type="button" onClick={() => setQuery("")} className="inline-flex min-h-11 items-center underline underline-offset-4">Clear search</button></> : "No listed artwork in the current scan right now."}
         </p>
       )}
 

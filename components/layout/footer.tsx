@@ -48,7 +48,7 @@ export function Footer() {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
 
   return (
-    <footer className="relative mt-auto overflow-hidden border-t border-line">
+    <footer className={"relative mt-auto overflow-hidden border-t border-line" + (path.startsWith("/app") ? " pb-24" : "")}>
       <Circuitry variant="footer" />
       <div className="wrap relative z-10 py-10 text-[11px] text-faint">
         <nav aria-label="Footer" className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4">
@@ -57,7 +57,7 @@ export function Footer() {
               <h2 className="text-[10px] font-semibold uppercase tracking-[.22em] text-faint">
                 {column.heading}
               </h2>
-              <ul className="mt-3 grid gap-2">
+              <ul className="mt-1 grid">
                 {column.links.map(({ label, href }) => {
                   const active = path === href || path.startsWith(href + "/");
                   return (
@@ -66,7 +66,7 @@ export function Footer() {
                         href={href}
                         aria-current={active ? "page" : undefined}
                         className={
-                          "focus-ring inline-block rounded text-[12.5px] transition hover:text-paper " +
+                          "focus-ring flex min-h-11 items-center rounded text-[12.5px] transition hover:text-paper " +
                           (active ? "font-semibold text-paper" : "text-mute")
                         }
                       >
@@ -79,8 +79,8 @@ export function Footer() {
             </div>
           ))}
         </nav>
-        <div className="mt-10 flex flex-col items-center justify-center gap-1 border-t border-line pt-5 text-center sm:flex-row sm:gap-3">
-          <span>© 2026 VECTOLITH</span>
+        <div className="mt-6 flex flex-col items-center justify-center gap-1 border-t border-line pt-5 text-center sm:flex-row sm:gap-3">
+          <span>© {new Date().getFullYear()} VECTOLITH</span>
           <span aria-hidden="true" className="hidden sm:inline">·</span>
           <span>Built for art and the people who collect it.</span>
         </div>

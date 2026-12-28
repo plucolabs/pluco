@@ -14,7 +14,7 @@ function Group({ title, icon: Icon, children, defaultOpen = true }: { title: str
   const [open, setOpen] = useState(defaultOpen);
   return (
     <section className="border-b border-line py-4">
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="focus-ring flex w-full items-center justify-between text-left">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="focus-ring flex min-h-11 w-full items-center justify-between text-left">
         <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[.2em] text-mute">
           {Icon ? <Icon size={14} aria-hidden="true" /> : null}
           {title}
@@ -33,7 +33,7 @@ function CheckRow({ label, count, active, onChange, icon: Icon }: { label: strin
       onClick={onChange}
       aria-pressed={active}
       className={cn(
-        "focus-ring flex w-full items-center gap-2.5 px-2 py-1.5 text-left text-[12.5px] transition",
+        "focus-ring flex min-h-11 w-full items-center gap-2.5 px-2 py-1.5 text-left text-[12.5px] transition",
         active ? "bg-paper/[.06] text-paper" : "text-body hover:bg-paper/[.03] hover:text-paper"
       )}
     >
@@ -41,7 +41,7 @@ function CheckRow({ label, count, active, onChange, icon: Icon }: { label: strin
         {active ? <Check size={14} strokeWidth={3} aria-hidden="true" /> : null}
       </span>
       {Icon ? <Icon size={14} aria-hidden="true" className="shrink-0 text-faint" /> : null}
-      <span className="truncate">{label}</span>
+      <span title={label} className="min-w-0 truncate">{label}</span>
       {count !== undefined ? <span className="num ml-auto shrink-0 text-[11px] text-faint">{compact(count)}</span> : null}
     </button>
   );
@@ -69,44 +69,51 @@ export function FilterRail({
 }) {
   const [minPrice, setMinPrice] = useState(filters.minPrice?.toString() ?? "");
   const [maxPrice, setMaxPrice] = useState(filters.maxPrice?.toString() ?? "");
+  const [priceError, setPriceError] = useState("");
+  // External clears (chips / Reset) must clear the inputs too, or a later
+  // blur resurrects the old range. Adjust state during render when the
+  // external value changes (React's derived-state pattern) instead of an
+  // effect, so the inputs never paint the stale range.
+  const [prevMinPrice, setPrevMinPrice] = useState(filters.minPrice);
+  if (prevMinPrice !== filters.minPrice) {
+    setPrevMinPrice(filters.minPrice);
+    setMinPrice(filters.minPrice?.toString() ?? "");
+  }
+  const [prevMaxPrice, setPrevMaxPrice] = useState(filters.maxPrice);
+  if (prevMaxPrice !== filters.maxPrice) {
+    setPrevMaxPrice(filters.maxPrice);
+    setMaxPrice(filters.maxPrice?.toString() ?? "");
+  }
   const count = activeFilterCount(filters);
 
   function commitPrices() {
     const min = minPrice.trim() === "" ? null : Number(minPrice);
     const max = maxPrice.trim() === "" ? null : Number(maxPrice);
-    onChange({
-      ...filters,
-      minPrice: min !== null && Number.isFinite(min) ? min : null,
-      maxPrice: max !== null && Number.isFinite(max) ? max : null,
-    });
+    if ((min !== null && (!Number.isFinite(min) || min < 0)) || (max !== null && (!Number.isFinite(max) || max < 0))) {
+      setPriceError("Prices must be zero or more."); return;
+    }
+    if (min !== null && max !== null && min > max) {
+      setPriceError("Minimum is above maximum."); return;
+    }
+    setPriceError("");
+    onChange({ ...filters, minPrice: min, maxPrice: max });
   }
 
   return (
-        <aside className="rounded-2xl border border-line bg-surface p-4 lg:sticky lg:top-[80px] lg:self-start">
+        <aside id="explore-filters" className="rounded-2xl border border-line bg-surface p-4 lg:sticky lg:top-[80px] lg:max-h-[calc(100dvh-96px)] lg:self-start lg:overflow-y-auto">
           <div className="flex items-center justify-between pb-2">
             <p className="flex items-center gap-1.5 text-[13px] font-semibold text-paper"><SlidersHorizontal size={14} aria-hidden="true" />Filters</p>
         {count > 0 ? (
           <button
             type="button"
             onClick={() => onChange({ ...filters, status: "all", categories: [], collections: [], traits: {}, minPrice: null, maxPrice: null, query: "" })}
-            className="focus-ring flex items-center gap-1.5 text-[11px] text-mute hover:text-paper"
+            className="focus-ring flex min-h-11 items-center gap-1.5 px-2 text-[11px] text-mute hover:text-paper"
           >
             <RotateCcw size={14} aria-hidden="true" /> Clear {count}
           </button>
         ) : null}
       </div>
 
-      <Group title="Status" icon={ShoppingBag}>
-        {STATUS.map((status) => (
-          <CheckRow
-            key={status.key}
-            icon={status.key === "buy-now" ? ShoppingBag : Shapes}
-            label={status.label}
-            active={filters.status === status.key}
-            onChange={() => onChange({ ...filters, status: filters.status === status.key ? "all" : status.key })}
-          />
-        ))}
-      </Group>
 
       <Group title="Price (ETH)" icon={Tag}>
         <div className="flex items-center gap-2">
@@ -118,7 +125,7 @@ export function FilterRail({
             onKeyDown={(event) => { if (event.key === "Enter") commitPrices(); }}
             placeholder="Min"
             aria-label="Minimum price in ETH"
-className="num w-full rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper placeholder:text-faint focus:border-accent/60 focus:outline-none"
+className="num h-11 w-full min-w-0 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper placeholder:text-faint focus:border-accent/60 focus:outline-none"
               />
               <Minus size={14} aria-hidden="true" className="shrink-0 text-faint" />
           <input
@@ -129,14 +136,15 @@ className="num w-full rounded-lg border border-line bg-ink px-3 py-2 text-[12px]
             onKeyDown={(event) => { if (event.key === "Enter") commitPrices(); }}
             placeholder="Max"
             aria-label="Maximum price in ETH"
-className="num w-full rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper placeholder:text-faint focus:border-accent/60 focus:outline-none"
+className="num h-11 w-full min-w-0 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper placeholder:text-faint focus:border-accent/60 focus:outline-none"
               />
             </div>
+        {priceError ? <p role="alert" className="mt-2 text-[11px] text-gold">{priceError}</p> : null}
         {filters.minPrice !== null || filters.maxPrice !== null ? (
           <button
             type="button"
             onClick={() => { setMinPrice(""); setMaxPrice(""); onChange({ ...filters, minPrice: null, maxPrice: null }); }}
-            className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-mute hover:text-paper"
+            className="mt-1 inline-flex min-h-11 items-center gap-1.5 px-1 text-[11px] text-mute hover:text-paper"
           >
             <RotateCcw size={14} aria-hidden="true" /> Reset range
           </button>
@@ -178,9 +186,9 @@ className="num w-full rounded-lg border border-line bg-ink px-3 py-2 text-[12px]
 
       {floorByCollection.size ? (
         <div className="pt-4">
-          <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.2em] text-mute"><Tag size={14} aria-hidden="true" />Floors</p>
+          <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.2em] text-mute"><Tag size={14} aria-hidden="true" />Lowest floors</p>
           <ul className="mt-2 space-y-1">
-            {[...floorByCollection.entries()].slice(0, 6).map(([key, floor]) => (
+            {[...floorByCollection.entries()].sort((a, b) => (a[1] ?? Infinity) - (b[1] ?? Infinity)).slice(0, 6).map(([key, floor]) => (
               <li key={key} className="flex items-center justify-between text-[12px] text-body">
                 <span className="truncate pr-2">{key}</span>
                 <span className="num shrink-0 text-paper">{floor === null ? "—" : formatEth(floor) + " ETH"}</span>
@@ -203,7 +211,6 @@ export function ActiveChips({ filters, onChange }: { filters: FilterState; onCha
   }
   if (filters.minPrice !== null) chips.push({ label: "Min " + filters.minPrice + " ETH", icon: Tag, clear: () => onChange({ ...filters, minPrice: null }) });
   if (filters.maxPrice !== null) chips.push({ label: "Max " + filters.maxPrice + " ETH", icon: Tag, clear: () => onChange({ ...filters, maxPrice: null }) });
-  if (filters.query.trim()) chips.push({ label: filters.query.trim(), icon: Search, clear: () => onChange({ ...filters, query: "" }) });
 
   if (!chips.length) return null;
 
@@ -215,10 +222,10 @@ export function ActiveChips({ filters, onChange }: { filters: FilterState; onCha
           type="button"
           onClick={chip.clear}
           aria-label={"Remove filter " + chip.label}
-          className="focus-ring flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11.5px] text-paper"
+          className="focus-ring flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[11.5px] text-paper"
         >
           <chip.icon size={14} aria-hidden="true" className="text-faint" />
-          {chip.label}
+          <span className="min-w-0 truncate">{chip.label}</span>
           <X size={14} aria-hidden="true" className="text-faint" />
         </button>
       ))}

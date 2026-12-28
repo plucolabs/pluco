@@ -163,7 +163,7 @@ export function CreatorClaimForm() {
       </form>
 
       <div className="mt-6 border border-line bg-[#0b0b0b] p-4 text-xs leading-5 text-mute">
-        Connected wallet: <span className="font-mono text-paper">{account ?? "Not connected"}</span>
+        Connected wallet: <span className="break-all font-mono text-paper">{account ?? "Not connected"}</span>
         <br />Network: {chainId === BASE_MAINNET ? "Base mainnet" : chainId ? "Switch to Base before signing" : "Not connected"}
         <br />Claims are public and permanent transaction history. Do not put private information in the statement.
       </div>
@@ -172,7 +172,7 @@ export function CreatorClaimForm() {
       </button>
       {!account ? <p className="mt-2 text-xs text-faint">Connect a wallet above before signing.</p> : null}
       {message ? <p role="status" className="mt-4 break-words text-sm leading-6 text-body">{message}</p> : null}
-      {txHash ? <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 text-sm underline underline-offset-4">View transaction <ExternalLink size={13} /></a> : null}
+      {txHash ? <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm underline underline-offset-4">View transaction <ExternalLink size={13} /></a> : null}
     </section>
   );
 }

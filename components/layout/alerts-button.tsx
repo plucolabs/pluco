@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Bell, BellRing, Heart } from "lucide-react";
+import { Bell, BellRing, Heart, X } from "lucide-react";
 import { useAlerts } from "@/lib/alerts";
 import { timeAgo } from "@/lib/market/format";
 
@@ -40,8 +40,8 @@ export function AlertsButton({ account }: { account: string | null }) {
         aria-label={unseenCount > 0 ? `Alerts, ${unseenCount} unseen` : "Alerts"}
         aria-expanded={open}
         onClick={() => {
+          if (open) markAllSeen();
           setOpen((value) => !value);
-          if (!open) markAllSeen();
         }}
         className="focus-ring relative inline-flex h-11 w-11 items-center justify-center rounded-full text-body transition hover:bg-paper/[.06] hover:text-paper"
       >
@@ -54,12 +54,15 @@ export function AlertsButton({ account }: { account: string | null }) {
       </button>
 
       {open ? (
-        <div className="absolute right-0 top-[calc(100%+8px)] z-[100] w-[min(340px,calc(100vw-24px))] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)]" role="dialog" aria-label="Alerts">
+        <div className="fixed inset-x-3 top-[60px] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-[calc(100%+8px)] sm:w-[340px]" role="dialog" aria-label="Alerts">
           <div className="flex items-center justify-between gap-3">
             <p className="text-[14px] font-semibold text-paper">Alerts</p>
-            <Link href="/watchlist/" onClick={() => setOpen(false)} className="focus-ring inline-flex h-11 items-center gap-1.5 text-[12px] font-medium text-mute hover:text-paper">
+            <span className="flex items-center gap-1">
+            <Link href="/watchlist/" onClick={() => { markAllSeen(); setOpen(false); }} className="focus-ring inline-flex h-11 items-center gap-1.5 text-[12px] font-medium text-mute hover:text-paper">
               <Heart size={14} aria-hidden="true" /> Watchlist
             </Link>
+            <button type="button" aria-label="Close alerts" onClick={() => { markAllSeen(); setOpen(false); }} className="focus-ring grid h-11 w-11 place-items-center rounded-full text-mute hover:text-paper"><X size={16} aria-hidden="true" /></button>
+            </span>
           </div>
           {alerts.length === 0 ? (
             <p className="mt-2 text-[12.5px] leading-6 text-mute">

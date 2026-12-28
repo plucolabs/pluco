@@ -236,7 +236,7 @@ function ReportForm({ claimId, contractAddress, onSubmitted }: {
 
   return (
     <details className="mt-5 border-t border-line pt-4">
-      <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-body">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-1.5 text-xs text-body">
         <Flag size={12} aria-hidden="true" /> Report a concern
       </summary>
       <div className="mt-4 grid gap-3">
@@ -253,10 +253,10 @@ function ReportForm({ claimId, contractAddress, onSubmitted }: {
         <label className="grid gap-2 text-xs">
           <span>Public report document URI</span>
           <span className="text-[11px] leading-5 text-faint">The document must contain the exact reason text in a JSON reason field or as plain text. PLUCO checks it before submitting the report.</span>
-          <input value={evidenceURI} onChange={(event) => setEvidenceURI(event.target.value)} maxLength={512} placeholder="https://… or ipfs://…" className="border border-line bg-[#0b0b0b] px-3 py-2 font-mono text-xs outline-none" />
+          <input value={evidenceURI} onChange={(event) => setEvidenceURI(event.target.value)} maxLength={512} placeholder="https://… or ipfs://…" className="h-11 border border-line bg-[#0b0b0b] px-3 py-2 font-mono text-xs outline-none" />
         </label>
         <p className="text-[11px] leading-5 text-faint">Submitting writes a permanent public transaction and costs Base network gas. Reports do not deactivate claims and are not reviewed or adjudicated by this contract.</p>
-        <button type="button" disabled={busy || !account} onClick={() => void submit()} className="inline-flex w-fit items-center gap-1.5 border border-line px-4 py-2 text-xs disabled:opacity-50">
+        <button type="button" disabled={busy || !account} onClick={() => void submit()} className="inline-flex min-h-11 w-fit items-center gap-1.5 rounded-full border border-line px-4 py-2 text-xs disabled:opacity-50">
           {busy ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <Flag size={12} aria-hidden="true" />}
           {busy ? "Submitting…" : "Submit public report"}
         </button>
@@ -272,7 +272,7 @@ export function CreatorClaimHistory() {
   const [claims, setClaims] = useState<ClaimRow[]>([]);
   const [reports, setReports] = useState<ReportRow[]>([]);
   const [range, setRange] = useState<{ from: number; to: number } | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [olderLoading, setOlderLoading] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -296,6 +296,7 @@ export function CreatorClaimHistory() {
     let live = true;
     void (async () => {
       try {
+            setLoading(true);
             const provider = getBaseProvider();
             const latest = await provider.getBlockNumber();
         const to = latest;
@@ -355,13 +356,13 @@ export function CreatorClaimHistory() {
           <h2 className="mt-2 text-2xl font-semibold">Creator claims and reports</h2>
           <p className="mt-2 text-xs text-faint">Base mainnet · blocks {range ? range.from.toLocaleString() + "–" + range.to.toLocaleString() : "—"}</p>
         </div>
-        <button type="button" disabled={loading} onClick={() => setRefresh((value) => value + 1)} className="inline-flex items-center gap-1.5 border border-line px-3 py-2 text-xs disabled:opacity-50">
+        <button type="button" disabled={loading} onClick={() => setRefresh((value) => value + 1)} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-4 py-2 text-xs disabled:opacity-50">
           <RefreshCw size={12} className={loading ? "animate-spin" : ""} aria-hidden="true" /> Refresh
         </button>
       </div>
       {error ? <p role="alert" className="mt-4 border border-line p-4 text-sm text-body">{error}</p> : null}
       {loading ? <p className="mt-5 text-sm text-faint">Reading verified Base logs…</p> : null}
-      {!loading && claims.length === 0 && reports.length === 0 ? (
+      {!loading && !error && range && claims.length === 0 && reports.length === 0 ? (
         <p className="mt-5 flex items-center gap-2 text-sm text-faint">
           <History size={14} aria-hidden="true" /> No creator claims or reports were found in this block range.
         </p>
@@ -381,7 +382,7 @@ export function CreatorClaimHistory() {
               <div><dt className="text-faint">Content digest</dt><dd className="mt-1 break-all font-mono">{claim.contentHash}</dd></div>
               <div><dt className="text-faint">Submitted</dt><dd className="mt-1">{claim.createdAt ? new Date(claim.createdAt * 1000).toLocaleString() : "Timestamp unavailable"}</dd></div>
             </dl>
-            <EvidenceLink uri={claim.evidenceURI} label="Open creator evidence document" className="mt-4 break-all text-xs underline underline-offset-4" />
+            <EvidenceLink uri={claim.evidenceURI} label="Open creator evidence document" className="mt-2 inline-flex min-h-11 items-center break-all text-xs underline underline-offset-4" />
             <p className="mt-3 text-[11px] leading-5 text-faint">A wallet signature records authorization of a claim. It does not independently verify identity, authorship or copyright.</p>
             <ReportForm claimId={claim.id} contractAddress={configuration.address!} onSubmitted={() => setRefresh((value) => value + 1)} />
           </article>
@@ -391,17 +392,17 @@ export function CreatorClaimHistory() {
             <p className="text-xs uppercase tracking-[.16em] text-faint">Community-submitted report · unreviewed</p>
             <p className="mt-3 break-all font-mono text-xs">Claim: {report.claimId}</p>
             {report.claimCollection ? <p className="mt-2 break-all text-xs">Subject: {report.claimCollection} · Token {report.claimTokenId} · Creator {report.claimCreator}</p> : <p className="mt-2 text-xs text-faint">Claim details could not be resolved from the configured contract.</p>}
-            {report.claimEvidenceURI ? <EvidenceLink uri={report.claimEvidenceURI} label="Open original claim evidence" className="mt-2 break-all text-xs underline underline-offset-4" /> : null}
+            {report.claimEvidenceURI ? <EvidenceLink uri={report.claimEvidenceURI} label="Open original claim evidence" className="mt-1 inline-flex min-h-11 items-center break-all text-xs underline underline-offset-4" /> : null}
             <p className="mt-2 break-all font-mono text-xs">Reporter: {report.reporter}</p>
             <p className="mt-2 break-all font-mono text-xs">Reason digest: {report.reasonHash}</p>
-            <EvidenceLink uri={report.evidenceURI} label="Open report evidence" className="mt-3 break-all text-xs underline underline-offset-4" />
+            <EvidenceLink uri={report.evidenceURI} label="Open report evidence" className="mt-1 inline-flex min-h-11 items-center break-all text-xs underline underline-offset-4" />
             <p className="mt-2 text-[11px] text-faint">{new Date(report.reportedAt * 1000).toLocaleString()}</p>
           </article>
         ))}
       </div>
       {range && configuration.startBlock !== undefined && range.from > configuration.startBlock ? (
         <div className="mt-6">
-          <button type="button" disabled={olderLoading} onClick={() => void loadOlder()} className="inline-flex items-center gap-1.5 border border-line px-4 py-3 text-xs disabled:opacity-50">
+          <button type="button" disabled={olderLoading} onClick={() => void loadOlder()} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-4 py-3 text-xs disabled:opacity-50">
             {olderLoading ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <History size={12} aria-hidden="true" />}
             {olderLoading ? "Loading older records…" : "Load older onchain records"}
           </button>

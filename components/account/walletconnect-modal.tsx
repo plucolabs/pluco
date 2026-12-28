@@ -14,6 +14,8 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
   const [qrPath, setQrPath] = useState<string | null>(null);
   const [qrSize, setQrSize] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [qrFailed, setQrFailed] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   // Latest onCancel without re-running the focus effect: provider re-renders
   // must not steal focus back to the first control mid-pairing.
@@ -76,17 +78,21 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
       setQrSize(raw.length + quiet * 2);
       setQrPath(path);
     }).catch(() => {
-      if (live) setQrPath(null);
+      if (live) { setQrPath(null); setQrFailed(true); }
     });
     return () => { live = false; };
   }, [uri]);
 
   async function copy() {
+    setCopyFailed(false);
     try {
+      if (!navigator.clipboard) throw new Error("clipboard unavailable");
       await navigator.clipboard.writeText(uri);
       setCopied(true);
+      window.setTimeout(() => setCopied(false), 2500);
     } catch {
       setCopied(false);
+      setCopyFailed(true);
     }
   }
 
@@ -100,7 +106,7 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
     >
       <div
         ref={dialogRef}
-        className="w-full max-w-[340px] rounded-2xl border border-line-strong bg-ink p-5 text-center"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-[340px] overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-ink p-5 text-center"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -125,7 +131,7 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
               <path d={qrPath} fill="#000" />
             </svg>
           ) : (
-            <p className="px-4 text-[12px] text-black">Preparing QR code…</p>
+            <p className="px-4 text-[12px] leading-5 text-black">{qrFailed ? "QR code could not be prepared. Use “Open in wallet app” or copy the pairing link below instead." : "Preparing QR code…"}</p>
           )}
         </div>
         <a href={uri} className="btn mt-4 flex h-11 w-full items-center justify-center text-[13px]">
@@ -139,6 +145,7 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
           {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
           {copied ? "Pairing link copied" : "Copy pairing link"}
         </button>
+        {copyFailed ? <p role="alert" className="mt-2 break-all text-[12px] leading-5 text-gold">Copy is unavailable in this browser. Open the wallet app button above instead.</p> : null}
       </div>
     </div>
   );

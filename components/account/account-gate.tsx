@@ -286,7 +286,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
               <Link
                 href="/"
                 onClick={exitRecovery}
-                className="focus-ring inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-faint transition hover:text-paper"
+                className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-faint transition hover:text-paper"
               >
                 <ArrowLeft size={13} /> Cancel and return to the site
               </Link>
@@ -453,7 +453,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                     type="button"
                     onClick={() => setShowPassword((visible) => !visible)}
                     aria-label={showPassword ? "Hide password" : "Show password"}
-                    className="focus-ring absolute right-3 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint transition hover:text-paper"
+                    className="touch-target focus-ring absolute right-1 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full text-faint transition hover:text-paper"
                   >
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
@@ -464,7 +464,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => switchMode("reset")}
-                className="focus-ring justify-self-end rounded-full px-1 text-[12px] text-faint underline-offset-4 transition hover:text-paper hover:underline"
+                className="focus-ring inline-flex min-h-11 items-center justify-self-end rounded-full px-2 text-[12px] text-faint underline-offset-4 transition hover:text-paper hover:underline"
               >
                 Forgot password?
               </button>
@@ -501,7 +501,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => switchMode(mode === "signin" ? "signup" : "signin")}
-              className="focus-ring flex-1 text-left text-[12px] leading-6 text-faint underline-offset-4 hover:text-paper hover:underline"
+              className="focus-ring flex min-h-11 flex-1 items-center text-left text-[12px] leading-6 text-faint underline-offset-4 hover:text-paper hover:underline"
             >
               {mode === "signin"
                 ? "New to PLUCO? Create an account"
@@ -515,7 +515,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
         <div className="mt-6 flex justify-center">
           <Link
             href="/"
-            className="focus-ring inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-faint transition hover:text-paper"
+            className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-faint transition hover:text-paper"
           >
             <ArrowLeft size={13} /> Back to the site
           </Link>

@@ -158,17 +158,17 @@ export default function AppWallet() {
                 type="button"
                 onClick={() => void refreshBalance()}
                 disabled={loadingBalance}
-                className="btn-secondary h-9 disabled:opacity-60"
+                className="btn-secondary disabled:opacity-60"
               >
                 <RefreshCw size={13} aria-hidden="true" className={loadingBalance ? "animate-spin" : undefined} />
                 Refresh balance
               </button>
-              <button type="button" onClick={() => void copyAddress()} className="btn-secondary h-9">
+              <button type="button" onClick={() => void copyAddress()} className="btn-secondary">
                 {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                 {copied ? "Copied" : "Copy address"}
               </button>
               <a
-                className="btn-secondary h-9"
+                className="btn-secondary"
                 href={"https://basescan.org/address/" + account}
                 target="_blank"
                 rel="noreferrer"
@@ -183,7 +183,7 @@ export default function AppWallet() {
                     void switchToBase().catch((cause: unknown) =>
                       setSwitchError(cause instanceof Error ? cause.message : "Could not switch to Base."));
                   }}
-                  className="btn-secondary h-9 text-gold"
+                  className="btn-secondary text-gold"
                 >
                   <AlertTriangle size={13} aria-hidden="true" /> Switch to Base
                 </button>
@@ -192,7 +192,7 @@ export default function AppWallet() {
             <div className="mt-5 border-t border-line pt-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-[11px] text-faint">Tokens on Base</p>
-                <Link href="/trade" className="text-[11px] text-mute underline underline-offset-4 hover:text-paper">Trade tokens</Link>
+                <Link href="/trade" className="inline-flex min-h-11 items-center text-[11px] text-mute underline underline-offset-4 hover:text-paper">Trade tokens</Link>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
                 <LiveIndicator feed={priceFeed} now={clock} />
@@ -204,10 +204,11 @@ export default function AppWallet() {
                       if (token.address === NATIVE_ETH) continue;
                       const raw = tokenBalances[token.address.toLowerCase()];
                       const value = raw && raw !== "—" ? usdValue(Number(raw.replace(/,/g, "")), priceFor(priceFeed, token.address)) : null;
-                      if (value === null) { if (raw && raw !== "—" && Number(raw.replace(/,/g, "")) > 0) complete = false; }
-                      else total += value;
+                      if (raw === undefined || raw === "—") complete = false;
+                      else if (value === null && Number(raw.replace(/,/g, "")) > 0) complete = false;
+                      else if (value !== null) total += value;
                     }
-                    return "Total ≈ " + formatTokenPrice(total) + (complete ? "" : " (partial)");
+                    return balance === null && Object.keys(tokenBalances).length === 0 ? "Total ≈ —" : "Total ≈ " + formatTokenPrice(total) + (complete ? "" : " (partial)");
                   })()}
                 </p>
               </div>
@@ -241,6 +242,7 @@ export default function AppWallet() {
                   return { token, symbol: token.symbol, name: token.name, balance, usd: balance === null ? null : usdValue(balance, priceFor(priceFeed, token.address)) };
                 });
                 const visible = filterSortPortfolio(rows, { heldOnly, sort });
+                if (Object.keys(tokenBalances).length === 0) return <p role="status" className="mt-3 flex items-center gap-2 text-[12.5px] text-mute"><Loader2 size={14} className="animate-spin" aria-hidden="true" /> Reading token balances from Base…</p>;
                 if (!visible.length) {
                   return (
                     <p className="mt-3 rounded-2xl border border-dashed border-line-strong px-5 py-8 text-center text-[13px] leading-6 text-mute">
@@ -254,12 +256,12 @@ export default function AppWallet() {
               <ul className="mt-3 divide-y divide-line">
                 {visible.map(({ token }) => (
                   <li key={token.address} className="flex items-center justify-between gap-3 py-2.5">
-                    <Link href={tokenPagePath(token)} className="flex min-h-[44px] items-center gap-2.5 text-[13px] text-paper" aria-label={token.symbol + " price and data"}>
+                    <Link href={tokenPagePath(token)} className="flex min-h-[44px] min-w-0 items-center gap-2.5 text-[13px] text-paper" aria-label={token.symbol + " price and data"}>
                       <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
-                      {token.symbol} <span className="text-[11px] text-mute">{token.name}</span>
+                      <span className="shrink-0">{token.symbol}</span> <span title={token.name} className="min-w-0 truncate text-[11px] text-mute">{token.name}</span>
                     </Link>
-                    <span className="text-right">
-                      <span className="num block text-[13px] text-body">{tokenBalances[token.address.toLowerCase()] ?? "…"} {token.symbol}</span>
+                    <span className="shrink-0 text-right">
+                      <span className="num block text-[13px] text-body">{(() => { const raw = tokenBalances[token.address.toLowerCase()]; const parsed = parseBalance(raw); return raw === "—" ? "—" : parsed === null ? "…" : parsed.toLocaleString(undefined, { maximumFractionDigits: 6 }); })()} {token.symbol}</span>
                       <span className="num block text-[11px] text-mute">
                         {(() => { const raw = tokenBalances[token.address.toLowerCase()]; const v = raw && raw !== "—" ? usdValue(Number(raw.replace(/,/g, "")), priceFor(priceFeed, token.address)) : null; return v === null ? "" : "≈ " + formatTokenPrice(v) + " · "; })()}
                         <LivePrice price={priceFor(priceFeed, token.address)} />

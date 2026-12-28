@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { activeFilterCount, applyFilters, defaultFilters, matchesFilters, priceExtent, statusLabel, toggle, toggleTrait, traitFacets } from "../lib/market/filters.ts";
 import { rarityScores, traitShare, withRarity } from "../lib/market/rarity.ts";
-import { compact, ethLabel, formatEth, percent, shortAddress, sweepTotal, timeAgo } from "../lib/market/format.ts";
+import { compact, ethLabel, formatEth, listedPercentLabel, percent, shortAddress, sweepTotal, timeAgo } from "../lib/market/format.ts";
 import { IPFS_GATEWAY, resolveUri, safeImageUri } from "../lib/market/uri.ts";
 
 function item(overrides = {}) {
@@ -153,8 +153,9 @@ test("ETH formatters handle null, zero, tiny and large values", () => {
   assert.equal(formatEth(0), "0");
   assert.equal(formatEth(1.23456789, 4), "1.2346");
   assert.equal(formatEth(0.0001), "0.0001");
-  assert.equal(formatEth(0.00005), "5.00e-5");
-  assert.equal(formatEth(0.00001), "1.00e-5");
+  assert.equal(formatEth(0.00005), "<0.0001");
+  assert.equal(formatEth(0.00001), "<0.0001");
+  assert.equal(formatEth(-0.00005), "-<0.0001");
   assert.equal(formatEth(1234.56), "1,235");
   assert.equal(ethLabel(1.5), "1.5 ETH");
   assert.equal(ethLabel(null), "—");
@@ -175,11 +176,27 @@ test("compact numbers, percentages, addresses and sweep totals format predictabl
   assert.equal(sweepTotal([]), 0);
   assert.equal(timeAgo(null), "—");
   const now = Math.floor(Date.now() / 1000);
-  assert.match(timeAgo(now), /^\ds ago$/);
+  assert.equal(timeAgo(now), "just now");
+  assert.equal(timeAgo(now + 60), "just now");
+  assert.match(timeAgo(now - 30), /^30s ago$/);
   assert.match(timeAgo(now - 120), /^2m ago$/);
   assert.match(timeAgo(now - 7200), /^2h ago$/);
   assert.match(timeAgo(now - 172800), /^2d ago$/);
   assert.match(timeAgo(now - 5_000_000), /^1mo ago$/);
+  assert.match(timeAgo(now - 63_072_000), /^2y ago$/);
+});
+
+test("listed percent label never rounds a real share to 0% or 100%", () => {
+  assert.equal(listedPercentLabel(null), null);
+  assert.equal(listedPercentLabel(undefined), null);
+  assert.equal(listedPercentLabel(Number.NaN), null);
+  assert.equal(listedPercentLabel(0), "0%");
+  assert.equal(listedPercentLabel(0.4), "<1%");
+  assert.equal(listedPercentLabel(1), "1%");
+  assert.equal(listedPercentLabel(12.34), "12.3%");
+  assert.equal(listedPercentLabel(99), "99%");
+  assert.equal(listedPercentLabel(99.6), ">99%");
+  assert.equal(listedPercentLabel(100), "100%");
 });
 
 test("metadata URIs resolve only for http(s), ipfs and inline JSON", () => {

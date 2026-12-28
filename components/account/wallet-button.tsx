@@ -77,7 +77,7 @@ export function WalletButton({ className = "" }: { className?: string }) {
       <button
         type="button"
         onClick={() => void signOut()}
-        className="flex w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[12px] text-body hover:bg-paper/[.06]"
+        className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[12px] text-body hover:bg-paper/[.06]"
       >
         <LogOut size={13} className="shrink-0" /> Sign out of PLUCO account
       </button>
@@ -128,15 +128,6 @@ export function WalletButton({ className = "" }: { className?: string }) {
     className,
   );
 
-  if (connecting) {
-    return (
-      <button type="button" disabled className={cls + " opacity-60"}>
-        <Wallet size={14} strokeWidth={1.75} />
-        Connecting…
-      </button>
-    );
-  }
-
   return (
     <div className="relative" ref={ref}>
       <div className="flex items-center gap-1.5 sm:gap-2">
@@ -145,15 +136,17 @@ export function WalletButton({ className = "" }: { className?: string }) {
           onClick={(event) => togglePanel("login", event.currentTarget)}
           aria-haspopup="menu"
           aria-expanded={open && intent === "login"}
-          className={cls}
+          disabled={connecting}
+          className={cls + (connecting ? " opacity-60" : "")}
         >
-          Log in
+          {connecting ? "Connecting…" : "Log in"}
         </button>
         <button
           type="button"
           onClick={(event) => togglePanel("signup", event.currentTarget)}
           aria-haspopup="menu"
           aria-expanded={open && intent === "signup"}
+          disabled={connecting}
           className={cn(
             "focus-ring inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-paper px-3.5 text-[13px] font-semibold text-ink transition hover:bg-paper/85 sm:px-5",
             className,
@@ -187,14 +180,14 @@ export function WalletButton({ className = "" }: { className?: string }) {
           <Link
             href="/wallet"
             onClick={() => setOpen(false)}
-            className="mt-2 flex w-full min-w-0 items-center gap-2 border-t border-line px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
+            className="mt-2 flex min-h-11 w-full min-w-0 items-center gap-2 border-t border-line px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
           >
             <Plus size={13} /> Legacy device wallet
           </Link>
           <Link
             href="/connect"
             onClick={() => setOpen(false)}
-            className="flex w-full min-w-0 items-center gap-2 px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
+            className="flex min-h-11 w-full min-w-0 items-center gap-2 px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
           >
             <Info size={13} /> About wallet connection
           </Link>

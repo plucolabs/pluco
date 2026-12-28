@@ -304,12 +304,16 @@ export function priceAgeLabel(updatedAt: number, now: number): string | null {
   if (!updatedAt) return null;
   const seconds = Math.max(0, Math.round((now - updatedAt) / 1000));
   if (seconds < 60) return seconds + "s ago";
-  return Math.round(seconds / 60) + "m ago";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return minutes + "m ago";
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? hours + "h ago" : Math.round(hours / 24) + "d ago";
 }
 
 /** Live price formatting: stables keep 4-6dp so real depeg drift shows. */
 export function formatTokenPrice(priceUsd: number | null | undefined): string {
   if (priceUsd === null || priceUsd === undefined || !Number.isFinite(priceUsd) || priceUsd <= 0) return "—";
+  if (priceUsd < 0.000001) return "$" + priceUsd.toPrecision(2);
   const digits = priceUsd >= 100 ? 2 : priceUsd >= 10 ? 3 : priceUsd >= 0.1 ? 4 : 6;
   return new Intl.NumberFormat("en-US", {
     style: "currency", currency: "USD",

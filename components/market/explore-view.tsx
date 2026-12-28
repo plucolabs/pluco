@@ -22,7 +22,7 @@ const PAGE_SIZE = 36;
 
 export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
   const { account } = useWallet();
-  const { loading, catalog, error, stale, catalogAgeSeconds } = useCatalog();
+  const { loading, catalog, error, stale, catalogAgeSeconds, reload } = useCatalog();
   const activityStats = useActivityStats();
   const searchParams = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
@@ -75,7 +75,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
   }, [collections]);
 
   const filtered = useMemo(() => applyFilters(items, filters), [items, filters]);
-  const extent = useMemo(() => priceExtent(filtered), [filtered]);
+  const extent = useMemo(() => priceExtent(items), [items]);
   // Basket holds every selected item, even ones the current filters hide.
   const selected = useMemo(() => items.filter((item) => basket.includes(item.id)), [items, basket]);
 
@@ -108,7 +108,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
   }
 
   return (
-    <div className="market-enter pb-20">
+    <div className={"market-enter " + (selected.length ? "pb-[380px] lg:pb-20" : "pb-20")}>
           <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {[
               { label: "Listed in scan", value: compact(listedCount), icon: ListChecks },
@@ -117,7 +117,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
               { label: "Registered collections", value: registeredCount === null ? "—" : compact(registeredCount), icon: Landmark },
             ].map(({ label, value, icon: Icon }) => (
               <div key={label} className="rounded-xl border border-line bg-surface px-3 py-2.5">
-                <p className="flex items-center gap-1.5 text-[11px] text-faint"><Icon size={14} aria-hidden="true" />{label}</p>
+                <p className="flex min-h-[28px] items-start gap-1.5 text-[11px] leading-4 text-faint"><Icon size={12} aria-hidden="true" className="mt-0.5 shrink-0" />{label}</p>
                 <p className="num mt-0.5 text-[18px] font-semibold text-paper">{value}</p>
               </div>
             ))}
@@ -131,9 +131,9 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
                       <h2 className="flex items-center gap-2 text-[18px] sm:text-[20px]"><Flame size={18} aria-hidden="true" className="text-mute" />Trending collections</h2>
                       <p className="mt-1 text-[11px] leading-5 text-faint">Ranked by sale volume in the recent activity window, then listed count. {ACTIVITY_STATS_NOTE}</p>
                     </div>
-                    <Link href="/rankings" className="link-underline inline-flex items-center gap-1.5 text-[12px] text-mute hover:text-paper"><Trophy size={14} aria-hidden="true" />All rankings</Link>
+                    <Link href="/rankings" className="link-underline inline-flex min-h-11 shrink-0 items-center gap-1.5 text-[12px] text-mute hover:text-paper"><Trophy size={14} aria-hidden="true" />All rankings</Link>
                   </div>
-                  <div className="grid gap-2">
+                  <div className="grid gap-2 lg:grid-cols-2">
                 {trending.map((collection) => (
                   <CollectionCard key={collection.key} collection={collection} />
                 ))}
@@ -144,7 +144,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
           {error ? (
                 <p role="alert" className="mb-5 flex items-start gap-2.5 rounded-2xl border border-line bg-surface px-4 py-3 text-[12.5px] text-gold">
           <TriangleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
-          <span>{error} Live inventory is unavailable until the Base read succeeds. No sample inventory is substituted.</span>
+          <span className="min-w-0 flex-1">{error} {items.length ? "Showing the last read catalog." : "Live inventory is unavailable until the Base read succeeds."} No sample inventory is substituted.</span><button type="button" onClick={reload} className="btn-secondary shrink-0 px-3 text-[12px]">Retry</button>
         </p>
       ) : null}
 
@@ -159,7 +159,8 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[208px_minmax(0,1fr)]">
-        <div className={railOpen ? "block" : "hidden lg:block"}>
+        <div className={railOpen ? "fixed inset-x-3 top-[60px] bottom-3 z-[95] overflow-y-auto rounded-2xl bg-ink p-3 shadow-2xl lg:static lg:overflow-visible lg:bg-transparent lg:p-0 lg:shadow-none" : "hidden lg:block"}>
+          <button type="button" onClick={() => setRailOpen(false)} className="btn btn-light mb-3 w-full text-[12.5px] lg:hidden">Show {filtered.length} items</button>
           <p className="mb-3 text-[11px] leading-5 text-faint">
             Trait filters pool traits across listed collections, showing the top 8 values per trait.
             Rarity rank is among listed items in the same collection, not the whole supply.
@@ -222,8 +223,8 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
 
           <p className="mt-6 flex items-center gap-2 text-[11px] leading-5 text-faint">
             <Info size={14} aria-hidden="true" className="shrink-0" />
-            Only active listings read from Base are shown; a listing does not by itself prove registry status. Historical sales and offers are not fabricated. {CATALOG_SCAN_NOTE}
-            <Link href="/collections" className="link-underline inline-flex shrink-0 items-center gap-1 text-mute"><LayoutGrid size={14} aria-hidden="true" />Collections</Link>
+            Only active listings read from Base are shown; a listing does not by itself prove registry status. Historical sales and offers are not fabricated.
+            <Link href="/collections" className="link-underline inline-flex min-h-11 shrink-0 items-center gap-1 text-mute"><LayoutGrid size={14} aria-hidden="true" />Collections</Link>
           </p>
         </div>
       </div>

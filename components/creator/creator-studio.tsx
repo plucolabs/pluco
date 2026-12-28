@@ -506,7 +506,7 @@ export function CreatorStudio() {
       </header>
 
       {notice ? (
-        <p role="status" className="break-all rounded-2xl border border-line bg-surface p-4 text-sm">
+        <p role="status" className="fixed inset-x-3 bottom-3 z-[95] max-h-[40dvh] overflow-y-auto break-all rounded-2xl border border-line-strong bg-ink/95 p-4 text-sm shadow-2xl backdrop-blur-xl sm:left-auto sm:right-6 sm:max-w-[440px]">
           {notice}
           {txHash ? (
             <a className="link-underline ml-2 inline-flex items-center gap-1" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">
@@ -544,8 +544,8 @@ export function CreatorStudio() {
           {
             label: "Add 1:1 collection artwork",
             done: collections.some((row) => Boolean(row.meta?.coverImage)),
-            href: "#import",
-            cta: "In Settings below",
+            href: first ? "#collection-" + first.address : "/launch",
+            cta: "Open Settings below",
           },
           {
             label: "List a piece for sale",
@@ -555,6 +555,7 @@ export function CreatorStudio() {
           },
         ];
         const doneCount = steps.filter((step) => step.done).length;
+        if (loading && collections.length === 0) return <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7" role="status"><p className="text-[13px] text-faint">Reading your creator checklist from Base…</p></section>;
         if (doneCount === steps.length) return null;
         return (
           <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7" aria-label="Creator checklist">
@@ -577,7 +578,7 @@ export function CreatorStudio() {
                     <span className={step.done ? "text-mute line-through" : ""}>{step.label}</span>
                   </span>
                   {!step.done ? (
-                    <Link href={step.href} className="shrink-0 text-[12px] font-semibold text-paper hover:underline">
+                    <Link href={step.href} className="inline-flex min-h-11 shrink-0 items-center text-[12px] font-semibold text-paper hover:underline">
                       {step.cta}
                     </Link>
                   ) : null}
@@ -607,7 +608,7 @@ export function CreatorStudio() {
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Studio totals">
         {[
-          { label: "Collections", value: compact(collections.length) },
+          { label: "Collections", value: loading && collections.length === 0 ? "…" : compact(collections.length) },
           { label: "Items minted", value: totals.items === null ? "—" : compact(totals.items), hint: totals.items === null ? "some supplies unread" : undefined },
           { label: "Listed now", value: totals.listed === null ? "—" : compact(totals.listed), hint: totals.listed === null ? "catalog scan unavailable" : "in catalog scan" },
           {
@@ -617,8 +618,8 @@ export function CreatorStudio() {
           },
           {
             label: "Marketplace proceeds to withdraw",
-            value: marketplaceCreditTotal === null ? "—" : formatEther(marketplaceCreditTotal) + " ETH",
-            hint: marketplaceCreditTotal === null ? "balance unknown — read failed" : credits.legacyAddress ? "current + legacy marketplace" : "current marketplace",
+            value: loading && collections.length === 0 ? "…" : marketplaceCreditTotal === null ? "—" : formatEth(Number(formatEther(marketplaceCreditTotal))) + " ETH",
+            hint: loading && collections.length === 0 ? "reading from Base…" : marketplaceCreditTotal === null ? "balance unknown — read failed" : credits.legacyAddress ? "current + legacy marketplace" : "current marketplace",
           },
         ].map((stat) => (
           <div key={stat.label} className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
@@ -649,7 +650,7 @@ export function CreatorStudio() {
               <div>
                 <p className="text-[12px] text-mute">{row.label}</p>
                 <p className="num mt-0.5 text-[16px] font-semibold text-paper">
-                  {row.balance === null ? "— unknown" : formatEther(row.balance) + " ETH"}
+                  {row.balance === null ? "— unknown" : <span title={formatEther(row.balance) + " ETH"}>{formatEth(Number(formatEther(row.balance)))} ETH</span>}
                 </p>
               </div>
               <button
@@ -680,7 +681,7 @@ export function CreatorStudio() {
           <div className="flex items-center justify-between gap-3 py-3">
             <p className="text-[12px] font-medium text-paper">Total marketplace credits</p>
             <p className="num text-[16px] font-semibold text-paper">
-              {marketplaceCreditTotal === null ? "— unknown" : formatEther(marketplaceCreditTotal) + " ETH"}
+              {marketplaceCreditTotal === null ? "— unknown" : <span title={formatEther(marketplaceCreditTotal) + " ETH"}>{formatEth(Number(formatEther(marketplaceCreditTotal)))} ETH</span>}
             </p>
           </div>
         </div>
@@ -702,18 +703,18 @@ export function CreatorStudio() {
             <span className="text-xs text-body">Collection contract address</span>
             <input value={importAddress} disabled={busy !== ""} onChange={(event) => setImportAddress(event.target.value)}
               placeholder="0x…" spellCheck={false}
-              className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper disabled:opacity-50" />
+              className="focus-ring mt-2 h-11 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper disabled:opacity-50" />
           </label>
           <label className="block">
             <span className="text-xs text-body">Name <span className="text-faint">(blank = read from contract)</span></span>
             <input value={importName} disabled={busy !== ""} onChange={(event) => setImportName(event.target.value)}
               placeholder="Collection name"
-              className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper disabled:opacity-50" />
+              className="focus-ring mt-2 h-11 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper disabled:opacity-50" />
           </label>
           <label className="block">
             <span className="text-xs text-body">Category</span>
             <input value={importCategory} disabled={busy !== ""} onChange={(event) => setImportCategory(event.target.value)}
-              className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper disabled:opacity-50" />
+              className="focus-ring mt-2 h-11 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper disabled:opacity-50" />
           </label>
           <div className="flex items-end">
             <button type="button" disabled={busy !== "" || !importAddress.trim()} onClick={() => void importCollection()} className="btn disabled:opacity-40">
@@ -781,7 +782,7 @@ export function CreatorStudio() {
               const isOwner = row.owner.toLowerCase() === account.toLowerCase();
               const isEditing = editing === row.address;
               return (
-                <article key={row.address} className="overflow-hidden rounded-2xl border border-line bg-surface">
+                <article key={row.address} id={"collection-" + row.address} className="scroll-mt-24 overflow-hidden rounded-2xl border border-line bg-surface">
                   {row.meta?.bannerImage ? (
                     <div className="h-24 overflow-hidden bg-surface-2 sm:h-32">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -875,14 +876,14 @@ export function CreatorStudio() {
                       ))}
                     </dl>
                     <p className="mt-3 text-[11.5px] text-faint">
-                      {row.price === null ? "No primary mint price on this contract." : "Primary mint price " + row.price + " ETH (fixed at deploy)."}
+                      {row.price === null ? "No primary mint price on this contract." : "Primary mint price " + formatEth(Number(row.price)) + " ETH (fixed at deploy)."}
                       {" "}Supply and price cannot be changed after deployment.
                     </p>
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border border-line bg-ink/40 p-3.5">
                       <div>
                         <p className="text-[11px] uppercase tracking-[.12em] text-faint">Primary mint proceeds (collection contract)</p>
                         <p className="num mt-1 text-[16px] font-semibold text-paper">
-                          {row.contractBalance === null ? "— unknown" : formatEther(row.contractBalance) + " ETH"}
+                          {row.contractBalance === null ? "— unknown" : <span title={formatEther(row.contractBalance) + " ETH"}>{formatEth(Number(formatEther(row.contractBalance)))} ETH</span>}
                         </p>
                         <p className="mt-0.5 text-[11px] leading-5 text-faint">
                           {row.contractBalance === null
@@ -1031,7 +1032,7 @@ export function CreatorStudio() {
                                   onChange={(event) => setRoyaltyInput(event.target.value)}
                                   inputMode="decimal"
                                   placeholder="7.5"
-                                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
+                                  className="focus-ring mt-2 h-11 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
                                 />
                               </label>
                               <label className="block">
@@ -1041,7 +1042,7 @@ export function CreatorStudio() {
                                   disabled={!isOwner}
                                   onChange={(event) => { setRoyaltyReceiver(event.target.value); setRoyaltyReceiverConfirmed(false); }}
                                   placeholder="0x…"
-                                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper"
+                                  className="focus-ring mt-2 h-11 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper"
                                 />
                               </label>
                             </div>

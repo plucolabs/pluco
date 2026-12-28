@@ -49,7 +49,7 @@ import {
 import { isAddress } from "@/lib/chain-config";
 import { readCollectionMetadata, readContractURI, type CollectionMetadata } from "@/lib/collection-metadata";
 import { useCatalog } from "@/lib/market/use-catalog";
-import { compact, formatEth, timeAgo } from "@/lib/market/format";
+import { compact, formatEth, listedPercentLabel, timeAgo } from "@/lib/market/format";
 import { activityStatsByCollection, listedPercent, traitFacetsFor, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 import { OFFER_SCAN_NOTE } from "@/lib/market/collection-chain";
 import { safeMetadataHref } from "@/lib/market/uri";
@@ -86,9 +86,9 @@ const SORTS: { key: ItemSort; label: string }[] = [
 
 function Stat({ label, icon: Icon, children, hint }: { label: string; icon: LucideIcon; children: React.ReactNode; hint?: string }) {
   return (
-    <div className="min-w-0 px-4 py-3.5 sm:px-5">
+    <div className="min-w-0 bg-surface px-4 py-3.5 sm:px-5">
       <dt className="flex items-center gap-1.5 truncate text-[11px] text-faint">
-        <Icon size={14} aria-hidden="true" className="shrink-0" />
+        <Icon size={12} aria-hidden="true" className="shrink-0" />
         {label}
       </dt>
       <dd className="num mt-1 flex items-center gap-1.5 truncate text-[16px] font-semibold text-paper sm:text-[18px]">
@@ -116,6 +116,9 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   const [events, setEvents] = useState<ActivityEvent[] | null>(null);
   const [activityError, setActivityError] = useState("");
   const [chainOffers, setChainOffers] = useState<Offer[] | null | undefined>(undefined);
+  const [offersError, setOffersError] = useState("");
+  const [offersNonce, setOffersNonce] = useState(0);
+  const [itemWindow, setItemWindow] = useState(36);
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
 
@@ -228,16 +231,16 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
     let live = true;
     readCollectionOffers(data.address, name, tokenIdsKey ? tokenIdsKey.split(",").map(Number) : [])
       .then((result) => {
-        if (live) setChainOffers(result);
+        if (live) { setChainOffers(result); setOffersError(""); }
       })
-      .catch(() => {
-        if (live) setChainOffers([]);
+      .catch((cause: unknown) => {
+        if (live) { setChainOffers([]); setOffersError(cause instanceof Error ? cause.message : "Onchain offers could not be read."); }
       });
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, itemsResult]);
+  }, [data, itemsResult, offersNonce]);
 
   const localOffers = useMemo<Offer[]>(() => {
     if (typeof window === "undefined") return [];
@@ -300,7 +303,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   if (invalid) {
     return (
       <main className="wrap py-16">
-        <p role="alert" className="flex items-center gap-2 text-sm leading-6 text-gold"><TriangleAlert size={16} aria-hidden="true" />That is not a valid contract address.</p>
+        <p role="alert" className="flex items-center gap-2 text-sm leading-6 text-gold"><TriangleAlert size={16} aria-hidden="true" />That is not a valid contract address.</p><Link href="/collections" className="link-underline mt-4 inline-flex min-h-11 items-center gap-1.5 text-sm text-paper"><ArrowLeft size={14} aria-hidden="true" /> Back to collections</Link>
       </main>
     );
   }
@@ -318,7 +321,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   if (detail.error) {
     return (
       <main className="wrap py-16">
-        <p role="alert" className="flex items-center gap-2 text-sm leading-6 text-gold"><TriangleAlert size={16} aria-hidden="true" className="shrink-0" />{detail.error}</p>
+        <p role="alert" className="flex items-center gap-2 text-sm leading-6 text-gold"><TriangleAlert size={16} aria-hidden="true" className="shrink-0" />{detail.error}</p><div className="mt-4 flex flex-wrap gap-3"><button type="button" onClick={() => window.location.reload()} className="btn-secondary px-4 text-[12.5px]">Retry</button><Link href="/collections" className="link-underline inline-flex min-h-11 items-center gap-1.5 text-sm text-paper"><ArrowLeft size={14} aria-hidden="true" /> Back to collections</Link></div>
       </main>
     );
   }
@@ -401,7 +404,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                 rel="noreferrer"
                 aria-label={label}
                 title={label}
-                className="focus-ring grid size-10 place-items-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper"
+                className="focus-ring grid size-11 place-items-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper"
               >
                 <Icon size={16} aria-hidden="true" />
               </a>
@@ -414,13 +417,14 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                 const url = window.location.href;
                 if (navigator.share) {
                   void navigator.share({ title: name, url }).catch(() => undefined);
-                } else {
-                  void navigator.clipboard?.writeText(url);
-                  setShared(true);
-                  window.setTimeout(() => setShared(false), 1600);
+                } else if (navigator.clipboard) {
+                  void navigator.clipboard.writeText(url).then(() => {
+                    setShared(true);
+                    window.setTimeout(() => setShared(false), 1600);
+                  }).catch(() => undefined);
                 }
               }}
-              className="focus-ring grid size-10 place-items-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper"
+              className="focus-ring grid size-11 place-items-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper"
             >
               {shared ? <Check size={16} aria-hidden="true" /> : <Share2 size={16} aria-hidden="true" />}
             </button>
@@ -441,9 +445,9 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                 void navigator.clipboard?.writeText(data.address).then(() => {
                   setCopied(true);
                   window.setTimeout(() => setCopied(false), 1600);
-                });
+                }).catch(() => undefined);
               }}
-              className="focus-ring inline-flex h-10 items-center gap-2 rounded-full border border-line bg-surface px-4 font-mono text-[12px] text-body transition hover:border-line-strong hover:text-paper"
+              className="focus-ring inline-flex h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 font-mono text-[12px] text-body transition hover:border-line-strong hover:text-paper"
               aria-label="Copy contract address"
             >
               {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />} {shortAddress(data.address)}
@@ -452,7 +456,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               href={basescanAddress(data.address)}
               target="_blank"
               rel="noreferrer"
-              className="focus-ring inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-4 text-[12.5px] font-medium text-body transition hover:border-line-strong hover:text-paper"
+              className="focus-ring inline-flex h-11 items-center gap-1.5 rounded-full border border-line bg-surface px-4 text-[12.5px] font-medium text-body transition hover:border-line-strong hover:text-paper"
             >
               BaseScan <ExternalLink size={14} aria-hidden="true" />
             </a>
@@ -473,7 +477,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13.5px] text-body">
             <User size={14} aria-hidden="true" className="text-faint" />
             Created by{" "}
-            <Link href={"/profile/view/?address=" + data.artist} className="font-mono text-[13px] text-paper hover:underline">
+            <Link href={"/profile/view/?address=" + data.artist} className="inline-flex min-h-11 items-center font-mono text-[13px] text-paper hover:underline">
               {shortAddress(data.artist)}
             </Link>
             <span aria-hidden="true">·</span>
@@ -483,7 +487,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               <span className="inline-flex items-center gap-1"><Ban size={14} aria-hidden="true" />Delisted by the artist</span>
             )}
             <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1"><Clock size={14} aria-hidden="true" className="text-faint" />Registered {new Date(data.registeredAt * 1000).toLocaleDateString()}</span>
+            <span className="inline-flex items-center gap-1"><Clock size={14} aria-hidden="true" className="text-faint" />Registered <span title={new Date(data.registeredAt * 1000).toLocaleString()}>{new Date(data.registeredAt * 1000).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</span></span>
           </p>
           {meta?.description ? (
             <p className="mt-3 max-w-[720px] text-[14px] leading-6 text-body">{meta.description}</p>
@@ -495,7 +499,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
         </div>
 
         {/* Stats bar */}
-        <dl className="mt-7 grid grid-cols-2 divide-x divide-line overflow-hidden rounded-2xl border border-line bg-surface sm:grid-cols-3 xl:grid-cols-6 [&>*:nth-child(n+3)]:border-t [&>*:nth-child(n+3)]:border-line sm:[&>*:nth-child(n+3)]:border-t-0 xl:[&>*]:border-t-0">
+        <dl className="mt-7 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-4 xl:grid-cols-7">
           <Stat label="Items" icon={STAT_ICONS.items} hint={data.maxSupply ? "of " + compact(data.maxSupply) + " max" : undefined}>
             {data.minted === null ? "—" : compact(data.minted)}
           </Stat>
@@ -505,7 +509,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <Stat label="Floor price" icon={STAT_ICONS.floor} hint={catalogLoading && !catalog ? "reading catalog…" : catalogError && !summary ? "catalog unavailable" : "in catalog scan"}>
             {floor === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(floor)} ETH</>}
           </Stat>
-          <Stat label="Listed" icon={STAT_ICONS.listed} hint={catalogLoading && !catalog ? "reading catalog…" : catalogError && !summary ? "unknown — catalog unavailable" : listedPct === null ? "in catalog scan" : listedPct.toFixed(1) + "% of items · scan"}>
+          <Stat label="Listed" icon={STAT_ICONS.listed} hint={catalogLoading && !catalog ? "reading catalog…" : catalogError && !summary ? "unknown — catalog unavailable" : listedPct === null ? "in catalog scan" : listedPercentLabel(listedPct) + " of items · scan"}>
             {catalogLoading && !catalog ? "…" : catalogError && !summary ? "—" : compact(listedCount)}
           </Stat>
           <Stat label="Best offer" icon={STAT_ICONS.bestOffer} hint={bestOfferSource ?? undefined}>
@@ -514,9 +518,9 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <Stat
             label="Recent volume"
             icon={STAT_ICONS.volume}
-            hint={saleStats ? compact(saleStats.sales) + " sales in window" : "indexed window"}
+            hint={saleStats ? compact(saleStats.sales) + " sales in window" : events ? "0 sales in window" : activityError ? "activity unavailable" : "indexed window"}
           >
-            {saleStats === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(saleStats.volumeEth)} ETH</>}
+            {saleStats === null ? (events ? <><EthIcon size={12} className="text-accent-2" />0 ETH</> : "—") : <><EthIcon size={12} className="text-accent-2" />{formatEth(saleStats.volumeEth)} ETH</>}
           </Stat>
           <Stat
             label={lifetime.complete ? "Lifetime volume" : "Volume found so far"}
@@ -568,7 +572,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               href={safeMetadataHref(data.metadataURI)}
               target="_blank"
               rel="noreferrer"
-              className="link-underline inline-flex items-center gap-1 text-paper"
+              className="link-underline inline-flex min-h-11 items-center gap-1 text-paper"
             >
               Collection metadata <ExternalLink size={14} aria-hidden="true" />
             </a>
@@ -589,7 +593,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               aria-selected={tab === value}
               onClick={() => setTab(value)}
               className={cn(
-                "focus-ring -mb-px inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-[13.5px] font-medium transition",
+                "focus-ring -mb-px inline-flex min-h-11 items-center gap-1.5 border-b-2 px-4 py-2.5 text-[13.5px] font-medium transition",
                 tab === value ? "border-paper text-paper" : "border-transparent text-mute hover:text-paper"
               )}
             >
@@ -625,7 +629,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                       aria-pressed={status === value}
                       onClick={() => setStatus(value)}
                       className={cn(
-                        "focus-ring inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition",
+                        "focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition",
                         status === value ? "bg-paper text-ink" : "text-mute hover:text-paper"
                       )}
                     >
@@ -655,7 +659,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               <div className="mt-4 space-y-2">
                 {facets.map((facet) => (
                   <div key={facet.type} className="flex flex-wrap items-center gap-1.5">
-                    <span className="w-24 shrink-0 truncate text-[11px] uppercase tracking-[.12em] text-faint">{facet.type}</span>
+                    <span title={facet.type} className="w-24 shrink-0 truncate text-[11px] uppercase tracking-[.12em] text-faint">{facet.type}</span>
                     {facet.values.map(({ value, count }) => {
                       const active = (traitFilter[facet.type] ?? []).includes(value);
                       return (
@@ -665,14 +669,14 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                           aria-pressed={active}
                           onClick={() => toggleTrait(facet.type, value)}
                           className={cn(
-                            "focus-ring inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-medium transition",
+                            "focus-ring inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-medium transition",
                             active
                               ? "border-paper bg-paper text-ink"
                               : "border-line bg-surface text-body hover:border-line-strong hover:text-paper"
                           )}
                         >
                           {active ? <Check size={14} aria-hidden="true" /> : null}
-                          {value} <span className="num opacity-60">{count}</span>
+                          <span title={value} className="min-w-0 truncate">{value}</span> <span className="num shrink-0 opacity-60">{count}</span>
                         </button>
                       );
                     })}
@@ -693,15 +697,16 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               </div>
             ) : visibleItems.length ? (
               <div className="mt-4">
-                <ItemGrid items={visibleItems} />
+                <ItemGrid items={visibleItems.slice(0, itemWindow)} />
+                {visibleItems.length > itemWindow ? <div className="mt-6 flex justify-center"><button type="button" onClick={() => setItemWindow((v) => v + 36)} className="btn btn-secondary text-[12px]">Load {Math.min(36, visibleItems.length - itemWindow)} more of {visibleItems.length}</button></div> : null}
               </div>
             ) : (
               <EmptyState icon={items.length ? SearchX : STAT_ICONS.mint} className="mt-4 rounded-2xl border border-dashed border-line-strong p-10">
-                <h2 className="mt-4 text-[18px]">{items.length ? "No items match." : "Nothing minted yet."}</h2>
+                <h2 className="mt-4 text-[18px]">{items.length ? "No items match." : itemsResult?.partial || (itemsResult && !itemsResult.enumerated) ? "No items found in this scan." : "Nothing minted yet."}</h2>
                 <p className="mx-auto mt-2 max-w-[420px] text-[13px] leading-6 text-mute">
                   {items.length
                     ? "Try a different search, status or trait filter."
-                    : "Items appear here automatically as they are minted on Base."}
+                    : itemsResult?.partial || (itemsResult && !itemsResult.enumerated) ? "The minted set could not be fully enumerated, so whether pieces exist is unknown from this scan." : "Items appear here automatically as they are minted on Base."}
                 </p>
               </EmptyState>
             )}
@@ -728,6 +733,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                 : ""}
               {OFFER_SCAN_NOTE}
             </p>
+            {offersError ? <p role="alert" className="mb-3 flex flex-wrap items-center gap-3 text-[12.5px] text-gold"><span className="min-w-0 flex-1">Onchain offers could not be read — this is not an empty offer book. {offersError}</span><button type="button" onClick={() => { setChainOffers(undefined); setOffersNonce((v) => v + 1); }} className="btn-secondary shrink-0 px-3 text-[12px]">Retry</button></p> : null}
             {chainOffers === undefined ? (
               <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
                 <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading the offer book…
@@ -748,11 +754,11 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                     {offers.map((offer) => (
                       <tr key={offer.id} className="border-b border-line/60 last:border-0 hover:bg-paper/[.03]">
                         <td className="num px-4 py-3 text-[13px] font-semibold text-paper">
-                          <span className="inline-flex items-center gap-1.5"><EthIcon size={9} className="text-accent-2" />{formatEth(offer.priceEth)} ETH</span>
+                          <span className="inline-flex items-center gap-1.5"><EthIcon size={11} className="text-accent-2" />{formatEth(offer.priceEth)} ETH</span>
                         </td>
                         <td className="px-4 py-3 text-[13px]">
                           {offer.tokenId !== null ? (
-                            <Link href={"/items/" + encodeURIComponent(offer.itemId) + "/"} className="text-paper hover:underline">
+                            <Link href={"/items/" + encodeURIComponent(offer.itemId) + "/"} className="inline-flex min-h-11 items-center text-paper hover:underline">
                               {name} <span className="num text-faint">#{offer.tokenId}</span>
                             </Link>
                           ) : (
@@ -761,13 +767,13 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                         </td>
                         <td className="px-4 py-3 font-mono text-[11.5px] text-mute">
                           {offer.from ? (
-                            <Link href={"/profile/view/?address=" + offer.from} className="hover:text-paper hover:underline">
+                            <Link href={"/profile/view/?address=" + offer.from} className="inline-flex min-h-11 items-center hover:text-paper hover:underline">
                               {shortAddress(offer.from)}
                             </Link>
                           ) : "—"}
                         </td>
                         <td className="num px-4 py-3 text-[12.5px] text-mute">
-                          {offer.expiresAt ? new Date(offer.expiresAt * 1000).toLocaleDateString() : "—"}
+                          {offer.expiresAt ? <span title={new Date(offer.expiresAt * 1000).toLocaleString()}>{new Date(offer.expiresAt * 1000).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</span> : "—"}
                         </td>
                         <td className="px-4 py-3 text-[12px] text-mute">
                           <span className="inline-flex items-center gap-1.5">
@@ -795,21 +801,20 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
       </div>
 
       {/* Mobile sticky floor/buy bar: floor + cheapest listed item, always reachable. */}
-      <div className="fixed inset-x-3 bottom-3 z-40 lg:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
+      {tab === "items" ? <div className="fixed inset-x-3 bottom-3 z-40 lg:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
         <div className="flex items-center gap-3 rounded-2xl border border-line-strong bg-ink/95 px-4 py-3 shadow-[0_18px_50px_rgba(0,0,0,.55)] backdrop-blur-xl">
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[11px] text-faint">{name} floor</p>
+            <p className="truncate text-[11px] text-faint">{cheapestListed ? "Floor · #" + cheapestListed.tokenId : name + " floor"}</p>
             <p className="num truncate text-[15px] font-semibold text-paper">
-              {floor === null ? "No listings in scan" : formatEth(floor) + " ETH"}
+              {cheapestListed?.priceEth != null ? formatEth(cheapestListed.priceEth) + " ETH" : floor === null ? "No listings in scan" : formatEth(floor) + " ETH"}
             </p>
           </div>
-          <WatchButton id={collectionWatchId(data.address)} name={name + " collection"} variant="inline" />
           {cheapestListed ? (
             <Link
               href={"/items/" + encodeURIComponent(cheapestListed.id) + "/"}
               className="focus-ring inline-flex min-h-11 shrink-0 items-center rounded-full bg-paper px-5 text-[13px] font-semibold text-ink"
             >
-              Buy floor
+              View floor item
             </Link>
           ) : (
             <button
@@ -821,7 +826,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
             </button>
           )}
         </div>
-      </div>
+      </div> : null}
     </main>
   );
 }

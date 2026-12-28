@@ -142,7 +142,7 @@ export function OwnershipHistory({ collection, tokenId }: { collection: string; 
     <section className="mt-8">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
         <h2 className="flex items-center gap-2 text-[15px] font-medium"><History size={16} aria-hidden="true" className="text-mute" />Ownership</h2>
-        {state?.owner ? <a href={"https://basescan.org/address/" + state.owner} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 font-mono text-[11px] text-body underline underline-offset-4"><Wallet size={14} aria-hidden="true" />{state.owner} <ExternalLink size={14} aria-hidden="true" /></a> : null}
+        {state?.owner ? <a href={"https://basescan.org/address/" + state.owner} target="_blank" rel="noreferrer" className="inline-flex min-h-11 max-w-full items-center gap-1.5 break-all font-mono text-[11px] text-body underline underline-offset-4"><Wallet size={14} aria-hidden="true" />{state.owner} <ExternalLink size={14} aria-hidden="true" /></a> : null}
       </div>
       {loading ? <p className="mt-4 flex items-center gap-2 text-xs text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading ownerOf and transfer logs…</p> : null}
       {error ? <p role="alert" className="mt-4 flex items-center gap-2 text-xs text-mute"><TriangleAlert size={14} aria-hidden="true" className="shrink-0" />{error}</p> : null}
@@ -161,13 +161,13 @@ export function OwnershipHistory({ collection, tokenId }: { collection: string; 
                     <p className="mt-1 flex flex-wrap items-center gap-1.5 break-all font-mono text-[10px] text-faint"><span>{event.from}</span><ArrowRight size={14} aria-hidden="true" className="shrink-0" /><span>{event.to}</span></p>
                     <p className="mt-1 text-[10px] text-faint">{event.timestamp ? new Date(event.timestamp * 1000).toLocaleString() : "Timestamp unavailable"} · block {event.blockNumber.toLocaleString()}</p>
                   </div>
-                  <a href={"https://basescan.org/tx/" + event.transactionHash} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] underline underline-offset-4">Transaction <ExternalLink size={14} aria-hidden="true" /></a>
+                  <a href={"https://basescan.org/tx/" + event.transactionHash} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1 text-[11px] underline underline-offset-4">Transaction <ExternalLink size={14} aria-hidden="true" /></a>
                 </li>
                 );
               })}
             </ol>
           ) : <p className="mt-3 flex items-center gap-2 text-xs text-faint"><History size={14} aria-hidden="true" />No transfer events in this block window.</p>}
-          {state.fromBlock > state.deploymentBlock ? <button type="button" disabled={olderLoading} onClick={() => void loadOlder()} className="mt-4 inline-flex items-center gap-1.5 border border-line px-3 py-2 text-xs disabled:opacity-50">{olderLoading ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Loading…</> : <><History size={14} aria-hidden="true" />Load older ownership events</>}</button> : null}
+          {state.fromBlock > state.deploymentBlock ? <button type="button" disabled={olderLoading} onClick={() => void loadOlder()} className="mt-4 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-4 py-2 text-xs disabled:opacity-50">{olderLoading ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Loading…</> : <><History size={14} aria-hidden="true" />Load older ownership events</>}</button> : null}
         </>
       ) : !loading && !error ? (
         <p className="mt-3 text-xs leading-5 text-mute">Current ownership was read from the collection contract. PLUCO currently indexes full transfer history only for its reference collection; this collection&apos;s historical transfers are not yet indexed here.</p>

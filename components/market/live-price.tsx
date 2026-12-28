@@ -45,9 +45,10 @@ export function LivePrice({ price, className = "" }: { price: TokenPrice | undef
 export function Change24h({ price }: { price: TokenPrice | undefined }) {
   const change = price?.change24h;
   if (change === null || change === undefined) return <span className="num">—</span>;
-  const up = change >= 0;
+  const up = change > 0;
+  const flat = change === 0;
   return (
-    <span className={`num inline-flex items-center gap-0.5 ${up ? "text-emerald-400" : "text-red-400"}`}>
+    <span className={`num inline-flex items-center gap-0.5 ${flat ? "text-mute" : up ? "text-emerald-400" : "text-red-400"}`}>
       {up ? <TrendingUp size={14} aria-hidden="true" /> : <TrendingDown size={14} aria-hidden="true" />}
       {formatChange24h(change)}
     </span>

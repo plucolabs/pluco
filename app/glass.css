@@ -9,24 +9,15 @@
 
 header {
   background: rgba(5, 5, 5, 0.72) !important;
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
-  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(100%);
+  backdrop-filter: blur(14px) saturate(100%);
 }
 
-/* Breathing room so the wordmark sits off the edge of the screen. */
-header .wrap {
-  padding-inline: 28px;
-}
-@media (max-width: 640px) {
-  header .wrap {
-    padding-inline: 22px;
-  }
-}
 
 footer {
   background: rgba(5, 5, 5, 0.6);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(100%);
+  backdrop-filter: blur(14px) saturate(100%);
 }
 
 .card {
@@ -34,8 +25,8 @@ footer {
   border: 1px solid var(--glass-edge);
   border-radius: 1rem;
   box-shadow: var(--glass-sheen), var(--glass-shadow);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
-  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(100%);
+  backdrop-filter: blur(14px) saturate(100%);
 }
 
 /* Inputs stay bare; the pill or panel around them carries the glass. */
@@ -111,13 +102,12 @@ form[role="search"] button::after {
 }
 
 /* Any panel or row that painted itself with the flat surface colours joins the glass. */
-[class~="bg-surface"],
-[class~="bg-surface-2"] {
+[class~="bg-surface"]:not(.skeleton) {
   background: var(--glass-fill) !important;
   border-color: var(--glass-edge) !important;
   box-shadow: var(--glass-sheen), var(--glass-shadow);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
-  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(100%);
+  backdrop-filter: blur(14px) saturate(100%);
 }
 
 /* Phone: keep the whole view compact instead of scaling everything up. */
@@ -126,21 +116,11 @@ form[role="search"] button::after {
     padding-inline: 18px;
   }
 
-  h1 {
-    font-size: 30px !important;
-    line-height: 1.05 !important;
-    letter-spacing: -0.04em !important;
-  }
-
-  h2 {
-    font-size: 19px !important;
-    line-height: 1.15 !important;
-  }
-
-  main > section > div,
-  main > div {
-    padding-block: 1.25rem !important;
-  }
+  /* Headings keep their designed sizes; section rhythm is set per-section. */
+  .section-pad { padding-block: 2.5rem; }
+  main { padding-top: 52px; }
+  /* iOS Safari auto-zooms focused inputs under 16px. */
+  input, select, textarea { font-size: 16px !important; }
 
   .wallet-total,
   [class~="text-[72px]"],
@@ -160,3 +140,11 @@ form[role="search"] button::after {
     font-size: 13px;
   }
 }
+
+[class~="bg-surface-2"]:not(.skeleton) {
+  background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,.06)) !important;
+  border-color: var(--glass-edge) !important;
+}
+.skeleton { background: rgba(255,255,255,.14) !important; }
+.text-gold { font-weight: 600; }
+.text-center .eyebrow::before, .eyebrow.text-center::before { display: none; }

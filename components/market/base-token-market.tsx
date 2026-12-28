@@ -88,10 +88,14 @@ function formatBalance(raw: bigint, decimals: number) {
   return formatted === "0" ? "<0.000001" : formatted;
 }
 function money(value?: string | number) {
+  if (value === undefined || value === "") return "—";
   const n = Number(value);
-  return Number.isFinite(n) && n > 0
-    ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n < 1 ? 6 : 2 }).format(n)
+  return Number.isFinite(n) && n >= 0
+    ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n > 0 && n < 1 ? 6 : 2 }).format(n)
     : "—";
+}
+function compactMoney(value?: number) {
+  return value && value > 0 ? "$" + value.toLocaleString(undefined, { notation: "compact", maximumFractionDigits: 2 }) : "—";
 }
 function errorMessage(error: unknown) {
   const candidate = error as { shortMessage?: string; reason?: string; message?: string };
@@ -123,6 +127,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   const [fromBalance, setFromBalance] = useState("—");
   const [toBalance, setToBalance] = useState("—");
   const [balanceRefresh, setBalanceRefresh] = useState(0);
+  const [showAllAssets, setShowAllAssets] = useState(false);
   const balanceKey = useRef("");
   const priceFeed = useTokenPrices();
   const [clock, setClock] = useState(Date.now());
@@ -500,7 +505,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             <p className="eyebrow flex items-center gap-1.5"><Coins size={14} aria-hidden="true" />Base token market</p>
             <h2 className="mt-2 flex items-center gap-2 text-[25px]"><ArrowRightLeft size={18} aria-hidden="true" className="text-mute" />Swap tokens</h2>
           </div>
-          <button type="button" onClick={() => void loadTokens()} disabled={loadingTokens} aria-label="Refresh token list" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line text-mute hover:text-paper disabled:opacity-50">
+          <button type="button" onClick={() => void loadTokens()} disabled={loadingTokens} aria-label="Refresh token list" className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-line text-mute hover:text-paper disabled:opacity-50">
             <RefreshCw size={16} aria-hidden="true" className={loadingTokens ? "animate-spin" : ""} />
           </button>
         </div>
@@ -525,7 +530,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         </div>
 
         <div className="relative z-10 -my-3 flex justify-center">
-          <button type="button" aria-label="Reverse swap tokens" onClick={() => { if (to) { setFrom(to); setTo(from); setQuote(null); } }} className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper">
+          <button type="button" aria-label="Reverse swap tokens" onClick={() => { if (to) { setFrom(to); setTo(from); setQuote(null); } }} className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper">
             <ArrowDownUp size={16} aria-hidden="true" />
           </button>
         </div>
@@ -533,7 +538,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         <div className="rounded-xl border border-line bg-ink p-4">
           <div className="flex items-center justify-between text-[11px] text-mute"><span className="inline-flex items-center gap-1.5"><ArrowDownToLine size={14} aria-hidden="true" />You receive</span><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />Balance: {toBalance} {to?.symbol || ""}</span></div>
           <div className="mt-3 flex items-center gap-3">
-            <div className="min-w-0 flex-1 text-[30px] font-medium tracking-tight text-paper num">{quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : "—"}</div>
+            <div title={quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : undefined} className="num min-w-0 flex-1 truncate text-[30px] font-medium tracking-tight text-paper">{quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : "—"}</div>
             <button type="button" onClick={() => { setShowPicker("to"); setQuery(""); }} className="inline-flex shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
               {to ? <TokenIcon symbol={to.symbol} address={to.address} size={28} logoUrl={to.logoURI} chain="base" /> : null}{to?.symbol || "Choose"}<ChevronDown size={14} aria-hidden="true" />
             </button>
@@ -548,15 +553,15 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
 
         <div className="mt-5 flex items-center justify-between gap-3">
           <label htmlFor="swap-slippage" className="inline-flex items-center gap-1.5 text-[12px] text-mute"><SlidersHorizontal size={14} aria-hidden="true" />Slippage tolerance<Percent size={14} aria-hidden="true" className="text-faint" /></label>
-          <select id="swap-slippage" value={slippage} onChange={(event) => { setSlippage(event.target.value); setQuote(null); }} className="rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper outline-none">
+          <select id="swap-slippage" value={slippage} onChange={(event) => { setSlippage(event.target.value); setQuote(null); }} className="h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper outline-none">
             <option value="0.3">0.3%</option><option value="0.5">0.5%</option><option value="1">1.0%</option><option value="2">2.0%</option><option value="3">3.0%</option>
           </select>
         </div>
 
-        {unverified && <div className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[11px] leading-5 text-amber-100"><div className="flex gap-2"><TriangleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" />One selected token is unverified. Confirm its full contract address and understand the risk before trading.</div><label className="mt-3 flex items-start gap-2 text-amber-50"><input type="checkbox" checked={acknowledgeUnverified} onChange={(event) => { setAcknowledgeUnverified(event.target.checked); setQuote(null); }} className="mt-0.5 accent-white" /><span>I understand this token is unverified and may be unsafe or illiquid.</span></label></div>}
-        {failure && <p role="alert" className="mt-4 flex items-start gap-2.5 rounded-lg border border-red-400/25 bg-red-400/[.06] p-3 text-[12px] leading-5 text-red-200"><CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{failure}</span></p>}
-        {txHash && <p className="mt-3 text-[11px]"><a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-mute underline underline-offset-4">View transaction on BaseScan<ExternalLink size={14} aria-hidden="true" /></a></p>}
-        {notice && <p role="status" className="mt-4 flex items-start gap-2.5 rounded-lg border border-line bg-paper/[.04] p-3 text-[12px] leading-5 text-body"><Check size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{notice}</span></p>}
+        {unverified && <div className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[11px] leading-5 text-amber-100"><div className="flex gap-2"><TriangleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" />One selected token is unverified. Confirm its full contract address and understand the risk before trading.</div><label className="mt-3 flex min-h-11 items-start gap-2 py-2 text-amber-50"><input type="checkbox" checked={acknowledgeUnverified} onChange={(event) => { setAcknowledgeUnverified(event.target.checked); setQuote(null); }} className="mt-0.5 accent-white" /><span>I understand this token is unverified and may be unsafe or illiquid.</span></label></div>}
+        {failure && <p role="alert" className="mt-4 flex items-start gap-2.5 rounded-lg border border-red-400/25 bg-red-400/[.06] p-3 text-[12px] leading-5 text-red-200"><CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{failure}</span></p>}
+        {txHash && <p className="mt-3 text-[11px]"><a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1 text-mute underline underline-offset-4">View transaction on BaseScan<ExternalLink size={14} aria-hidden="true" /></a></p>}
+        {notice && <p role="status" className="mt-4 flex items-start gap-2.5 rounded-lg border border-line bg-paper/[.04] p-3 text-[12px] leading-5 text-body"><Check size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{notice}</span></p>}
 
         {!account ? (
           <button type="button" disabled={connecting} onClick={() => void connect()} className="btn mt-5 w-full disabled:opacity-50">{connecting ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : <Wallet size={16} aria-hidden="true" />}{connecting ? "Connecting…" : "Connect wallet"}</button>
@@ -569,7 +574,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         ) : (
           <button type="button" disabled={loadingQuote || loadingTokens || !to || busy} onClick={() => void getQuote()} className="btn mt-5 w-full disabled:opacity-50">{loadingQuote ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : <ReceiptText size={16} aria-hidden="true" />}{loadingQuote ? "Finding a route…" : "Get swap quote"}</button>
         )}
-        {quote && <button type="button" onClick={() => void getQuote()} disabled={loadingQuote || busy} className="mt-3 inline-flex w-full items-center justify-center gap-1.5 text-center text-[11px] text-mute underline underline-offset-4 hover:text-paper"><RefreshCw size={14} aria-hidden="true" className={loadingQuote ? "animate-spin" : ""} />Refresh quote</button>}
+        {quote && <button type="button" onClick={() => void getQuote()} disabled={loadingQuote || busy} className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-1.5 text-center text-[11px] text-mute underline underline-offset-4 hover:text-paper"><RefreshCw size={14} aria-hidden="true" className={loadingQuote ? "animate-spin" : ""} />Refresh quote</button>}
         <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[10px] leading-5 text-faint"><Clock size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>Base gas is paid in ETH. Quotes expire after 30 seconds and auto-refresh while inputs are unchanged. Review the exact transaction in your wallet before signing.</span></p>
       </section>
 
@@ -587,8 +592,8 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
                 const inUsd = (priceFor(priceFeed, from.address)?.priceUsd ?? Number(from.priceUSD)) * Number(amount);
                 const outUsd = (to ? priceFor(priceFeed, to.address)?.priceUsd ?? Number(to.priceUSD) : NaN) * Number(displayAmount(quote.estimate.toAmount, to?.decimals || 18, 18).replace(/,/g, ""));
                 if (!Number.isFinite(inUsd) || !Number.isFinite(outUsd) || inUsd <= 0 || outUsd <= 0) return null;
-                const impact = Math.max(0, (1 - outUsd / inUsd) * 100);
-                return <div className="flex justify-between gap-4"><span className="text-mute">Price impact (est.)</span><span className={impact >= 3 ? "text-red-300" : undefined}>{impact.toFixed(2)}%</span></div>;
+                const impact = (1 - outUsd / inUsd) * 100;
+                return <div className="flex justify-between gap-4"><span className="text-mute">Price impact (est.)</span><span className={impact >= 3 ? "text-red-300" : undefined}>{impact.toFixed(2)}%{impact < 0 ? " (in your favour)" : ""}</span></div>;
               })()}
               <div className="h-px bg-line" />
               <div className="flex justify-between gap-4"><span className="text-mute">Routing</span><span>{quote.toolDetails?.name || "LI.FI route"}</span></div>
@@ -600,18 +605,18 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         </section>
 
         {!hideAssets && <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
-          <div className="flex items-center justify-between"><h3 className="flex items-center gap-2 text-[15px] font-semibold"><Coins size={16} aria-hidden="true" className="text-mute" />Base assets</h3><span className="text-[10px] text-mute">{tokens.length} discovered</span></div>
+          <div className="flex items-center justify-between"><h3 className="flex items-center gap-2 text-[15px] font-semibold"><Coins size={16} aria-hidden="true" className="text-mute" />Base assets</h3><span className="text-[10px] text-mute">{CURATED_TOKENS.length} curated · {Math.max(0, tokens.length - CURATED_TOKENS.length)} more discovered</span></div>
           <p className="mt-2 text-[11px] leading-5 text-mute">Curated assets from the routing provider. The list is not a complete registry of Base tokens; use contract lookup for other assets.</p>
           <div className="mt-4 grid grid-cols-2 gap-2">
-            {CURATED_TOKENS.map((token) => {
+            {(showAllAssets ? CURATED_TOKENS : CURATED_TOKENS.slice(0, 8)).map((token) => {
               const live = priceFor(priceFeed, token.address);
               return <div key={token.address} className="rounded-lg border border-line bg-ink p-3 hover:border-line-strong">
                 <Link href={tokenPagePath(token)} className="block" aria-label={token.symbol + " price and data"}>
                   <p className="flex items-center gap-2 text-[13px] font-medium text-paper"><TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />{token.symbol}</p>
                   <p className="mt-1.5 text-[12px] text-paper"><LivePrice price={live} /></p>
                   <p className="mt-1 flex items-center gap-1 text-[10px] text-faint">24h <Change24h price={live} /></p>
-                  {live?.liquidityUsd ? <p className="mt-1 text-[9px] text-faint">Liquidity {money(live.liquidityUsd)} · Vol {money(live.volume24h)}</p> : null}
-                  {live?.marketCap ? <p className="mt-1 text-[9px] text-faint">MCap {money(live.marketCap)} · FDV {money(live.fdv)}</p> : null}
+                  {live?.liquidityUsd ? <p className="mt-1 text-[10px] leading-4 text-faint">Liquidity {compactMoney(live.liquidityUsd)} · Vol {compactMoney(live.volume24h)}</p> : null}
+                  {live?.marketCap ? <p className="mt-1 text-[10px] leading-4 text-faint">MCap {compactMoney(live.marketCap)} · FDV {compactMoney(live.fdv)}</p> : null}
                 </Link>
                 <button type="button" onClick={() => { setTo(tokens.find((t) => t.address.toLowerCase() === token.address.toLowerCase()) ?? { address: token.address, chainId: BASE, symbol: token.symbol, name: token.name, decimals: token.decimals, verificationStatus: "verified" }); setQuote(null); }} className="mt-2 inline-flex min-h-[44px] items-center text-[11px] text-paper underline underline-offset-4" aria-label={"Trade to " + token.symbol}>Trade {token.symbol}</button>
               </div>;
@@ -619,28 +624,28 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           </div>
           <p className="mt-3 flex flex-wrap items-center gap-x-2 text-[9px] leading-4 text-faint"><LiveIndicator feed={priceFeed} now={clock} /><span>· DexScreener Base pools, CoinGecko fills gaps. Reference prices; swap quotes may differ.</span></p>
           {loadingTokens && <p className="mt-3 flex items-center gap-2 text-[11px] text-mute"><Loader2 size={14} aria-hidden="true" className="animate-spin" />Loading curated token data…</p>}
-          <button type="button" onClick={() => { setShowPicker("to"); setQuery(""); }} className="mt-4 inline-flex items-center gap-1.5 text-[11px] text-paper underline underline-offset-4"><Search size={14} aria-hidden="true" />Browse tokens</button>
+          <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => setShowAllAssets((v) => !v)} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-4 text-[11px] text-paper">{showAllAssets ? "Show fewer assets" : "Show all " + CURATED_TOKENS.length + " assets"}</button><button type="button" onClick={() => { setShowPicker("to"); setQuery(""); }} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-4 text-[11px] text-paper"><Search size={14} aria-hidden="true" />Browse tokens</button></div>
         </section>}
 
         <section className="rounded-xl border border-line p-4">
           <p className="flex items-center gap-1.5 text-[11px] font-medium text-paper"><ShieldCheck size={14} aria-hidden="true" />Token address is identity.</p>
           <p className="mt-1 text-[10px] leading-5 text-mute">Names and symbols can be copied. Verify the full contract address independently. Unverified tokens can be malicious or illiquid; a price or logo is not proof of safety.</p>
-          <a href="https://docs.li.fi/faqs/token-support" target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-[10px] text-mute underline underline-offset-4">Token coverage and risk notes <ExternalLink size={14} aria-hidden="true" /></a>
+          <a href="https://docs.li.fi/faqs/token-support" target="_blank" rel="noreferrer" className="mt-1 inline-flex min-h-11 items-center gap-1 text-[10px] text-mute underline underline-offset-4">Token coverage and risk notes <ExternalLink size={14} aria-hidden="true" /></a>
         </section>
       </aside>
 
-      {showPicker && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-label="Choose a Base token" onClick={() => setShowPicker(null)}>
-        <div ref={pickerRef} className="w-full max-w-[460px] rounded-2xl border border-line bg-surface p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+      {showPicker && <div className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/75 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Choose a Base token" onClick={() => setShowPicker(null)}>
+        <div ref={pickerRef} className="max-h-[calc(100dvh-2rem)] w-full max-w-[460px] overflow-y-auto rounded-2xl border border-line bg-surface p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
           <div className="flex items-center justify-between"><div><h3 className="text-[17px] font-semibold">Choose {showPicker === "from" ? "pay" : "receive"} token</h3><LiveIndicator feed={priceFeed} now={clock} /></div><button type="button" onClick={() => setShowPicker(null)} aria-label="Close token picker" className="focus-ring touch-target grid h-8 w-8 place-items-center rounded-full text-mute transition hover:text-paper"><X size={16} aria-hidden="true" /></button></div>
           <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-ink px-3"><Search size={14} aria-hidden="true" className="text-faint" /><input autoFocus aria-label="Search tokens by name, symbol or address" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, symbol or address" className="h-11 min-w-0 flex-1 bg-transparent text-[12px] outline-none" /></div>
           <div className="mt-3 max-h-[300px] overflow-y-auto divide-y divide-line">
-            {filtered.map((token) => <div key={token.address} className="flex items-center gap-1"><button type="button" onClick={() => selectToken(token)} className="flex min-w-0 flex-1 items-center justify-between gap-3 py-3 text-left hover:bg-paper/[.04]"><span className="min-w-0"><span className="flex items-center gap-2 text-[13px] font-medium text-paper"><TokenIcon symbol={token.symbol} address={token.address} size={36} logoUrl={token.logoURI} chain="base" />{token.symbol} <span className="font-normal text-mute">{token.name}</span></span><span className="mt-1 block truncate text-[9px] text-faint">{token.address}</span></span><span className="shrink-0 text-right">
+            {filtered.map((token) => <div key={token.address} className="flex items-center gap-1"><button type="button" onClick={() => selectToken(token)} className="flex min-w-0 flex-1 items-center justify-between gap-3 py-3 text-left hover:bg-paper/[.04]"><span className="min-w-0"><span className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-paper"><TokenIcon symbol={token.symbol} address={token.address} size={36} logoUrl={token.logoURI} chain="base" /><span className="shrink-0">{token.symbol}</span> <span title={token.name} className="min-w-0 truncate font-normal text-mute">{token.name}</span></span><span className="mt-1 block truncate text-[9px] text-faint">{token.address}</span></span><span className="shrink-0 text-right">
                 <span className="block text-[12px] text-paper"><LivePrice price={priceFor(priceFeed, token.address)} /></span>
                 <span className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-mute"><Change24h price={priceFor(priceFeed, token.address)} />{token.verificationStatus === "verified" ? <BadgeCheck size={14} aria-hidden="true" /> : <TriangleAlert size={14} aria-hidden="true" />}</span>
               </span></button>{tokenBySlug(token.symbol) && tokenBySlug(token.symbol)?.address.toLowerCase() === token.address.toLowerCase() ? <Link href={tokenPagePath(tokenBySlug(token.symbol)!)} aria-label={token.symbol + " price and data"} className="grid min-h-[44px] min-w-[44px] place-items-center rounded-full text-mute hover:text-paper"><ChartColumn size={16} aria-hidden="true" /></Link> : null}</div>)}
-            {!filtered.length && <p className="flex flex-col items-center gap-2 py-5 text-center text-[11px] text-mute"><SearchX size={18} aria-hidden="true" />No curated token matched. Add a contract address below.</p>}
+            {!filtered.length && <p className="flex flex-col items-center gap-2 py-5 text-center text-[11px] text-mute"><SearchX size={18} aria-hidden="true" />{loadingTokens ? "Loading the token list from Base…" : failure ? "Token list could not be loaded. " + failure : "No curated token matched. Add a contract address below."}</p>}
           </div>
-          <div className="mt-4 border-t border-line pt-4"><label htmlFor="custom-token-address" className="text-[11px] text-mute">Custom Base token address</label><div className="mt-2 flex gap-2"><input id="custom-token-address" value={customAddress} onChange={(event) => setCustomAddress(event.target.value)} placeholder="0x…" className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 text-[11px] outline-none" /><button type="button" onClick={() => void addCustomToken()} className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 text-[11px] hover:bg-paper/[.06]"><ScanSearch size={14} aria-hidden="true" />Inspect</button></div><p className="mt-2 text-[9px] leading-4 text-faint">Custom tokens are marked unverified. Inspection reads metadata from Base; it does not certify safety or liquidity.</p></div>
+          <div className="mt-4 border-t border-line pt-4"><label htmlFor="custom-token-address" className="text-[11px] text-mute">Custom Base token address</label><div className="mt-2 flex gap-2"><input id="custom-token-address" value={customAddress} onChange={(event) => setCustomAddress(event.target.value)} placeholder="0x…" className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 text-[11px] outline-none" /><button type="button" onClick={() => void addCustomToken()} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-line px-3 text-[11px] hover:bg-paper/[.06]"><ScanSearch size={14} aria-hidden="true" />Inspect</button></div><p className="mt-2 text-[9px] leading-4 text-faint">Custom tokens are marked unverified. Inspection reads metadata from Base; it does not certify safety or liquidity.</p></div>
         </div>
       </div>}
     </div>

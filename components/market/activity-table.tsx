@@ -12,7 +12,7 @@ const KIND_LABEL: Record<ActivityEvent["kind"], string> = {
   update: "Price update",
   sale: "Sale",
   mint: "Mint",
-  cancel: "Cancel",
+  cancel: "Delisted",
   offer: "Offer",
 };
 
@@ -26,7 +26,7 @@ export function ActivityTable({ events, empty }: { events: ActivityEvent[]; empt
   }
 
   return (
-    <div className="overflow-x-auto border border-line">
+    <div className="overflow-x-auto border border-line [mask-image:linear-gradient(90deg,#000_96%,transparent)] lg:[mask-image:none]">
       <table className="w-full min-w-[820px] border-collapse text-left">
         <thead>
           <tr className="border-b border-line text-[10px] uppercase tracking-[.16em] text-faint">
@@ -50,7 +50,7 @@ export function ActivityTable({ events, empty }: { events: ActivityEvent[]; empt
                 </span>
               </td>
               <td className="px-4 py-3">
-                <Link href={"/items/" + encodeURIComponent(event.itemId) + "/"} className="focus-ring group inline-flex items-center gap-1.5 text-[12.5px] text-paper">
+                <Link href={"/items/" + encodeURIComponent(event.itemId) + "/"} className="focus-ring group inline-flex min-h-11 items-center gap-1.5 text-[12.5px] text-paper">
                   <span className="max-w-[220px] truncate">{event.collectionName}</span>
                   <span className="num text-faint">#{event.tokenId}</span>
                   <ArrowUpRight size={14} aria-hidden="true" className="text-faint group-hover:text-paper" />
@@ -67,7 +67,7 @@ export function ActivityTable({ events, empty }: { events: ActivityEvent[]; empt
                     target="_blank"
                     rel="noreferrer"
                     aria-label={"View transaction for " + event.collectionName + " #" + event.tokenId + " on Basescan"}
-                    className="focus-ring inline-flex items-center gap-1 font-mono text-[11px] text-mute hover:text-paper"
+                    className="focus-ring inline-flex min-h-11 items-center gap-1 font-mono text-[11px] text-mute hover:text-paper"
                   >
                     {event.id.slice(0, 6)}…<ExternalLink size={14} aria-hidden="true" />
                   </a>

@@ -45,7 +45,7 @@ export function WalletButtons({
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate">{label}</span>
-          {sub ? <span className="block truncate text-[11px] font-normal text-faint">{sub}</span> : null}
+          {sub ? <span className="block break-words text-[11px] font-normal leading-4 text-faint">{sub}</span> : null}
         </span>
         <ArrowRight size={14} className="shrink-0 text-faint" aria-hidden="true" />
       </button>
@@ -134,6 +134,6 @@ export function WalletButtons({
       ) : <Wallet size={15} aria-hidden="true" />,
       wallet.name,
     ))}
-    {error ? <p role="alert" className="min-w-0 text-[12px] leading-5 text-gold">{error}</p> : null}
+    {error ? <p role="alert" className="min-w-0 break-words text-[12px] leading-5 text-gold">{error}</p> : null}
   </div>;
 }

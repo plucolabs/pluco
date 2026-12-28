@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { Circuitry } from "@/components/ui/circuitry";
 import {
   ArrowRight,
   BadgeCheck,
@@ -20,7 +19,7 @@ const steps = [
     n: "01",
     icon: CircleUserRound,
     title: "Create your account",
-    body: "Continue with email and a wallet is created for you in seconds, synced across devices — or connect the wallet you already use.",
+    body: "Continue with email, Google or a passkey and a wallet is created for you in seconds, synced across devices — or connect the wallet you already use.",
   },
   {
     n: "02",
@@ -76,7 +75,7 @@ const features = [
   {
     icon: Wallet,
     title: "A wallet included",
-    body: "No extension required. Continue with email and your wallet is created automatically — or bring MetaMask, Coinbase Wallet or any wallet app.",
+    body: "No extension required. Continue with email, Google or a passkey and your wallet is created automatically — or bring MetaMask, Coinbase Wallet or any wallet app.",
   },
 ];
 
@@ -125,7 +124,7 @@ export function CreatorSteps({ showMore = true }: { showMore?: boolean }) {
               {steps.map((step, i) => (
                 <li
                   key={step.n}
-                  className="lift card float-soft flex flex-col p-6"
+                  className="lift card flex flex-col p-6"
                   style={{ animationDelay: `-${i * 1.6}s` }}
                 >
               <span className="flex items-center justify-between">
@@ -140,7 +139,7 @@ export function CreatorSteps({ showMore = true }: { showMore?: boolean }) {
 
         {showMore ? (
           <div className="mt-9 flex justify-center">
-            <Link href="/creators" className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-paper hover:underline">
+            <Link href="/creators" className="inline-flex min-h-11 items-center gap-1.5 text-[13px] font-semibold text-paper hover:underline">
               More for creators <ArrowRight size={14} aria-hidden="true" />
             </Link>
           </div>
@@ -169,7 +168,7 @@ export function CreatorFeatures() {
           <div className="grid gap-4 sm:grid-cols-2">
             {features.map(({ icon: Icon, title, body }) => (
                   <div key={title} className="lift card p-5">
-                    <span className="glass halo grid h-9 w-9 place-items-center rounded-full text-paper">
+                    <span className="glass grid h-9 w-9 place-items-center rounded-full text-paper">
                   <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
                 </span>
                 <h3 className="mt-4 text-[16px] leading-tight">{title}</h3>
@@ -196,12 +195,12 @@ export function CreatorFaq() {
           </div>
           <div className="mt-10 grid gap-3">
             {faqs.map((faq) => (
-              <details key={faq.q} className="faq-item card px-5 py-4 sm:px-6">
-                <summary className="flex items-center gap-3 text-[15px] font-medium text-paper">
+              <details key={faq.q} className="faq-item card px-5 sm:px-6">
+                <summary className="flex min-h-11 items-center gap-3 py-3 text-[15px] font-medium text-paper">
                   <CircleHelp size={16} aria-hidden="true" className="shrink-0 text-faint" />
                   {faq.q}
                 </summary>
-                <p className="mt-3 max-w-[620px] text-[13px] leading-6 text-mute">{faq.a}</p>
+                <p className="max-w-[620px] pb-4 text-[13px] leading-6 text-mute">{faq.a}</p>
               </details>
             ))}
           </div>
@@ -214,8 +213,7 @@ export function CreatorFaq() {
 export function CreatorCta() {
   return (
         <section className="relative overflow-hidden border-t border-line">
-        <Circuitry variant="soft" />
-          <div className="wrap relative z-10 flex flex-col items-center py-20 text-center sm:py-28">
+          <div className="wrap relative z-10 flex flex-col items-center py-16 text-center sm:py-24">
         <p className="eyebrow">Make it yours</p>
         <h2 className="mt-4 max-w-[680px] text-balance text-[34px] leading-[1.04] sm:text-[52px]">
           The next piece someone falls for could be yours.

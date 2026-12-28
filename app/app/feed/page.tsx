@@ -7,8 +7,8 @@ import { formatEth } from "@/lib/market/format";
 import { EthIcon } from "@/components/ui/eth-icon";
 
 export default function AppFeed() {
-  const { catalog, loading, error, reload } = useCatalog();
-  const items = (catalog?.items ?? []).filter((item) => item.image).slice(0, 12);
+  const { catalog, loading, error, reload, stale } = useCatalog();
+  const items = (catalog?.items ?? []).filter((item) => item.image && item.priceEth !== null).slice(0, 12);
 
   return (
     <main>
@@ -18,6 +18,7 @@ export default function AppFeed() {
         The latest active listings in the newest-220 scan per marketplace, read live from Base.
       </p>
 
+      {stale && items.length ? <p role="status" className="mt-4 text-[12px] text-gold">Showing the last read catalog — refresh in progress.</p> : null}
       {loading && !items.length ? (
         <p className="mt-8 flex items-center gap-2 text-[13px] text-body" role="status">
           <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Reading the latest listings from Base…
@@ -30,7 +31,7 @@ export default function AppFeed() {
           <button type="button" onClick={reload} className="btn-secondary mt-4"><RefreshCw size={13} aria-hidden="true" /> Try again</button>
         </div>
       ) : items.length ? (
-        <ol className="mt-8 divide-y divide-line border-y border-line">
+        <ol className="mt-8 max-w-[860px] divide-y divide-line border-y border-line">
           {items.map((item) => (
             <li key={item.id}>
               <Link
@@ -47,7 +48,7 @@ export default function AppFeed() {
                 </span>
                 {item.priceEth !== null ? (
                   <span className="num flex shrink-0 items-center gap-1 text-[12.5px] text-body">
-                    <EthIcon size={10} />
+                    <EthIcon size={11} />
                     {formatEth(item.priceEth)}
                   </span>
                 ) : (
@@ -62,7 +63,7 @@ export default function AppFeed() {
           <span className="mx-auto grid h-11 w-11 place-items-center rounded-full border border-line bg-surface">
             <Rss size={18} aria-hidden="true" />
           </span>
-          <p className="mt-3 text-[13px] text-body">Nothing in the current listing scan right now. New listings appear here as they are scanned.</p>
+          <p className="mt-3 text-[13px] text-body">No listed pieces with artwork in the current scan right now. New listings appear here as they are scanned.</p>
           <Link href="/app/explore" className="btn-secondary mt-4 inline-flex">
             <Compass size={14} aria-hidden="true" /> Explore collections
           </Link>

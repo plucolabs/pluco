@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { formatEther, parseUnits } from "ethers";
+import { formatEther, formatUnits, parseUnits } from "ethers";
 import {
   ArrowDownToLine,
   ArrowLeftRight,
@@ -45,7 +45,7 @@ import { TokenIcon } from "@/components/ui/token-icon";
 import { PortfolioChart } from "@/components/ui/portfolio-chart";
 import { loadHistory, recordValue, type ValuePoint } from "@/lib/wallet/history";
 
-const TRADING_ENABLED = process.env.NEXT_PUBLIC_TRADING_ENABLED === "true";
+const TRADING_ENABLED = process.env.NEXT_PUBLIC_TRADING_ENABLED !== "false";
 const TOKENS_KEY = "pluco.wallet.tokens.v1";
 const ADDRESS_PATTERN = /^0x[a-fA-F0-9]{40}$/;
 
@@ -92,6 +92,7 @@ export function WalletPanel() {
   const [swapTokenOut, setSwapTokenOut] = useState("");
   const [swapAmount, setSwapAmount] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
+  const [quoteToken, setQuoteToken] = useState<{ symbol: string; decimals: number } | null>(null);
   const [tab, setTab] = useState<"holdings" | "activity">("holdings");
   const [pane, setPane] = useState<"receive" | "send" | "swap">("receive");
   const [copied, setCopied] = useState(false);
@@ -112,6 +113,7 @@ export function WalletPanel() {
   const [nftTokenId, setNftTokenId] = useState("");
   const [nftTo, setNftTo] = useState("");
   const [nftConfirmed, setNftConfirmed] = useState(false);
+  const [sendConfirmed, setSendConfirmed] = useState(false);
 
   // Wallet existence lives in localStorage, so it is read after mount:
   // reading it during render would mismatch the server-rendered page.
@@ -195,7 +197,7 @@ export function WalletPanel() {
     setNftHolding(null);
     setNftConfirmed(false);
     setTokens([]);
-    setQuote(null);
+    setQuote(null); setQuoteToken(null);
     setStatus(null);
     setTxHash(null);
     setError(null);
@@ -239,6 +241,14 @@ export function WalletPanel() {
       setError("Enter a valid recipient address (0x followed by 40 hex characters).");
       return false;
     }
+    if (address && sendTo.trim().toLowerCase() === address.toLowerCase()) {
+      setError("That recipient is this same legacy wallet. Enter the destination wallet instead.");
+      return false;
+    }
+    if (!sendConfirmed) {
+      setError("Confirm the amount and recipient below before sending — transfers cannot be undone.");
+      return false;
+    }
     try {
       if (parseUnits(sendAmount.trim(), 18) <= BigInt(0)) throw new Error("zero");
     } catch {
@@ -250,6 +260,10 @@ export function WalletPanel() {
 
   async function send() {
     if (!validateSend()) return;
+    if (eth !== "—" && Number(sendAmount) > Number(eth)) {
+      setError("Amount exceeds your ETH balance (" + eth + " ETH) before gas.");
+      return;
+    }
     setBusy(true);
     setError(null);
     setTxHash(null);
@@ -258,7 +272,7 @@ export function WalletPanel() {
       const tx = await sendEth(wallet, sendTo.trim(), sendAmount.trim());
       setTxHash(tx.hash);
       setStatus("ETH transfer submitted. It settles once Base confirms it.");
-      setSendAmount("");
+      setSendAmount(""); setSendConfirmed(false);
       if (address) setEth(formatEther(await readEthBalance(address)));
     } catch (cause) {
       setError(friendlyError(cause, "The transfer did not go through. Nothing was sent if the wallet rejected it; check BaseScan before retrying."));
@@ -277,7 +291,7 @@ export function WalletPanel() {
       const tx = await sendToken(wallet, token.address, sendTo.trim(), sendAmount.trim(), token.decimals);
       setTxHash(tx.hash);
       setStatus(token.symbol + " transfer submitted. It settles once Base confirms it.");
-      setSendAmount("");
+      setSendAmount(""); setSendConfirmed(false);
     } catch (cause) {
       setError(friendlyError(cause, "The token transfer did not go through. Check BaseScan before retrying."));
     } finally {
@@ -304,7 +318,7 @@ export function WalletPanel() {
     }
     setBusy(true);
     setError(null);
-    setQuote(null);
+    setQuote(null); setQuoteToken(null);
     try {
       const best = await quoteBest(WETH_BASE, swapTokenOut.trim(), amountIn);
       if (!best) {
@@ -312,6 +326,10 @@ export function WalletPanel() {
         return;
       }
       setQuote(best);
+      try {
+        const meta = address ? await readToken(swapTokenOut.trim(), address) : null;
+        setQuoteToken(meta ? { symbol: meta.symbol, decimals: meta.decimals } : null);
+      } catch { setQuoteToken(null); }
     } catch {
       setError("Could not read a quote from Base. Try again in a moment.");
     } finally {
@@ -336,7 +354,7 @@ export function WalletPanel() {
       const tx = await swap(wallet, quote);
       setTxHash(tx.hash);
       setStatus("Swap submitted. It settles once Base confirms it.");
-      setQuote(null);
+      setQuote(null); setQuoteToken(null);
       setSwapAmount("");
     } catch (cause) {
       setError(friendlyError(cause, "The swap did not go through. Get a fresh quote before retrying."));
@@ -501,7 +519,7 @@ export function WalletPanel() {
             onChange={(event) => setPassphrase(event.target.value)}
             placeholder="Passphrase"
             autoComplete="current-password"
-            className="focus-ring min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper"
+            className="focus-ring min-w-0 flex-1 h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper"
           />
           <button type="submit" disabled={busy} className="btn inline-flex items-center gap-2 text-[12px] disabled:opacity-50">
             {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <KeyRound size={13} aria-hidden="true" />} Unlock
@@ -513,10 +531,12 @@ export function WalletPanel() {
   }
 
   const ethAmount = Number(eth);
+  const totalKnown = eth !== "—" && ethUsd > 0;
+  const totalPartial = !totalKnown || tokens.some((token) => token.usd === null && Number(token.formatted.replace(/,/g, "")) > 0);
   const totalUsd = (Number.isFinite(ethAmount) ? ethAmount * ethUsd : 0)
     + tokens.reduce((sum, token) => sum + (token.usd ?? 0), 0);
   const glass =
-    "grid h-11 w-11 place-items-center rounded-2xl border border-white/10 text-paper " +
+    "grid min-h-11 min-w-11 place-items-center rounded-2xl border border-white/10 px-2 py-1.5 text-paper " +
     "backdrop-blur-xl bg-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]";
   const q = query.trim().toLowerCase();
   const shownTokens = tokens.filter((token) =>
@@ -530,11 +550,11 @@ export function WalletPanel() {
 
   return (
     <div className="grid gap-4">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[13px] text-mute">Legacy device wallet · recovery only</p>
           <p className="num mt-1 text-[32px] font-semibold leading-none text-paper">
-            ${totalUsd.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+            {totalKnown ? "$" + totalUsd.toLocaleString(undefined, { maximumFractionDigits: 2 }) + (totalPartial ? " (partial)" : "") : "$—"}
           </p>
           <p className="mt-2 break-all font-mono text-[11px] text-faint">{address}</p>
         </div>
@@ -548,7 +568,7 @@ export function WalletPanel() {
               onClick={() => { setPane(key); setTab("holdings"); }}
               className={glass + (tab === "holdings" && pane === key ? " border-paper/50" : "")}
             >
-              <Icon size={18} strokeWidth={1.6} aria-hidden="true" />
+              <span className="flex flex-col items-center gap-0.5"><Icon size={18} strokeWidth={1.6} aria-hidden="true" /><span className="text-[10px] leading-none">{label}</span></span>
             </button>
           ))}
           <button
@@ -557,7 +577,7 @@ export function WalletPanel() {
             onClick={lock}
             className={glass}
           >
-            <Lock size={18} strokeWidth={1.6} aria-hidden="true" />
+            <span className="flex flex-col items-center gap-0.5"><Lock size={18} strokeWidth={1.6} aria-hidden="true" /><span className="text-[10px] leading-none">Lock</span></span>
           </button>
         </div>
       </div>
@@ -574,8 +594,8 @@ export function WalletPanel() {
             onClick={() => setTab(option)}
             className={
               tab === option
-                ? "-mb-px border-b-2 border-paper pb-2 text-paper"
-                : "pb-2 text-mute"
+                ? "-mb-px inline-flex min-h-11 items-center border-b-2 border-paper pb-2 text-paper"
+                : "inline-flex min-h-11 items-center pb-2 text-mute"
             }
           >
             {label}
@@ -591,14 +611,14 @@ export function WalletPanel() {
               .catch(() => setError("Balances could not be read from Base. Try again in a moment."))
               .finally(() => setBusy(false));
           }}
-          className="ml-auto inline-flex items-center gap-1.5 pb-2 text-[12px] text-body hover:text-paper disabled:opacity-50"
+          className="ml-auto inline-flex min-h-11 items-center gap-1.5 pb-2 text-[12px] text-body hover:text-paper disabled:opacity-50"
         >
           <RefreshCw size={12} className={busy ? "animate-spin" : ""} aria-hidden="true" /> Refresh
         </button>
       </div>
 
       {tab === "holdings" ? (
-        <div className="flex items-center gap-2 rounded-2xl border border-line bg-white/[0.04] px-3 py-2">
+        <div className="flex min-h-11 items-center gap-2 rounded-2xl border border-line bg-white/[0.04] px-3 py-1">
           <Search size={15} className="shrink-0 text-mute" aria-hidden="true" />
           <input
             data-bare
@@ -609,7 +629,7 @@ export function WalletPanel() {
             className="w-full bg-transparent text-[13px] text-paper outline-none placeholder:text-mute"
           />
           {query ? (
-            <button type="button" aria-label="Clear asset search" onClick={() => setQuery("")} className="shrink-0 text-mute hover:text-paper">
+            <button type="button" aria-label="Clear asset search" onClick={() => setQuery("")} className="touch-target grid h-8 w-8 shrink-0 place-items-center rounded-full text-mute hover:text-paper">
               <X size={14} aria-hidden="true" />
             </button>
           ) : null}
@@ -623,11 +643,23 @@ export function WalletPanel() {
             Transfers you send from this wallet in this session appear here with a BaseScan link.
             For the full history, open the address on BaseScan.
           </p>
+          {status ? (
+            <p role="status" className="mt-3 break-all text-[12.5px] text-body">
+              {status}
+              {txHash ? (
+                <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="ml-2 inline-flex min-h-11 items-center gap-1 underline underline-offset-4">
+                  View transaction <ExternalLink size={12} aria-hidden="true" />
+                </a>
+              ) : null}
+            </p>
+          ) : (
+            <p className="mt-3 text-[12.5px] text-mute">No transfers sent from this wallet in this session yet.</p>
+          )}
           <a
             href={"https://basescan.org/address/" + address}
             target="_blank"
             rel="noreferrer"
-            className="mt-3 inline-flex items-center gap-1.5 text-[12.5px] text-paper underline underline-offset-4"
+            className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-[12.5px] text-paper underline underline-offset-4"
           >
             View full history on BaseScan <ExternalLink size={12} aria-hidden="true" />
           </a>
@@ -658,16 +690,16 @@ export function WalletPanel() {
         {showEth ? (
           <p className="num mt-2 flex items-center gap-1.5 text-[12.5px] text-mute">
             <TokenIcon symbol="ETH" size={20} /> {eth} ETH · ETH $
-            {ethUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            {ethUsd > 0 ? ethUsd.toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—"}
           </p>
         ) : null}
         {shownTokens.length ? (
           <ul className="mt-3 grid gap-1.5">
             {shownTokens.map((token) => (
-              <li key={token.address} className="flex items-center justify-between gap-2 text-[13px] text-paper">
+              <li key={token.address} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[13px] text-paper">
                 <span className="flex min-w-0 items-center gap-2">
                   <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
-                  <span className="truncate">{token.name}</span>
+                  <span title={token.name} className="min-w-0 truncate">{token.name}</span>
                   <span className="text-mute">({token.symbol})</span>
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
@@ -679,7 +711,7 @@ export function WalletPanel() {
                     type="button"
                     aria-label={"Remove " + token.symbol + " from balances"}
                     onClick={() => removeToken(token)}
-                    className="text-faint hover:text-paper"
+                    className="touch-target grid h-8 w-8 shrink-0 place-items-center rounded-full text-faint hover:text-paper"
                   >
                     <X size={13} aria-hidden="true" />
                   </button>
@@ -691,7 +723,7 @@ export function WalletPanel() {
         {q && !showEth && shownTokens.length === 0 ? (
           <p className="mt-3 flex items-center gap-2 text-[12.5px] text-body">
             <Search size={13} aria-hidden="true" /> No assets match “{query.trim()}”.
-            <button type="button" onClick={() => setQuery("")} className="underline underline-offset-4">Clear search</button>
+            <button type="button" onClick={() => setQuery("")} className="inline-flex min-h-11 items-center underline underline-offset-4">Clear search</button>
           </p>
         ) : null}
         <form
@@ -705,7 +737,7 @@ export function WalletPanel() {
             onChange={(event) => setTokenAddress(event.target.value)}
             placeholder="Token contract address"
             spellCheck={false}
-            className="focus-ring min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
+            className="focus-ring min-w-0 flex-1 h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
           />
           <button type="submit" disabled={busy} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
             <Plus size={13} aria-hidden="true" /> Add token
@@ -745,7 +777,7 @@ export function WalletPanel() {
             </>
           ) : (
             <>
-              <label className="mt-4 flex max-w-[520px] items-start gap-2 text-[12.5px] leading-6 text-body">
+              <label className="mt-4 flex min-h-11 max-w-[520px] cursor-pointer items-start gap-2 py-2 text-[12.5px] leading-6 text-body">
                 <input
                   type="checkbox"
                   checked={seedConfirmed}
@@ -779,27 +811,38 @@ export function WalletPanel() {
                 Recipient address
                 <input
                   value={sendTo}
-                  onChange={(event) => setSendTo(event.target.value)}
+                  onChange={(event) => { setSendTo(event.target.value); setSendConfirmed(false); }}
                   placeholder="0x…"
                   spellCheck={false}
                   required
-                  className="focus-ring rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
+                  className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
                 />
               </label>
               <label className="grid gap-1 text-[12px] text-mute">
                 Amount
                 <input
                   value={sendAmount}
-                  onChange={(event) => setSendAmount(event.target.value)}
+                  onChange={(event) => { setSendAmount(event.target.value); setSendConfirmed(false); }}
                   placeholder="0.01"
                   inputMode="decimal"
                   required
-                  className="focus-ring rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+                  className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
                 />
               </label>
             </div>
+            {sendTo.trim() && sendAmount.trim() ? (
+              <p role="status" className="mt-3 max-w-[420px] break-all rounded-lg border border-line bg-ink px-3 py-2 text-[12.5px] leading-6 text-body">
+                You are sending <strong className="text-paper">{sendAmount.trim()}</strong> (ETH or the token you pick below) to{" "}
+                <span className="font-mono text-paper">{sendTo.trim()}</span> on Base. This cannot be undone.
+                {address && sendTo.trim().toLowerCase() === address.toLowerCase() ? <span className="block text-gold">Warning: that is this same legacy wallet.</span> : null}
+              </p>
+            ) : null}
+            <label className="mt-2 flex min-h-11 max-w-[420px] cursor-pointer items-start gap-2 py-2 text-[12.5px] leading-6 text-body">
+              <input type="checkbox" checked={sendConfirmed} onChange={(event) => setSendConfirmed(event.target.checked)} className="mt-1" />
+              I checked the amount, token and full recipient address.
+            </label>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button type="submit" disabled={busy} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
+              <button type="submit" disabled={busy || !sendConfirmed} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
                 {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Send size={13} aria-hidden="true" />} Send ETH
               </button>
               {tokens.map((token) => (
@@ -807,7 +850,7 @@ export function WalletPanel() {
                   key={token.address}
                   type="button"
                   onClick={() => void sendTokenAmount(token)}
-                  disabled={busy}
+                  disabled={busy || !sendConfirmed}
                   className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50"
                 >
                   <Send size={13} aria-hidden="true" /> Send {token.symbol}
@@ -829,7 +872,7 @@ export function WalletPanel() {
                   onChange={(event) => { setNftCollection(event.target.value); setNftHolding(null); }}
                   placeholder="0x…"
                   spellCheck={false}
-                  className="focus-ring rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
+                  className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
                 />
               </label>
               <button
@@ -859,7 +902,7 @@ export function WalletPanel() {
                   placeholder="e.g. 42"
                   inputMode="numeric"
                   spellCheck={false}
-                  className="focus-ring rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+                  className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
                 />
               </label>
               <label className="grid gap-1 text-[12px] text-mute">
@@ -869,10 +912,10 @@ export function WalletPanel() {
                   onChange={(event) => setNftTo(event.target.value)}
                   placeholder="0x…"
                   spellCheck={false}
-                  className="focus-ring rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
+                  className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
                 />
               </label>
-              <label className="flex items-start gap-2 text-[12.5px] leading-6 text-body">
+              <label className="flex min-h-11 cursor-pointer items-start gap-2 py-2 text-[12.5px] leading-6 text-body">
                 <input
                   type="checkbox"
                   checked={nftConfirmed}
@@ -910,22 +953,22 @@ export function WalletPanel() {
                   ETH amount
                   <input
                     value={swapAmount}
-                    onChange={(event) => { setSwapAmount(event.target.value); setQuote(null); }}
+                    onChange={(event) => { setSwapAmount(event.target.value); setQuote(null); setQuoteToken(null); }}
                     placeholder="0.01"
                     inputMode="decimal"
                     required
-                    className="focus-ring rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+                    className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
                   />
                 </label>
                 <label className="grid gap-1 text-[12px] text-mute">
                   Token to buy (contract address)
                   <input
                     value={swapTokenOut}
-                    onChange={(event) => { setSwapTokenOut(event.target.value); setQuote(null); }}
+                    onChange={(event) => { setSwapTokenOut(event.target.value); setQuote(null); setQuoteToken(null); }}
                     placeholder="0x…"
                     spellCheck={false}
                     required
-                    className="focus-ring rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
+                    className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
                   />
                 </label>
               </div>
@@ -935,7 +978,7 @@ export function WalletPanel() {
                 </button>
                 {quote ? (
                   <span className="num text-[12px] text-body">
-                    {formatEther(quote.amountOut)} out at fee {quote.fee / 10000}%
+                    {quoteToken ? formatUnits(quote.amountOut, quoteToken.decimals) + " " + quoteToken.symbol : quote.amountOut.toString() + " smallest units (decimals unread)"} out at fee {quote.fee / 10000}%
                   </span>
                 ) : null}
                 {quote ? (
@@ -949,8 +992,8 @@ export function WalletPanel() {
         </section>
       ) : null}
 
-      {status ? (
-        <p role="status" className="break-all text-[12.5px] text-body">
+      {status && tab !== "activity" ? (
+        <p role="status" className="sticky bottom-4 z-30 break-all rounded-2xl border border-line bg-surface/95 px-4 py-3 text-[12.5px] text-body shadow-lg backdrop-blur">
           {status}
           {txHash ? (
             <a
@@ -964,7 +1007,7 @@ export function WalletPanel() {
           ) : null}
         </p>
       ) : null}
-      {error ? <p role="alert" className="text-[12.5px] text-gold">{error}</p> : null}
+      {error ? <p role="alert" className="sticky bottom-4 z-30 rounded-2xl border border-line bg-surface/95 px-4 py-3 text-[12.5px] text-gold shadow-lg backdrop-blur">{error}</p> : null}
     </div>
   );
 }

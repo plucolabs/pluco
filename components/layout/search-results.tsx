@@ -42,11 +42,10 @@ export function SearchResults({
 
   return (
     <div
-      role="listbox"
       aria-label="Search results"
       className={
         variant === "dropdown"
-          ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] max-h-[70dvh] overflow-y-auto border border-line bg-ink p-2 shadow-[0_24px_60px_rgba(0,0,0,.5)]"
+          ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] min-w-[320px] max-h-[70dvh] overflow-y-auto border border-line bg-ink p-2 shadow-[0_24px_60px_rgba(0,0,0,.5)]"
           : "mb-3 max-h-[50dvh] overflow-y-auto border border-line bg-surface p-2"
       }
     >
@@ -66,7 +65,7 @@ export function SearchResults({
                   <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-medium text-paper">{token.symbol}</span>
-                    <span className="block truncate text-[11.5px] text-faint">{token.name} · price &amp; chart</span>
+                    <span className="block truncate text-[11.5px] text-faint">{token.name}</span>
                   </span>
                 </Link>
               </li>

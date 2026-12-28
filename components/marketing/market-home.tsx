@@ -11,7 +11,7 @@ import Link from "next/link";
 import { ArrowRight, Compass, Flame, Inbox, LayoutGrid, Loader2, Plus, RefreshCw, Sparkles, Store, TriangleAlert, Trophy, TrendingUp } from "lucide-react";
 import { categoryIcon, EmptyState, STAT_ICONS } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
-import { compact, formatEth } from "@/lib/market/format";
+import { compact, formatEth, listedPercentLabel } from "@/lib/market/format";
 import { CollectionSummary, MarketItem } from "@/lib/market/types";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { Circuitry } from "@/components/ui/circuitry";
@@ -24,7 +24,7 @@ function CatalogError({ error, reload, className = "mt-6" }: { error: string; re
     <div className={className + " flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-mute"} role="alert">
       <TriangleAlert size={16} aria-hidden="true" className="shrink-0 text-faint" />
       <span className="min-w-0 flex-1">{error}</span>
-      <button type="button" onClick={reload} className="btn-secondary h-9 shrink-0 px-4 text-[12.5px]">
+      <button type="button" onClick={reload} className="btn-secondary shrink-0 px-4 text-[12.5px]">
         <RefreshCw size={14} aria-hidden="true" /> Retry
       </button>
     </div>
@@ -53,8 +53,8 @@ function FeaturedCard({ item, large }: { item: MarketItem; large?: boolean }) {
         <p className="flex items-center gap-1 text-[12px] font-medium text-white/80">
           <span className="truncate">{item.collectionName}</span>
         </p>
-        <div className="mt-1 flex items-end justify-between gap-3">
-          <h3 className={large ? "truncate text-[22px] sm:text-[28px]" : "truncate text-[16px]"}>{item.name}</h3>
+        <div className="mt-1 flex flex-wrap items-end justify-between gap-x-3 gap-y-1.5">
+          <h3 title={item.name} className={large ? "min-w-0 truncate text-[22px] sm:text-[28px]" : "min-w-0 flex-1 truncate text-[16px]"}>{item.name}</h3>
           {item.priceEth !== null ? (
             <p className="num flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[13px] font-semibold backdrop-blur">
               <EthIcon size={10} /> {formatEth(item.priceEth)} ETH
@@ -100,7 +100,7 @@ export function FeaturedHero() {
         </div>
 
         {loading ? (
-          <div className="mt-10 flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-10 text-[13px] text-faint" role="status">
+          <div className="mt-10 flex min-h-[420px] items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-10 text-[13px] text-faint" role="status">
             <Loader2 size={16} aria-hidden="true" className="animate-spin" /> Reading featured listings from Base…
           </div>
         ) : error && !items.length ? (
@@ -153,23 +153,23 @@ export function TrendingTable() {
   );
 
   return (
-    <section className="wrap py-12 sm:py-14" aria-labelledby="trending-heading">
+    <section className="wrap py-10 sm:py-14" aria-labelledby="trending-heading">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow flex items-center gap-1.5"><Flame size={14} aria-hidden="true" /> Trending</p>
           <h2 id="trending-heading" className="mt-2 text-[26px] sm:text-[32px]">Trending collections</h2>
           <p className="mt-1 max-w-[560px] text-[12px] leading-5 text-faint">Ranked by sale volume in the recent activity window, then by listed count. {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}</p>
         </div>
-        <div className="flex gap-2" role="group" aria-label="Trending period">
+        <div className="flex gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-paper px-3.5 py-1.5 text-[12px] font-semibold text-ink"><span className="live-dot" aria-hidden="true" />Live</span>
-          <Link href="/rankings" className="inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-[12px] font-medium text-body transition hover:border-line-strong hover:text-paper">
+          <Link href="/rankings" className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-[12px] font-medium text-body transition hover:border-line-strong hover:text-paper">
             <Trophy size={14} aria-hidden="true" /> All rankings
           </Link>
         </div>
       </div>
 
       {loading ? (
-        <div className="mt-6 flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
+        <div className="mt-6 flex min-h-[320px] items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
           <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Ranking collections…
         </div>
       ) : error && !rows.length ? (
@@ -183,7 +183,7 @@ export function TrendingTable() {
         </EmptyState>
       ) : (
         <div className="mt-6 grid gap-x-10 lg:grid-cols-2">
-          {[rows.slice(0, 5), rows.slice(5, 10)].map((half, halfIndex) => (
+          {[rows.slice(0, 5), rows.slice(5, 10)].filter((half) => half.length > 0).map((half, halfIndex) => (
             <div key={halfIndex} className="overflow-x-auto">
               <table className="w-full border-collapse text-left">
                 <thead>
@@ -191,8 +191,8 @@ export function TrendingTable() {
                     <th className="py-2.5 pr-2 font-medium">#</th>
                     <th className="py-2.5 font-medium">Collection</th>
                     <th scope="col" className="py-2.5 text-right font-medium"><span className="inline-flex items-center gap-1"><STAT_ICONS.floor size={14} aria-hidden="true" />Floor</span></th>
-                    <th scope="col" className="py-2.5 pl-3 text-right font-medium"><span className="inline-flex items-center gap-1"><STAT_ICONS.volume size={14} aria-hidden="true" />Volume (window)</span></th>
-                    <th scope="col" className="hidden py-2.5 pl-3 text-right font-medium sm:table-cell"><span className="inline-flex items-center gap-1"><STAT_ICONS.sales size={14} aria-hidden="true" />Sales (window)</span></th>
+                    <th scope="col" className="py-2.5 pl-3 text-right font-medium"><span className="inline-flex items-center gap-1"><STAT_ICONS.volume size={12} aria-hidden="true" />Volume</span></th>
+                    <th scope="col" className="hidden py-2.5 pl-3 text-right font-medium sm:table-cell"><span className="inline-flex items-center gap-1"><STAT_ICONS.sales size={12} aria-hidden="true" />Sales</span></th>
                     <th scope="col" className="hidden py-2.5 pl-3 text-right font-medium lg:table-cell"><span className="inline-flex items-center gap-1"><STAT_ICONS.items size={14} aria-hidden="true" />Items</span></th>
                     <th scope="col" className="hidden py-2.5 pl-3 text-right font-medium md:table-cell"><span className="inline-flex items-center gap-1"><STAT_ICONS.listed size={14} aria-hidden="true" />Listed</span></th>
                   </tr>
@@ -216,7 +216,7 @@ export function TrendingTable() {
                       </td>
                       <td className="num py-3 text-right text-[13px] font-medium text-paper">
                         {row.floorEth === null ? <span className="text-faint">—</span> : (
-                          <span className="inline-flex items-center gap-1.5"><EthIcon size={9} />{formatEth(row.floorEth)}</span>
+                          <span className="inline-flex items-center gap-1.5"><EthIcon size={11} />{formatEth(row.floorEth)} ETH</span>
                         )}
                       </td>
                       <td className="num py-3 pl-3 text-right text-[13px] text-body">
@@ -230,7 +230,7 @@ export function TrendingTable() {
                       </td>
                       <td className="num hidden py-3 pl-3 text-right text-[13px] text-body md:table-cell">
                         {compact(row.listedCount)}
-                        {listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercent(row.listedCount, row.itemCount)!.toFixed(0)}%</span> : null}
+                        {listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercentLabel(listedPercent(row.listedCount, row.itemCount))}</span> : null}
                       </td>
                     </tr>
                   ))}
@@ -250,30 +250,30 @@ export function TrendingTable() {
 const CATEGORIES = ["Digital Art", "Photography", "Music", "Gaming", "PFPs", "Generative", "3D", "Animation", "Collectibles"];
 
 export function CategoryStrip() {
-  const { catalog } = useCatalog();
+  const { catalog, loading } = useCatalog();
   const counts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const item of catalog?.items ?? []) map.set(item.category, (map.get(item.category) ?? 0) + 1);
+    for (const item of catalog?.items ?? []) if (item.priceEth !== null) map.set(item.category, (map.get(item.category) ?? 0) + 1);
     return map;
   }, [catalog]);
   const live = [...counts.entries()].filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]).map(([key]) => key);
   // Known launch categories first in their stored spelling, then any other
   // category string the catalog actually carries.
   const categories = [...CATEGORIES.filter((c) => live.includes(c)), ...live.filter((c) => !CATEGORIES.includes(c))].slice(0, 8);
-  if (!categories.length) return null;
+  if (!categories.length && !loading) return null;
 
   return (
     <section className="border-y border-line" aria-labelledby="categories-heading">
-      <div className="wrap py-10">
+      <div className="wrap py-8 sm:py-10">
         <div className="flex items-end justify-between gap-4">
           <div>
             <p className="eyebrow flex items-center gap-1.5"><LayoutGrid size={14} aria-hidden="true" /> Categories</p>
             <h2 id="categories-heading" className="mt-2 text-[24px] sm:text-[30px]">Browse by category</h2>
-            <p className="mt-1 text-[12px] text-faint">Only categories with listings in the current scan. {CATALOG_SCAN_NOTE}</p>
+            <p className="mt-1 text-[12px] text-faint">Only categories with listings in the current scan.</p>
           </div>
-          <Link href="/explore" className="link-underline inline-flex shrink-0 items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><Compass size={14} aria-hidden="true" />Explore all</Link>
+          <Link href="/explore" className="link-underline inline-flex min-h-11 shrink-0 items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><Compass size={14} aria-hidden="true" />Explore all</Link>
         </div>
-        <div className="scrollbar-hide -mx-1 mt-6 flex gap-3 overflow-x-auto px-1 pb-1">
+        <div className="scrollbar-hide mt-6 flex gap-3 overflow-x-auto px-1 pb-1 pt-1 [mask-image:linear-gradient(90deg,#000_92%,transparent)]">
           {categories.map((category) => {
             const CategoryIcon = categoryIcon(category);
             return (
@@ -314,17 +314,17 @@ export function NotableCollections() {
   if (!loading && !rows.length && !error) return null;
 
   return (
-    <section className="wrap py-12 sm:py-14" aria-labelledby="notable-heading">
+    <section className="wrap py-10 sm:py-14" aria-labelledby="notable-heading">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow flex items-center gap-1.5"><TrendingUp size={14} aria-hidden="true" /> Notable</p>
           <h2 id="notable-heading" className="mt-2 text-[26px] sm:text-[32px]">Notable collections</h2>
-          <p className="mt-1 max-w-[560px] text-[12px] leading-5 text-faint">Most listed right now in the catalog scan. {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}</p>
+          <p className="mt-1 max-w-[560px] text-[12px] leading-5 text-faint">Most listed right now in the catalog scan. {ACTIVITY_STATS_NOTE}</p>
         </div>
-        <Link href="/collections" className="link-underline inline-flex items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><LayoutGrid size={14} aria-hidden="true" />All collections</Link>
+        <Link href="/collections" className="link-underline inline-flex min-h-11 items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><LayoutGrid size={14} aria-hidden="true" />All collections</Link>
       </div>
       {loading ? (
-        <div className="mt-6 flex items-center gap-3 text-[13px] text-faint" role="status">
+        <div className="mt-6 flex min-h-[280px] items-center gap-3 text-[13px] text-faint" role="status">
           <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Loading collections…
         </div>
       ) : error && !rows.length ? (
@@ -360,20 +360,20 @@ export function NotableCollections() {
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">{compact(distinctSellers((catalog?.items ?? []).filter((i) => i.collectionKey === row.key)))}</dd>
                     </div>
                     <div>
-                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.volume size={14} aria-hidden="true" />Volume (window)</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.volume size={12} aria-hidden="true" />Volume</dt>
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">
                         {(() => { const volume = statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? "—" : formatEth(volume); })()}
                       </dd>
                     </div>
                     <div>
-                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.sales size={14} aria-hidden="true" />Sales (window)</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.sales size={12} aria-hidden="true" />Sales</dt>
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">{statsFor(activityStats, row.key) === null ? "—" : compact(statsFor(activityStats, row.key)!.sales)}</dd>
                     </div>
                     <div>
                       <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.listed size={14} aria-hidden="true" />Listed</dt>
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">
                         {compact(row.listedCount)}
-                        {listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercent(row.listedCount, row.itemCount)!.toFixed(0)}%</span> : null}
+                        {listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercentLabel(listedPercent(row.listedCount, row.itemCount))}</span> : null}
                       </dd>
                     </div>
                     <div>

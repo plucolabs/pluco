@@ -43,10 +43,10 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
           aria-pressed={Boolean(selected)}
           onClick={() => onSelect(item.id)}
           className={cn(
-            "focus-ring absolute right-3 top-3 z-10 grid h-8 w-8 place-items-center rounded-full border border-white/20 text-[12px] backdrop-blur transition",
+            "focus-ring absolute right-3 top-3 z-10 grid h-11 w-11 place-items-center rounded-full border border-white/20 text-[12px] backdrop-blur transition",
             selected
               ? "border-accent bg-accent text-ink"
-              : "border-white/25 bg-black/60 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              : "border-white/25 bg-black/60 text-white opacity-100 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100"
           )}
         >
           {selected ? <Check size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
@@ -58,7 +58,7 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
           button stops its own click, so watching never navigates. */}
       <WatchButton id={item.id} name={item.name} className="absolute left-3 top-3 z-10" />
 
-      <Link href={href} className="focus-ring block rounded-2xl">
+      <Link href={href} className="block rounded-2xl outline-none focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-paper">
         <div className="relative aspect-square overflow-hidden bg-surface-2">
           {item.image ? (
             // Marketplace art is arbitrary user content from any gateway, so a
@@ -85,12 +85,12 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
         </div>
 
         <div className="p-2.5 sm:p-3">
-          <p className="truncate text-[12px] text-mute">{item.collectionName}</p>
-          <p className="mt-0.5 truncate text-[14px] font-semibold text-paper">{item.name}</p>
+          <p title={item.collectionName} className="truncate text-[12px] text-mute">{item.collectionName}</p>
+          <p title={item.name} className="mt-0.5 truncate text-[14px] font-semibold text-paper">{item.name}</p>
 
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-line px-0 pt-2">
             <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint">
-              {item.priceEth === null ? <Info size={14} aria-hidden="true" /> : <Tag size={14} aria-hidden="true" />}
+              {item.priceEth === null ? <Info size={12} aria-hidden="true" /> : <Tag size={12} aria-hidden="true" />}
               {item.priceEth === null ? "Status" : "Price"}
             </span>
             <span className="flex flex-col items-end">
@@ -104,14 +104,9 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
                   </>
                 )}
               </span>
-              {usdLabel ? (
-                <span
-                  className="num mt-0.5 text-[11px] font-normal text-mute"
-                  title="Approximate USD value at the current ETH price (CoinGecko)"
-                >
-                  ≈ {usdLabel}
-                </span>
-              ) : null}
+              <span className="num mt-0.5 min-h-[14px] text-[11px] font-normal text-mute" title={usdLabel ? "Approximate USD value at the current ETH price (CoinGecko)" : undefined}>
+                {usdLabel ? "≈ " + usdLabel : ""}
+              </span>
             </span>
           </div>
         </div>

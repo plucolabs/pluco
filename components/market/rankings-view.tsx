@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowDown, ArrowUp, ChevronsUpDown, Hash, Layers, Loader2, Shapes, Trophy, type LucideIcon } from "lucide-react";
 import { CategoryIcon, EmptyState, STAT_ICONS } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
-import { compact, formatEth } from "@/lib/market/format";
+import { compact, formatEth, listedPercentLabel } from "@/lib/market/format";
 import { CollectionSummary } from "@/lib/market/types";
 import { cn } from "@/lib/cn";
 import { EthIcon } from "@/components/ui/eth-icon";
@@ -50,7 +50,7 @@ export function RankingsView() {
   const { loading, catalog, error, reload } = useCatalog();
   const activityStats = useActivityStats();
   const lifetime = useLifetimeIndex();
-  const lifetimeFor = useCallback((key: string) => lifetime.cache.events.length ? lifetime.stats.byCollection.get(key.toLowerCase()) ?? null : null, [lifetime]);
+  const lifetimeFor = useCallback((key: string) => lifetime.complete ? lifetime.stats.byCollection.get(key.toLowerCase()) ?? null : null, [lifetime]);
   // Default: recent-window volume, not floor — a high floor alone is not activity.
   const [field, setField] = useState<SortField>("volume");
   const [descending, setDescending] = useState(true);
@@ -99,32 +99,31 @@ export function RankingsView() {
   if (!rows.length) return (
     <EmptyState icon={Trophy} className="rounded-2xl border border-line bg-surface px-5 py-8">
       <p className="mt-3 max-w-[480px] text-sm leading-6 text-mute">{error ? "Rankings could not be read from Base, so whether collections exist is unknown — this is not an empty registry. " + error : "No registered collections are available from the Base registry yet. Rankings will appear when real collection and listing data exists."}</p>
-      {error ? <button type="button" onClick={reload} className="btn-secondary mt-4 h-8 px-3 text-[12px]">Retry</button> : null}
+      {error ? <button type="button" onClick={reload} className="btn-secondary mt-4 px-3 text-[12px]">Retry</button> : null}
     </EmptyState>
   );
 
   const headers: { key: SortField; label: string; numeric?: boolean; icon: LucideIcon; sortable?: boolean }[] = [
     { key: "name", label: "Collection", icon: Layers },
     { key: "floor", label: "Floor", numeric: true, icon: STAT_ICONS.floor },
-    { key: "volume", label: lifetime.complete ? "Volume (lifetime)" : lifetime.cache.events.length ? "Volume (found so far)" : "Volume (window)", numeric: true, icon: STAT_ICONS.volume },
-    { key: "sales", label: lifetime.complete ? "Sales (lifetime)" : lifetime.cache.events.length ? "Sales (found so far)" : "Sales (window)", numeric: true, icon: STAT_ICONS.sales },
+    { key: "volume", label: lifetime.complete ? "Volume (lifetime)" : "Volume (window)", numeric: true, icon: STAT_ICONS.volume },
+    { key: "sales", label: lifetime.complete ? "Sales (lifetime)" : "Sales (window)", numeric: true, icon: STAT_ICONS.sales },
     { key: "listed", label: "Listed", numeric: true, icon: STAT_ICONS.listed },
     { key: "items", label: "Items", numeric: true, icon: STAT_ICONS.items },
-    { key: "owners", label: "Owners", numeric: true, icon: STAT_ICONS.owners, sortable: false },
   ];
 
   return (
     <div>
       <p className="mb-3 text-[11px] leading-5 text-faint">
-        Ranked by sale volume in the recent activity window by default; equal values share a rank and unknowns sort last. {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}
+        {lifetime.complete ? "Ranked by lifetime sale volume; equal values share a rank and unknowns sort last." : "Ranked by sale volume in the recent activity window; equal values share a rank and unknowns sort last. Lifetime totals replace the window once the full history scan completes."} {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}
       </p>
       {error ? (
         <p role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-[12.5px] text-mute">
           <span className="min-w-0 flex-1">{error}</span>
-          <button type="button" onClick={reload} className="btn-secondary h-8 px-3 text-[12px]">Retry</button>
+          <button type="button" onClick={reload} className="btn-secondary px-3 text-[12px]">Retry</button>
         </p>
       ) : null}
-    <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
+    <div className="overflow-x-auto rounded-2xl border border-line bg-surface [mask-image:linear-gradient(90deg,#000_96%,transparent)] lg:[mask-image:none]">
       <table className="w-full min-w-[860px] border-collapse text-left">
         <thead>
           <tr className="border-b border-line text-[11px] text-faint">
@@ -145,8 +144,8 @@ export function RankingsView() {
                 <button
                   type="button"
                   aria-label={`Sort by ${header.label}${field === header.key ? (descending ? ", currently descending" : ", currently ascending") : ""}`}
-                  onClick={() => { if (field === header.key) setDescending(!descending); else { setField(header.key); setDescending(true); } }}
-                  className={cn("focus-ring inline-flex items-center gap-1 transition hover:text-paper", field === header.key && "text-paper")}
+                  onClick={() => { if (field === header.key) setDescending(!descending); else { setField(header.key); setDescending(header.key !== "name"); } }}
+                  className={cn("focus-ring inline-flex min-h-11 items-center gap-1 transition hover:text-paper", field === header.key && "text-paper")}
                 >
                   <header.icon size={14} aria-hidden="true" />
                   {header.label}
@@ -164,8 +163,8 @@ export function RankingsView() {
           {rows.map((row, index) => {
             return (
               <tr key={row.key} className="border-b border-line/60 transition last:border-0 hover:bg-paper/[.03]">
-                <td className="num px-5 py-3 text-[12px] text-faint">{ranks[index]}</td>
-                <td className="px-4 py-3">
+                <td className="num sticky left-0 z-10 bg-ink px-5 py-3 text-[12px] text-faint">{field !== "name" && (field === "volume" ? (lifetimeFor(row.key)?.volumeEth ?? statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth) : field === "sales" ? (lifetimeFor(row.key)?.sales ?? statsFor(activityStats, row.key)?.sales) : numeric(row, field)) == null ? "—" : ranks[index]}</td>
+                <td className="sticky left-[52px] z-10 max-w-[200px] bg-ink px-4 py-3">
                   <div className="flex items-center gap-3">
                     {(() => { const cover = (catalog?.items ?? []).find((i) => i.collectionKey === row.key && i.image)?.image; return cover ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -177,23 +176,22 @@ export function RankingsView() {
                     ); })()}
                     <span className="flex min-w-0 items-center gap-1.5">
                       {row.address ? (
-                        <Link href={"/collections/" + row.address + "/"} className="truncate text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
+                        <Link href={"/collections/" + row.address + "/"} title={row.name} className="truncate text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
                       ) : (
-                        <Link href={"/collections/" + row.key} className="truncate text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
+                        <Link href={"/collections/" + row.key} title={row.name} className="truncate text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
                       )}
                     </span>
                   </div>
                 </td>
                 <td className="num px-4 py-3 text-right text-[12.5px] font-medium text-paper">
                   {row.floorEth === null ? <span className="text-faint">—</span> : (
-                    <span className="inline-flex items-center gap-1.5"><EthIcon size={9} className="text-accent-2" />{formatEth(row.floorEth)}</span>
+                    <span className="inline-flex items-center gap-1.5"><EthIcon size={11} className="text-accent-2" />{formatEth(row.floorEth)} ETH</span>
                   )}
                 </td>
-                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{(() => { const volume = lifetimeFor(row.key)?.volumeEth ?? statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? "—" : formatEth(volume); })()}</td>
+                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{(() => { const volume = lifetimeFor(row.key)?.volumeEth ?? statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? "—" : formatEth(volume) + " ETH"; })()}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{(lifetimeFor(row.key)?.sales ?? statsFor(activityStats, row.key)?.sales) == null ? "—" : compact(lifetimeFor(row.key)?.sales ?? statsFor(activityStats, row.key)!.sales)}</td>
-                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{compact(row.listedCount)}{listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercent(row.listedCount, row.itemCount)!.toFixed(0)}%</span> : null}</td>
+                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{compact(row.listedCount)}{listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercentLabel(listedPercent(row.listedCount, row.itemCount))}</span> : null}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.itemCount === null ? "—" : compact(row.itemCount)}</td>
-                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.ownerCount == null ? "—" : compact(row.ownerCount)}</td>
                 <td className="px-5 py-3 text-[12px] text-mute">
                   <span className="inline-flex items-center gap-1.5">
                     <CategoryIcon category={row.category} size={14} className="shrink-0 text-faint" />

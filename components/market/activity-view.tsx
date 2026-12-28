@@ -66,8 +66,18 @@ export function ActivityView() {
     }
   }
 
-  if (loading) {
+  if (loading && !page) {
     return <div className="flex items-center gap-3 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading marketplace events from Base…</div>;
+  }
+
+  if (error && !page) {
+    return (
+      <p role="alert" className="flex flex-wrap items-center gap-2.5 border border-line bg-surface px-4 py-3 text-[12.5px] text-body">
+        <TriangleAlert size={16} aria-hidden="true" className="shrink-0" />
+        <span className="min-w-0 flex-1">Marketplace events could not be read from Base. {error}</span>
+        <button type="button" onClick={() => { setLoading(true); setError(""); setReloadNonce((value) => value + 1); }} className="btn-secondary shrink-0 px-3 text-[12px]"><RefreshCw size={14} aria-hidden="true" /> Retry</button>
+      </p>
+    );
   }
 
   return (
@@ -77,7 +87,7 @@ export function ActivityView() {
         <p role="alert" className="mb-4 flex flex-wrap items-center gap-2.5 border border-line bg-surface px-4 py-3 text-[12.5px] text-body">
           <TriangleAlert size={16} aria-hidden="true" className="shrink-0" />
           <span className="min-w-0 flex-1">{error}</span>
-          <button type="button" onClick={() => { setLoading(true); setError(""); setReloadNonce((value) => value + 1); }} className="btn-secondary h-8 shrink-0 px-3 text-[12px]">
+          <button type="button" onClick={() => { setError(""); setReloadNonce((value) => value + 1); }} className="btn-secondary shrink-0 px-3 text-[12px]">
             <RefreshCw size={14} aria-hidden="true" /> Retry
           </button>
         </p>
@@ -85,7 +95,7 @@ export function ActivityView() {
       <Segmented<KindFilter>
         label="Event type"
         value={kind}
-        onChange={setKind}
+        onChange={(next) => { setKind(next); setVisible(40); }}
         options={[
               { key: "all", label: "All", count: events.length, icon: LayoutGrid },
               { key: "list", label: "Listings", count: counts.list, icon: ACTIVITY_KIND_ICONS.list },
@@ -100,7 +110,7 @@ export function ActivityView() {
       </div>
       {visible < filtered.length ? (
         <div className="mt-6 flex justify-center">
-          <button type="button" onClick={() => setVisible((value) => value + 40)} className="btn btn-secondary text-[12px]"><ChevronDown size={14} aria-hidden="true" />Load more</button>
+          <button type="button" onClick={() => setVisible((value) => value + 40)} className="btn btn-secondary text-[12px]"><ChevronDown size={14} aria-hidden="true" />Load {Math.min(40, filtered.length - visible)} more of {filtered.length}</button>
         </div>
       ) : null}
       {page && page.fromBlock > page.deploymentBlock ? (

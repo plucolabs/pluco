@@ -7,8 +7,8 @@ import { formatEth } from "@/lib/market/format";
 import { EthIcon } from "@/components/ui/eth-icon";
 
 export default function AppHome() {
-  const { catalog, loading, error, reload } = useCatalog();
-  const items = (catalog?.items ?? []).filter((item) => item.image).slice(0, 6);
+  const { catalog, loading, error, reload, stale } = useCatalog();
+  const items = (catalog?.items ?? []).filter((item) => item.image && item.priceEth !== null).slice(0, 6);
 
   return (
     <main>
@@ -16,25 +16,26 @@ export default function AppHome() {
       <h1 className="mt-4 text-3xl font-semibold sm:text-4xl">Welcome to PLUCO</h1>
 
       <div className="mt-6 flex gap-2">
-        <Link href="/app/explore" className="glass flex items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-paper">
+        <Link href="/app/explore" className="glass flex min-h-11 items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-paper">
           <Compass size={16} strokeWidth={1.6} /> Explore
         </Link>
-        <Link href="/app/feed" className="glass flex items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-paper">
+        <Link href="/app/feed" className="glass flex min-h-11 items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-paper">
           <Users size={16} strokeWidth={1.6} /> Feed
         </Link>
-        <Link href="/app/wallet" className="glass flex items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-paper">
+        <Link href="/app/wallet" className="glass flex min-h-11 items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-paper">
           <Wallet size={16} strokeWidth={1.6} /> Portfolio
         </Link>
       </div>
 
+      {stale && items.length ? <p role="status" className="mt-4 text-[12px] text-gold">Showing the last read catalog — refresh in progress.</p> : null}
       <section className="mt-10">
         <div className="flex items-end justify-between gap-3">
           <h2 className="text-[18px] font-semibold">New to collect</h2>
-          <Link href="/app/explore" className="inline-flex items-center gap-1 text-[12px] text-mute transition hover:text-paper">View all <ArrowRight size={12} aria-hidden="true" /></Link>
+          <Link href="/app/explore" className="inline-flex min-h-11 items-center gap-1 text-[12px] text-mute transition hover:text-paper">View all <ArrowRight size={12} aria-hidden="true" /></Link>
         </div>
 
         {items.length ? (
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {items.map((item) => (
               <Link
                 key={item.id}
@@ -49,7 +50,7 @@ export default function AppHome() {
                   <p className="truncate text-[12.5px] font-medium text-paper">{item.name}</p>
                   {item.priceEth !== null ? (
                     <span className="flex shrink-0 items-center gap-1 text-[12px] text-body">
-                      <EthIcon size={10} />
+                      <EthIcon size={11} />
                       {formatEth(item.priceEth)}
                     </span>
                   ) : null}
@@ -70,7 +71,7 @@ export default function AppHome() {
           </div>
         ) : (
           <p className="mt-4 flex items-center gap-2 text-[13px] text-body">
-            <Images size={14} aria-hidden="true" /> Nothing listed right now. Check back soon.
+            <Images size={14} aria-hidden="true" /> No listed pieces with artwork in the current scan right now. Check back soon.
           </p>
         )}
       </section>

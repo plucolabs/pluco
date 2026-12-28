@@ -84,7 +84,7 @@ export function EarningsCalculator() {
                 value={royalty}
                 onChange={(event) => setRoyalty(Number(event.target.value))}
                 aria-label="Royalty percent"
-                className="mt-3 w-full accent-white"
+                className="mt-1.5 h-11 w-full accent-white"
               />
             </label>
             <label className="block">

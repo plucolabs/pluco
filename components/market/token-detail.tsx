@@ -46,6 +46,8 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
   const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>(TIMEFRAMES[0]);
   const [chart, setChart] = useState<{ key: string; points: { t: number; close: number }[]; error: string | null } | null>(null);
   const [balance, setBalance] = useState<string | null>(null);
+  const [balanceState, setBalanceState] = useState<"idle" | "loading" | "error">("idle");
+  const [balanceNonce, setBalanceNonce] = useState(0);
   const [copied, setCopied] = useState(false);
 
   const live = priceFor(feed, token.address);
@@ -90,19 +92,20 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
 
   useEffect(() => {
     let cancelled = false;
-    if (!account) { queueMicrotask(() => { if (!cancelled) setBalance(null); }); return; }
+    if (!account) { queueMicrotask(() => { if (!cancelled) { setBalance(null); setBalanceState("idle"); } }); return; }
+    queueMicrotask(() => { if (!cancelled) setBalanceState("loading"); });
     (async () => {
       try {
         const raw = token.address === NATIVE_ETH
           ? await readEthBalance(account, baseProvider())
           : (await readToken(token.address, account, baseProvider())).raw;
-        if (!cancelled) setBalance(formatUnits(raw, token.decimals));
+        if (!cancelled) { setBalance(formatUnits(raw, token.decimals)); setBalanceState("idle"); }
       } catch {
-        if (!cancelled) setBalance(null);
+        if (!cancelled) { setBalance(null); setBalanceState("error"); }
       }
     })();
     return () => { cancelled = true; };
-  }, [account, token]);
+  }, [account, token, balanceNonce]);
 
   const points = useMemo(() => (chart && chart.key === chartKey ? chart.points : []), [chart, chartKey]);
   const chartError = chart && chart.key === chartKey ? chart.error : null;
@@ -123,8 +126,8 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
   const balanceUsd = balance !== null ? usdValue(Number(balance), live) : null;
 
   const stats: [string, string][] = [
-    ["Liquidity (deepest Base pool)", compact(live?.liquidityUsd)],
-    ["24h volume (Base pool)", compact(live?.volume24h)],
+    ["Liquidity (deepest pool)", compact(live?.liquidityUsd)],
+    ["24h volume", compact(live?.volume24h)],
     ["Market cap", compact(live?.marketCap)],
     ["Fully diluted value", compact(live?.fdv)],
     ["24h trades", live?.txns24h ? `${live.txns24h.buys + live.txns24h.sells} (${live.txns24h.buys} buys · ${live.txns24h.sells} sells)` : "—"],
@@ -155,7 +158,7 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
               <>
                 <span className="break-all font-mono text-[11px]">{token.address}</span>
                 <button type="button" aria-label={"Copy " + token.symbol + " contract address"}
-                  onClick={() => { void navigator.clipboard?.writeText(token.address).then(() => setCopied(true)).catch(() => setCopied(false)); }}
+                  onClick={() => { if (!navigator.clipboard) return; void navigator.clipboard.writeText(token.address).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1600); }).catch(() => setCopied(false)); }}
                   className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-line px-2.5 text-[11px] hover:border-line-strong">
                   {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}{copied ? "Copied" : "Copy"}
                 </button>
@@ -167,9 +170,9 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
             )}
           </p>
         </div>
-        <div className="ml-auto text-right">
+        <div className="w-full text-left sm:ml-auto sm:w-auto sm:text-right">
           <p className="text-[30px] leading-tight"><LivePrice price={live} /></p>
-          <p className="mt-1 flex items-center justify-end gap-2 text-[12px] text-mute">
+          <p className="mt-1 flex items-center gap-2 text-[12px] text-mute sm:justify-end">
             <span>24h</span><Change24h price={live} />
           </p>
           <LiveIndicator feed={feed} now={clock} />
@@ -196,10 +199,10 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
               aria-label={`${token.symbol} price chart, ${timeframe.id}`} className="mt-4 h-[180px] w-full">
               <path d={path} fill="none" strokeWidth="2" className={up ? "stroke-emerald-400" : "stroke-red-400"} />
             </svg>
-            <p className="mt-2 flex justify-between text-[11px] text-faint">
-              <span>{new Date(points[0].t * 1000).toLocaleString()}</span>
-              <span>{formatTokenPrice(points[0].close)} → {formatTokenPrice(points[points.length - 1].close)}</span>
-              <span>{new Date(points[points.length - 1].t * 1000).toLocaleString()}</span>
+            <p className="num mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-[11px] text-faint">
+              <span>{new Date(points[0].t * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric" })}</span>
+              <span className="hidden sm:inline">{formatTokenPrice(points[0].close)} → {formatTokenPrice(points[points.length - 1].close)}</span>
+              <span>{new Date(points[points.length - 1].t * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric" })}</span>
             </p>
           </>
         ) : chartLoading || (!pairAddress && feed.loading) ? (
@@ -224,8 +227,8 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
           <dl className="mt-4 space-y-2.5 text-[12.5px]">
             {stats.map(([label, value]) => (
               <div key={label} className="flex items-center justify-between gap-4">
-                <dt className="text-mute">{label}</dt>
-                <dd className="num text-right text-paper">{value}</dd>
+                <dt className="min-w-0 text-mute">{label}</dt>
+                <dd className="num shrink-0 text-right text-paper">{value}</dd>
               </div>
             ))}
           </dl>
@@ -240,7 +243,7 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
           {account ? (
             <p className="mt-3 flex items-center gap-2 text-[12.5px] text-paper">
               <Wallet size={14} aria-hidden="true" className="text-mute" />
-              Your balance: {balance === null ? "—" : `${Number(balance).toLocaleString(undefined, { maximumFractionDigits: 6 })} ${token.symbol}`}
+              Your balance: {balanceState === "loading" ? "loading…" : balanceState === "error" ? <>couldn&apos;t read <button type="button" onClick={() => setBalanceNonce((v) => v + 1)} className="inline-flex min-h-11 items-center underline underline-offset-4">Retry</button></> : balance === null ? "—" : `${Number(balance).toLocaleString(undefined, { maximumFractionDigits: 6 })} ${token.symbol}`}
               {balanceUsd !== null ? <span className="text-mute">≈ {formatTokenPrice(balanceUsd)}</span> : null}
             </p>
           ) : null}

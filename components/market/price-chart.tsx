@@ -26,8 +26,8 @@ export function PriceSpark({
 
   const up = points[points.length - 1].p >= points[0].p;
   return (
-    <svg viewBox={"0 0 " + width + " " + height} width={width} height={height} aria-hidden="true" className="overflow-visible">
-      <path d={d} fill="none" stroke={up ? "#34d399" : "#f87171"} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    <svg viewBox={"0 0 " + width + " " + height} width={width} height={height} preserveAspectRatio="none" aria-hidden="true" className="h-auto max-w-full overflow-visible" style={{ width: "min(100%, " + width + "px)" }}>
+      <path d={d} fill="none" stroke={up ? "#f5f5f3" : "#8f8f8d"} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

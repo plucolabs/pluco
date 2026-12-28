@@ -191,7 +191,7 @@ function ImagePicker({
             type="button"
             aria-label={"Remove " + label.toLowerCase()}
             onClick={() => { setIssue(""); if (file) onChange(null); else onRemoveExisting(); }}
-            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-body underline-offset-4 hover:text-paper hover:underline"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 px-2 text-[11px] text-body underline-offset-4 hover:text-paper hover:underline"
           >
             <X size={11} aria-hidden="true" /> Remove
           </button>
@@ -203,7 +203,7 @@ function ImagePicker({
 }
 
 const inputClass =
-  "focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper";
+  "focus-ring mt-2 h-11 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper";
 
 export function CollectionProfileFields({
   value,

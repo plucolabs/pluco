@@ -20,7 +20,7 @@ export function Logo({
     <Link
       href="/"
       aria-label="PLUCO home"
-      className={`focus-ring flex items-center justify-center ${className}`}
+      className={`focus-ring flex min-h-11 items-center justify-center ${className}`}
     >
       <Image
         src={asset("/brand/pluco-wordmark-white.png")}

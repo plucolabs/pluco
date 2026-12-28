@@ -12,8 +12,8 @@ import { useEffect, useState } from "react";
 import { ChartColumn, ChevronDown, Coins, Landmark, Loader2, ScrollText, TriangleAlert } from "lucide-react";
 import { TokenIcon } from "@/components/ui/token-icon";
 import Link from "next/link";
-import { CURATED_TOKENS, tokenBySlug, tokenPagePath } from "@/lib/tokens";
-import { COINGECKO_ID_BY_ADDRESS, priceFor, useTokenPrices } from "@/lib/token-prices";
+import { CURATED_TOKENS, NATIVE_ETH, tokenBySlug, tokenPagePath } from "@/lib/tokens";
+import { COINGECKO_ID_BY_ADDRESS, formatTokenPrice, priceFor, useTokenPrices } from "@/lib/token-prices";
 import { Change24h, LiveIndicator, LivePrice } from "@/components/market/live-price";
 
 type Token = { symbol: string; name: string; id?: string; address: string };
@@ -131,30 +131,26 @@ export function TokenMarketList() {
                     <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={`${token.symbol} price chart, last 24 hours`} className="h-[90px] w-full">
                       <path d={path} fill="none" stroke="currentColor" strokeWidth="1.5" className="text-paper" />
                     </svg>
-                  ) : seriesLoading ? (
+                  ) : null}
+                  {path ? <p className="num mt-1 flex justify-between text-[10.5px] text-faint"><span>24h ago · {formatTokenPrice(series[0])}</span><span>Now · {formatTokenPrice(series[series.length - 1])}</span></p> : null}
+                  {!path && seriesLoading ? (
                     <p role="status" className="flex items-center gap-2 text-[12px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" />Loading chart…</p>
                   ) : (
                     <p role="alert" className="flex items-center gap-2 text-[12px] text-gold"><TriangleAlert size={14} aria-hidden="true" />{seriesError ?? "No chart data returned for this token."}</p>
                   )}
-                  <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[11.5px]">
+                  <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1.5 text-[11.5px] sm:grid-cols-2">
                     <div className="flex justify-between">
-                      <dt className="flex items-center gap-1.5 text-mute"><ChartColumn size={14} aria-hidden="true" />24h volume (Base pool)</dt>
+                      <dt className="flex items-center gap-1.5 text-mute"><ChartColumn size={14} aria-hidden="true" />24h volume</dt>
                       <dd className="num text-paper">{live?.volume24h ? compact(live.volume24h) : "—"}</dd>
                     </div>
                     <div className="flex justify-between">
                       <dt className="flex items-center gap-1.5 text-mute"><Coins size={14} aria-hidden="true" />Market cap</dt>
                       <dd className="num text-paper">{live?.marketCap ? compact(live.marketCap) : "—"}</dd>
                     </div>
-                    <div className="flex justify-between">
-                      <dt className="flex items-center gap-1.5 text-mute"><Landmark size={14} aria-hidden="true" />Base contract</dt>
-                      <dd className="text-paper">{token.address ? "Listed below" : "—"}</dd>
+                    <div className="flex justify-between gap-2">
+                      <dt className="flex items-center gap-1.5 text-mute"><ScrollText size={14} aria-hidden="true" />Contract</dt>
+                      <dd className="truncate font-mono text-paper">{token.address === NATIVE_ETH ? "Native asset · no contract" : token.address.slice(0, 6) + "…" + token.address.slice(-4)}</dd>
                     </div>
-                    {token.address ? (
-                      <div className="flex justify-between gap-2">
-                        <dt className="flex items-center gap-1.5 text-mute"><ScrollText size={14} aria-hidden="true" />Contract</dt>
-                        <dd className="truncate font-mono text-paper">{token.address.slice(0, 6)}…{token.address.slice(-4)}</dd>
-                      </div>
-                    ) : null}
                   </dl>
                 </div>
               ) : null}
