@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { PageHero } from "@/components/layout/page-hero";
 import { ProtocolStats } from "@/components/marketing/protocol-stats";
+import { ProtocolEarningsSection } from "@/components/marketing/protocol-earnings";
 import { Button } from "@/components/ui/button";
 import { loadChainConfig } from "@/lib/chain-config";
 
@@ -78,6 +79,9 @@ export default function ProtocolPage() {
         <p className="mt-4 text-[11px] uppercase tracking-[.16em] text-faint">
           Live from {NETWORK}
         </p>
+        <div className="mt-14">
+          <ProtocolEarningsSection />
+        </div>
       </section>
 
       <section className="border-t border-line">

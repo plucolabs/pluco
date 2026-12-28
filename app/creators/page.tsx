@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
-import { ArrowRight, Compass } from "lucide-react";
+import { ArrowRight, Compass, Import } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
 import {
   CreatorCta,
@@ -9,6 +9,7 @@ import {
   CreatorFeatures,
   CreatorSteps,
 } from "@/components/marketing/creator-pitch";
+import { EarningsCalculator } from "@/components/marketing/earnings-calculator";
 
 export const metadata: Metadata = pageMetadata({
   title: "Creators",
@@ -30,6 +31,9 @@ export default function CreatorsPage() {
           <Link href="/launch" className="btn btn-light h-11 px-5 text-[13px]">
             Start a collection <ArrowRight size={14} />
           </Link>
+          <Link href="/studio#import" className="btn-secondary h-11 px-5 text-[13px]">
+            <Import size={14} aria-hidden="true" /> Bring an existing collection
+          </Link>
           <Link href="/explore" className="btn-secondary h-11 px-5 text-[13px]">
             <Compass size={14} aria-hidden="true" /> See what collectors are buying
           </Link>
@@ -37,6 +41,7 @@ export default function CreatorsPage() {
       </section>
       <CreatorSteps showMore={false} />
       <CreatorFeatures />
+      <EarningsCalculator />
       <CreatorFaq />
       <CreatorCta />
     </main>

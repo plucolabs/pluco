@@ -1,14 +1,64 @@
 import type { Metadata } from "next";
-import { OG_IMAGE } from "@/lib/seo";
+import { cache } from "react";
+import { absoluteUrl, guardedRead, serializeJsonLd, socialImage } from "@/lib/seo";
 import { CollectionDetail } from "@/components/market/collection-detail";
 import { readCollection } from "@/lib/onchain";
+import { readCollectionMetadata, readContractURI } from "@/lib/collection-metadata";
 import { short } from "@/lib/chain-config";
 
+type CollectionSeo = {
+  name: string | null;
+  category: string | null;
+  /** The collection's real square (1:1) artwork, https URL, or null. */
+  coverImage: string | null;
+};
+
 /**
- * Title/description from the onchain registry name when it can be read
- * quickly; a descriptive fallback otherwise. The read is time-boxed and
- * fully guarded so metadata can never break or stall the page.
+ * Registry name/category plus the collection's own 1:1 artwork, for the
+ * title, social card and JSON-LD. Artwork precedence matches the detail
+ * view: the contract's contractURI metadata first (what BaseScan/OpenSea/
+ * wallets read), then the registry metadataURI. The whole chain is
+ * time-boxed and fully guarded so metadata can never break or stall the
+ * page; anything unread stays null and falls back honestly. Cached per
+ * request so generateMetadata and the page share one read.
  */
+const loadCollectionSeo = cache(async (address: string): Promise<CollectionSeo> => {
+  const empty: CollectionSeo = { name: null, category: null, coverImage: null };
+  if (!/^0x[a-fA-F0-9]{40}$/.test(address.trim())) return empty;
+  const result = await guardedRead(
+    (async (): Promise<CollectionSeo> => {
+      const [registered, contractUri] = await Promise.all([
+        readCollection(address),
+        readContractURI(address),
+      ]);
+      const data = registered.data;
+      let coverImage: string | null = null;
+      const uris = [contractUri, data?.metadataURI].filter(
+        (uri, index, all): uri is string => Boolean(uri?.trim()) && all.indexOf(uri) === index
+      );
+      for (const uri of uris) {
+        coverImage = (await readCollectionMetadata(uri)).coverImage;
+        if (coverImage) break;
+      }
+      return {
+        name: data?.name?.trim() || null,
+        category: data?.category?.trim() || null,
+        coverImage,
+      };
+    })(),
+    4000
+  );
+  return result ?? empty;
+});
+
+function collectionTitleDescription(address: string, seo: CollectionSeo) {
+  const title = seo.name ?? `Collection ${short(address)}`;
+  const description = seo.name
+    ? `${seo.name}${seo.category ? ` (${seo.category})` : ""} — artwork collection on Base, minted and traded on PLUCO.`
+    : `Artwork collection ${address} on Base, minted and traded on PLUCO.`;
+  return { title, description };
+}
+
 export async function generateMetadata({
   params,
 }: {
@@ -17,22 +67,9 @@ export async function generateMetadata({
   const { address } = await params;
   const decoded = decodeURIComponent(address);
   const canonical = `/collections/${encodeURIComponent(decoded)}/`;
-  let name: string | null = null;
-  let category: string | null = null;
-  try {
-    const result = await Promise.race([
-      readCollection(decoded),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
-    ]);
-    name = result?.data?.name?.trim() || null;
-    category = result?.data?.category?.trim() || null;
-  } catch {
-    name = null;
-  }
-  const title = name ?? `Collection ${short(decoded)}`;
-  const description = name
-    ? `${name}${category ? ` (${category})` : ""} — artwork collection on Base, minted and traded on PLUCO.`
-    : `Artwork collection ${decoded} on Base, minted and traded on PLUCO.`;
+  const seo = await loadCollectionSeo(decoded);
+  const { title, description } = collectionTitleDescription(decoded, seo);
+  const image = socialImage(seo.coverImage, `${title} collection artwork`);
   return {
     title,
     description,
@@ -43,13 +80,13 @@ export async function generateMetadata({
       title: `${title} | PLUCO`,
       description,
       url: canonical,
-      images: [OG_IMAGE],
+      images: [image],
     },
     twitter: {
       card: "summary_large_image",
       title: `${title} | PLUCO`,
       description,
-      images: [OG_IMAGE.url],
+      images: [image.url],
     },
   };
 }
@@ -60,5 +97,29 @@ export default async function CollectionPage({
   params: Promise<{ address: string }>;
 }) {
   const { address } = await params;
-  return <CollectionDetail address={decodeURIComponent(address)} />;
+  const decoded = decodeURIComponent(address);
+  const canonical = `/collections/${encodeURIComponent(decoded)}/`;
+  const seo = await loadCollectionSeo(decoded);
+  const { title, description } = collectionTitleDescription(decoded, seo);
+  // Only fields actually read: no item list or counts are read server-side,
+  // so none are claimed. The image is the collection's own artwork when it
+  // was read; the shared PLUCO card is not passed off as collection art.
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: title,
+    description,
+    url: absoluteUrl(canonical),
+    ...(seo.coverImage?.startsWith("https://") ? { image: seo.coverImage } : {}),
+    isPartOf: { "@type": "WebSite", name: "PLUCO", url: absoluteUrl("/") },
+  };
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
+      />
+      <CollectionDetail address={decoded} />
+    </>
+  );
 }

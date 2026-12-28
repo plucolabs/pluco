@@ -7,6 +7,8 @@ import { MarketItem } from "@/lib/market/types";
 import { cn } from "@/lib/cn";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
+import { WatchButton } from "@/components/market/watch-button";
+import { formatUsd, useEthUsd } from "@/lib/eth-price";
 
 const ACCENTS = [
   "from-neutral-400/40 via-neutral-200 to-ink",
@@ -23,6 +25,8 @@ function accentFor(item: MarketItem): string {
 
 export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selected?: boolean; onSelect?: (id: string) => void }) {
   const href = "/items/" + encodeURIComponent(item.id) + "/";
+  const { rate } = useEthUsd();
+  const usdLabel = formatUsd(item.priceEth, rate);
 
   return (
     <article
@@ -49,6 +53,11 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
         </button>
       ) : null}
 
+      {/* Top-left, opposite the sweep toggle; the rarity badge sits
+          below it so the two never collide. Outside the link, and the
+          button stops its own click, so watching never navigates. */}
+      <WatchButton id={item.id} name={item.name} className="absolute left-3 top-3 z-10" />
+
       <Link href={href} className="focus-ring block rounded-2xl">
         <div className="relative aspect-square overflow-hidden bg-surface-2">
           {item.image ? (
@@ -65,7 +74,7 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/55 to-transparent opacity-0 transition group-hover:opacity-100" />
 
           {item.rarityRank !== null ? (
-            <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[.1em] text-white backdrop-blur">
+            <span className="absolute left-3 top-[54px] inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[.1em] text-white backdrop-blur">
               <Gem size={14} aria-hidden="true" /> Rank #{item.rarityRank}
             </span>
           ) : null}
@@ -84,15 +93,25 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
               {item.priceEth === null ? <Info size={14} aria-hidden="true" /> : <Tag size={14} aria-hidden="true" />}
               {item.priceEth === null ? "Status" : "Price"}
             </span>
-            <span className="flex items-center gap-1.5 text-[13px] font-semibold text-paper">
-              {item.priceEth === null ? (
-                <span className="text-[12px] font-medium text-mute">—</span>
-              ) : (
-                <>
-                  <EthIcon size={11} className="text-accent-2" />
-                  <span className="num">{formatEth(item.priceEth)} ETH</span>
-                </>
-              )}
+            <span className="flex flex-col items-end">
+              <span className="flex items-center gap-1.5 text-[13px] font-semibold text-paper">
+                {item.priceEth === null ? (
+                  <span className="text-[12px] font-medium text-mute">—</span>
+                ) : (
+                  <>
+                    <EthIcon size={11} className="text-accent-2" />
+                    <span className="num">{formatEth(item.priceEth)} ETH</span>
+                  </>
+                )}
+              </span>
+              {usdLabel ? (
+                <span
+                  className="num mt-0.5 text-[11px] font-normal text-mute"
+                  title="Approximate USD value at the current ETH price (CoinGecko)"
+                >
+                  ≈ {usdLabel}
+                </span>
+              ) : null}
             </span>
           </div>
         </div>

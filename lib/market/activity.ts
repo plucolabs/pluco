@@ -115,6 +115,10 @@ async function readMarketActivityInner(toBlock?: number): Promise<MarketActivity
       let seller: string;
       let buyer: string | null = null;
       let price: bigint;
+      // Sale split from the event itself (Sold/OfferAccepted carry the
+      // royalty and fee amounts); every other kind stays null.
+      let royalty: bigint | null = null;
+      let fee: bigint | null = null;
       let kind: ActivityEvent["kind"];
 
       if (name === "Listed") {
@@ -139,6 +143,8 @@ async function readMarketActivityInner(toBlock?: number): Promise<MarketActivity
         seller = String(parsed.args[1]);
         buyer = String(offer[0]);
         price = BigInt(parsed.args[2]);
+        royalty = BigInt(parsed.args[3]);
+        fee = BigInt(parsed.args[4]);
         kind = "sale";
       } else {
         listingId = BigInt(parsed.args[0]).toString();
@@ -155,6 +161,8 @@ async function readMarketActivityInner(toBlock?: number): Promise<MarketActivity
         } else if (name === "Sold") {
           buyer = String(parsed.args[1]);
           price = BigInt(parsed.args[2]);
+          royalty = BigInt(parsed.args[3]);
+          fee = BigInt(parsed.args[4]);
           kind = "sale";
         } else {
           return null;
@@ -175,6 +183,8 @@ async function readMarketActivityInner(toBlock?: number): Promise<MarketActivity
         collectionName: nameLabel,
         tokenId: tokenId.toString(),
         priceEth: Number(formatEther(price)),
+        feeEth: fee === null ? null : Number(formatEther(fee)),
+        royaltyEth: royalty === null ? null : Number(formatEther(royalty)),
         from: seller,
         to: buyer,
         at: timestamp || null,

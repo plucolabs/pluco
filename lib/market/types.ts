@@ -61,6 +61,17 @@ export type ActivityEvent = {
   collectionName: string;
   tokenId: number | string;
   priceEth: number | null;
+  /**
+   * Marketplace fee credited to the treasury on this sale, ETH, from the
+   * Sold/OfferAccepted event's fee amount. Null for non-sale events and
+   * when the event carried no fee amount — never estimated from price.
+   */
+  feeEth?: number | null;
+  /**
+   * Creator royalty credited on this sale, ETH, from the Sold/
+   * OfferAccepted event's royalty amount. Null like feeEth.
+   */
+  royaltyEth?: number | null;
   from: string | null;
   to: string | null;
   /** Unix seconds from the event block; null when unavailable. */

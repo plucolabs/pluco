@@ -1,8 +1,16 @@
 import type { MetadataRoute } from "next";
+import { readAllRegistry } from "@/lib/onchain";
+import { SITE_ORIGIN, guardedRead } from "@/lib/seo";
 
-export const dynamic = "force-static";
+// Not force-static: registered collection pages come from the onchain
+// registry at request time. Revalidation keeps that to one registry read
+// per hour instead of one per crawler hit (OpenNext/Workers ISR).
+export const revalidate = 3600;
 
-const base = "https://pluco.vectolith.workers.dev";
+const base = SITE_ORIGIN;
+
+/** Cap on collection URLs per sitemap, so a huge registry cannot bloat it. */
+const MAX_COLLECTION_URLS = 500;
 
 // Public content routes only. Account, wallet and transactional routes
 // (/app, /wallet, /profile, /launch, /mint, /sell, /studio, /claims) and the
@@ -28,14 +36,43 @@ const routes: { path: string; priority: number }[] = [
   { path: "/legal", priority: 0.3 },
 ];
 
-export default function sitemap(): MetadataRoute.Sitemap {
-  // No lastModified or changeFrequency: these pages render live onchain
-  // data, so a build-time timestamp or a guessed update cadence would be a
-  // fabricated freshness claim.
-  return routes.map(({ path, priority }) => ({
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  // No lastModified or changeFrequency for the static routes: these pages
+  // render live onchain data, so a build-time timestamp or a guessed update
+  // cadence would be a fabricated freshness claim.
+  const entries: MetadataRoute.Sitemap = routes.map(({ path, priority }) => ({
     // The Worker serves the trailing-slash form directly (trailingSlash is
     // on; the bare path redirects to it), so emit that canonical form.
     url: path === "/" ? `${base}/` : `${base}${path}/`,
     priority,
   }));
+
+  // Registered collection pages, read from the registry and time-boxed.
+  // Any failure (timeout, RPC error, registry unconfigured) falls back to
+  // the static routes alone — a partial sitemap beats a broken one.
+  // Delisted (inactive) collections are excluded, and the list is capped
+  // at MAX_COLLECTION_URLS entries.
+  const registry = await guardedRead(readAllRegistry(), 5000);
+  if (registry && !registry.error && registry.configured) {
+    const seen = new Set<string>();
+    for (const collection of registry.data) {
+      if (seen.size >= MAX_COLLECTION_URLS) break;
+      const address = collection.address?.trim();
+      if (!collection.active || !address || !/^0x[a-fA-F0-9]{40}$/.test(address)) continue;
+      const key = address.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({
+        url: `${base}/collections/${encodeURIComponent(address)}/`,
+        priority: 0.6,
+        // registeredAt is the real onchain registration time; omit it when
+        // the registry did not report a usable one.
+        ...(collection.registeredAt > 0
+          ? { lastModified: new Date(collection.registeredAt * 1000) }
+          : {}),
+      });
+    }
+  }
+
+  return entries;
 }

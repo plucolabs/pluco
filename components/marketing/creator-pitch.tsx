@@ -69,6 +69,11 @@ const features = [
     body: "Base mainnet: transactions typically settle in seconds, with gas paid in ETH and varying with network conditions.",
   },
   {
+    icon: Layers,
+    title: "Bring an existing collection",
+    body: "Already deployed an ERC-721 on Base? Register it in Studio — no redeploy, no new contract. Your holders, supply and history stay exactly where they are; PLUCO adds discovery and a marketplace.",
+  },
+  {
     icon: Wallet,
     title: "A wallet included",
     body: "No extension required. Continue with email and your wallet is created automatically — or bring MetaMask, Coinbase Wallet or any wallet app.",

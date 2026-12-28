@@ -24,6 +24,8 @@ import { ACTIVITY_WINDOW_LABEL, CATALOG_SCAN_NOTE } from "@/lib/market/collectio
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { ListingManager } from "@/components/market/listing-manager";
 import { OfferPanel } from "@/components/market/offer-panel";
+import { WatchButton } from "@/components/market/watch-button";
+import { formatUsd, useEthUsd } from "@/lib/eth-price";
 
 const marketInterface = new Interface(["function buy(uint256 listingId)"]);
 
@@ -56,6 +58,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   const id = (idProp || params.get("id") || "").trim();
   const { loading, catalog, error, reload, stale, catalogAgeSeconds } = useCatalog();
   const { account, provider, switchChain } = useWallet();
+  const { rate: ethUsdRate } = useEthUsd();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [transactionHash, setTransactionHash] = useState("");
@@ -248,6 +251,8 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
     );
   }
 
+  const usdLabel = formatUsd(item.priceEth, ethUsdRate);
+
   return (
     <article>
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-[12px] text-faint">
@@ -302,7 +307,10 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
 
         <div className="lg:sticky lg:top-[80px] lg:self-start">
           <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.2em] text-faint"><Layers size={14} aria-hidden="true" />{item.collectionName}</p>
-              <p aria-hidden="true" className="mt-2 text-[30px] leading-tight">{item.name}</p>
+              <div className="mt-2 flex items-start justify-between gap-3">
+                <p aria-hidden="true" className="text-[30px] leading-tight">{item.name}</p>
+                <WatchButton id={item.id} name={item.name} variant="inline" className="mt-1" />
+              </div>
 
           <p className="mt-2 flex items-center gap-2 text-[12px] text-mute">
             <span className="inline-flex items-center gap-1 border border-line-strong px-1.5 py-0.5 text-[10px] uppercase tracking-[.12em] text-paper"><Landmark size={14} aria-hidden="true" />On Base</span>
@@ -311,7 +319,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
 
               <div className="mt-5 rounded-2xl border border-line bg-surface p-5">
                 <p className="flex items-center gap-1.5 text-[11px] text-faint"><Tag size={14} aria-hidden="true" />Current price</p>
-                <p className="num mt-1 text-[30px] font-semibold text-paper">{item.priceEth === null ? "Not listed" : formatEth(item.priceEth) + " ETH"}</p>
+                <p className="num mt-1 text-[30px] font-semibold text-paper">{item.priceEth === null ? "Not listed" : formatEth(item.priceEth) + " ETH"}{usdLabel ? <span className="ml-2 align-middle text-[15px] font-normal text-mute" title="Approximate USD value at the current ETH price (CoinGecko)">≈ {usdLabel}</span> : null}</p>
             {item.seller ? <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-faint"><Wallet size={14} aria-hidden="true" />seller {shortAddress(item.seller)}{isOwnListing ? <span className="font-sans text-mute">(you)</span> : null}</p> : null}
             {item.priceWei ? (() => {
               const priceWei = BigInt(item.priceWei);

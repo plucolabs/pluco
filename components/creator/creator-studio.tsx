@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { BrowserProvider, Contract, formatEther } from "ethers";
-import { ArrowDownToLine, ArrowUpRight, Eye, EyeOff, Images, Loader2, Pause, Play, Plus, RefreshCw, Save, Settings2 } from "lucide-react";
+import { ArrowDownToLine, ArrowUpRight, Check, Circle, Copy, Eye, EyeOff, Images, Loader2, Pause, Play, Plus, RefreshCw, Save, Settings2 } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isAddress, loadChainConfig } from "@/lib/chain-config";
@@ -29,6 +29,7 @@ import { EthIcon } from "@/components/ui/eth-icon";
 import {
   CollectionProfileFields,
   EMPTY_PROFILE_FORM,
+  profileFormHasContent,
   publishCollectionProfile,
   type CollectionProfileForm,
 } from "@/components/creator/collection-profile-fields";
@@ -75,6 +76,7 @@ const COLLECTION_READ = [
   "function mintPrice() view returns(uint256)",
   "function saleOpen() view returns(bool)",
   "function royaltyInfo(uint256 tokenId, uint256 salePrice) view returns(address receiver, uint256 amount)",
+  "function supportsInterface(bytes4 interfaceId) view returns(bool)",
 ];
 const COLLECTION_WRITE = [
   "function setSaleOpen(bool open)",
@@ -116,6 +118,8 @@ export function CreatorStudio() {
   const [importAddress, setImportAddress] = useState("");
   const [importName, setImportName] = useState("");
   const [importCategory, setImportCategory] = useState("Digital Art");
+  const [importProfile, setImportProfile] = useState<CollectionProfileForm>(EMPTY_PROFILE_FORM);
+  const [copiedShare, setCopiedShare] = useState(false);
   const lastAccount = useRef<string | null>(null);
 
   const refreshGeneration = useRef(0);
@@ -396,21 +400,60 @@ export function CreatorStudio() {
         await refresh(true);
         return;
       }
+      // Prechecks with honest errors before any transaction is offered:
+      // the address must hold contract code and answer as an ERC-721, and
+      // when it exposes owner() only that wallet can register it.
+      const code = await read.getCode(target).catch(() => "0x");
+      if (!code || code === "0x") {
+        throw new Error("No contract code at that address on Base. Check the address — nothing was sent.");
+      }
+      const probe = new Contract(target, COLLECTION_READ, read);
+      const isErc721 = await probe.supportsInterface("0x80ac58cd").catch(() => null);
+      if (isErc721 === false) {
+        throw new Error("That contract does not report ERC-721 support, so the registry would reject it. Nothing was sent.");
+      }
+      const contractOwner = String(await probe.owner().catch(() => ""));
+      if (contractOwner && account && contractOwner.toLowerCase() !== account.toLowerCase()) {
+        throw new Error(
+          "This collection is owned by " + contractOwner + ". Only its owner wallet can register it — reconnect with that wallet. Nothing was sent."
+        );
+      }
       let name = importName.trim();
       if (!name) {
-        name = String(await new Contract(target, COLLECTION_READ, read).name().catch(() => ""));
+        name = String(await probe.name().catch(() => ""));
       }
       if (!name) throw new Error("Could not read a name from that contract. Enter the collection name, then register.");
+      let metadataURI = "";
+      if (profileFormHasContent(importProfile)) {
+        setNotice("Publishing collection artwork and profile…");
+        metadataURI = await publishCollectionProfile(name, importProfile, collectionPageUrl(target));
+      }
       const registry = await signerContract(config.registry, REGISTRY_ABI);
-      await registry.register.staticCall(target, name, importCategory.trim() || "Digital Art", "");
-      const tx = await registry.register(target, name, importCategory.trim() || "Digital Art", "");
+      await registry.register.staticCall(target, name, importCategory.trim() || "Digital Art", metadataURI);
+      const tx = await registry.register(target, name, importCategory.trim() || "Digital Art", metadataURI);
       setTxHash(tx.hash);
       setNotice("Registration submitted. Waiting for Base confirmation…");
       const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Registration did not confirm.");
       setImportAddress("");
       setImportName("");
-      setNotice("Collection registered on Base and added to your studio.");
+      setImportProfile(EMPTY_PROFILE_FORM);
+      let done = "Collection registered on Base and added to your studio.";
+      if (metadataURI && contractOwner && account && contractOwner.toLowerCase() === account.toLowerCase()) {
+        // Best-effort contractURI so the 1:1 artwork also shows on
+        // BaseScan/OpenSea/wallets; older contracts without it keep the
+        // registry metadata, and registration already succeeded either way.
+        try {
+          const collection = await signerContract(target, COLLECTION_WRITE);
+          await collection.setContractURI.staticCall(metadataURI);
+          const uriTx = await collection.setContractURI(metadataURI);
+          await waitForReceipt(uriTx);
+          done += " Collection artwork also set onchain via contractURI.";
+        } catch {
+          done += " This contract does not accept contractURI, so artwork shows on PLUCO via the registry.";
+        }
+      }
+      setNotice(done);
       await refresh(true);
     } catch (error) {
       setNotice(errorMessage(error, "Could not register that collection. It must be an ERC-721 contract; if it exposes owner(), only its owner can register it."));
@@ -482,6 +525,85 @@ export function CreatorStudio() {
           Marketplace listing totals could not be read, so “Listed now” may be incomplete. Collection settings below still read directly from Base.
         </p>
       ) : null}
+
+      {(() => {
+        const first = collections[0];
+        const steps = [
+          {
+            label: "Launch or register a collection",
+            done: collections.length > 0,
+            href: "/launch",
+            cta: "Launch",
+          },
+          {
+            label: "Mint your first piece",
+            done: (totals.items ?? 0) > 0,
+            href: first ? "/mint?collection=" + first.address : "/mint",
+            cta: "Create item",
+          },
+          {
+            label: "Add 1:1 collection artwork",
+            done: collections.some((row) => Boolean(row.meta?.coverImage)),
+            href: "#import",
+            cta: "In Settings below",
+          },
+          {
+            label: "List a piece for sale",
+            done: (totals.listed ?? 0) > 0,
+            href: "/sell",
+            cta: "Sell",
+          },
+        ];
+        const doneCount = steps.filter((step) => step.done).length;
+        if (doneCount === steps.length) return null;
+        return (
+          <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7" aria-label="Creator checklist">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <p className="eyebrow">Getting to your first sale</p>
+                <h2 className="mt-2 text-xl">Creator checklist</h2>
+              </div>
+              <p className="num text-[12px] text-faint">{doneCount} of {steps.length} done — read from Base, not guessed</p>
+            </div>
+            <ol className="mt-4 grid gap-2 sm:grid-cols-2">
+              {steps.map((step) => (
+                <li key={step.label} className="flex items-center justify-between gap-3 border border-line bg-ink/40 px-3.5 py-3">
+                  <span className="flex items-center gap-2.5 text-[13px] text-body">
+                    {step.done ? (
+                      <Check size={15} aria-hidden="true" className="shrink-0 text-emerald-300" />
+                    ) : (
+                      <Circle size={15} aria-hidden="true" className="shrink-0 text-faint" />
+                    )}
+                    <span className={step.done ? "text-mute line-through" : ""}>{step.label}</span>
+                  </span>
+                  {!step.done ? (
+                    <Link href={step.href} className="shrink-0 text-[12px] font-semibold text-paper hover:underline">
+                      {step.cta}
+                    </Link>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+            {first ? (
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  className="btn-secondary h-11"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(collectionPageUrl(first.address)).then(() => {
+                      setCopiedShare(true);
+                      window.setTimeout(() => setCopiedShare(false), 2000);
+                    }).catch(() => setNotice("Copy failed — your collection page is " + collectionPageUrl(first.address)));
+                  }}
+                >
+                  <Copy size={14} aria-hidden="true" /> {copiedShare ? "Link copied" : "Copy collection link to share"}
+                </button>
+                <p className="text-[12px] text-faint">Share it anywhere — the page carries your artwork and listings.</p>
+              </div>
+            ) : null}
+          </section>
+        );
+      })()}
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Studio totals">
         {[
@@ -564,13 +686,16 @@ export function CreatorStudio() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7">
-        <p className="eyebrow">Recovery</p>
+      <section id="import" className="scroll-mt-24 rounded-2xl border border-line bg-surface p-5 sm:p-7">
+        <p className="eyebrow">Bring your collection</p>
         <h2 className="mt-2 text-xl">Register an existing collection</h2>
         <p className="mt-1 text-xs leading-5 text-mute">
-          Deployed a collection but registration was rejected or interrupted? Paste its contract address to register it here.
-          The registry is checked first, so an already-registered collection is never registered twice. If the contract exposes
-          owner(), only its owner wallet can register it.
+          Already deployed an ERC-721 on Base — or a PLUCO launch whose registration was interrupted?
+          Register it here without redeploying: holders, supply and history stay on your contract, and
+          PLUCO adds discovery plus the marketplace. The registry is checked first, so an
+          already-registered collection is never registered twice. If the contract exposes owner(),
+          only its owner wallet can register it. Add 1:1 artwork below and it is published as the
+          collection profile (and set via contractURI when the contract supports it).
         </p>
         <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_160px_auto]">
           <label className="block">
@@ -597,6 +722,18 @@ export function CreatorStudio() {
             </button>
           </div>
         </div>
+        <details className="mt-4">
+          <summary className="flex min-h-11 cursor-pointer items-center text-[13px] font-medium text-paper">
+            Collection artwork and profile (optional, recommended)
+          </summary>
+          <div className="mt-3">
+            <CollectionProfileFields value={importProfile} onChange={setImportProfile} />
+            <p className="mt-2 text-[11px] leading-5 text-faint">
+              Publishing artwork needs a signed-in PLUCO account for uploads. Without it, the
+              collection registers with no profile and you can add artwork later in Settings.
+            </p>
+          </div>
+        </details>
       </section>
 
       <section>

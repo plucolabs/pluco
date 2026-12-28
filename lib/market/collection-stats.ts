@@ -105,3 +105,52 @@ export function traitFacetsFor(items: MarketItem[]): { type: string; values: { v
     }))
     .sort((a, b) => a.type.localeCompare(b.type));
 }
+
+export type ProtocolEarnings = {
+  /** Completed sales (Sold + accepted offers) in the activity window. */
+  sales: number;
+  /** Sum of sale prices in the window, ETH. */
+  volumeEth: number;
+  /**
+   * Sum of the marketplace fee amounts recorded in the sale events, ETH —
+   * fees credited to the treasury in the window, not an estimate from
+   * volume and not a treasury balance.
+   */
+  feesEth: number;
+  /** Sum of the royalty amounts recorded in the sale events, ETH. */
+  royaltiesEth: number;
+};
+
+/** Disclosure for protocol-earnings figures derived from the activity window. */
+export const PROTOCOL_EARNINGS_NOTE =
+  "Fees and royalties are the amounts recorded in the marketplace sale events themselves, summed over only the " +
+  ACTIVITY_WINDOW_LABEL +
+  ". Lifetime totals would need an indexer over every block since deployment, so they are not claimed here.";
+
+/**
+ * Protocol earnings from activity events: only sale events count, and only
+ * finite amounts are summed (a missing/null/non-finite price, fee or
+ * royalty contributes nothing rather than being estimated). Pure — the
+ * caller owns the honest window labelling (ACTIVITY_WINDOW_LABEL).
+ */
+export function protocolEarnings(events: ActivityEvent[]): ProtocolEarnings {
+  const earnings: ProtocolEarnings = { sales: 0, volumeEth: 0, feesEth: 0, royaltiesEth: 0 };
+  for (const event of events) {
+    if (event.kind !== "sale") continue;
+    earnings.sales += 1;
+    if (event.priceEth !== null && Number.isFinite(event.priceEth)) {
+      earnings.volumeEth += event.priceEth;
+    }
+    if (event.feeEth !== null && event.feeEth !== undefined && Number.isFinite(event.feeEth)) {
+      earnings.feesEth += event.feeEth;
+    }
+    if (
+      event.royaltyEth !== null &&
+      event.royaltyEth !== undefined &&
+      Number.isFinite(event.royaltyEth)
+    ) {
+      earnings.royaltiesEth += event.royaltyEth;
+    }
+  }
+  return earnings;
+}

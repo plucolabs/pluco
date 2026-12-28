@@ -1,5 +1,13 @@
 import type { Metadata } from "next";
-import { asset } from "@/lib/asset";
+import { asset } from "./asset.ts";
+
+/** Canonical origin (matches the root layout's metadataBase). */
+export const SITE_ORIGIN = "https://pluco.vectolith.workers.dev";
+
+/** Absolute URL for a canonical path (JSON-LD and sitemap entries need one). */
+export function absoluteUrl(path: string): string {
+  return SITE_ORIGIN + (path.startsWith("/") ? path : "/" + path);
+}
 
 /** Shared social card for every public page (root layout uses the same file). */
 export const OG_IMAGE = {
@@ -8,6 +16,52 @@ export const OG_IMAGE = {
   height: 630,
   alt: "PLUCO — discover and collect art on Base",
 };
+
+/**
+ * Social-card image for a page with its own artwork: the artwork itself when
+ * it is an https URL a crawler can fetch (collection cover art and token
+ * images already resolve ipfs:// to a gateway), otherwise the shared card.
+ * Width/height are omitted for artwork — its real dimensions were not read,
+ * and claiming the shared card's 1200x630 for a 1:1 piece would be false.
+ */
+export function socialImage(
+  artworkUrl: string | null | undefined,
+  alt: string
+): { url: string; alt: string } | typeof OG_IMAGE {
+  const url = artworkUrl?.trim();
+  return url && url.startsWith("https://") ? { url, alt } : OG_IMAGE;
+}
+
+/**
+ * Serialize JSON-LD for an inline <script type="application/ld+json">.
+ * Names/descriptions come from creator metadata, so `<`, `>` and `&` are
+ * unicode-escaped: a name containing "</script>" can never close the tag or
+ * break out into markup. U+2028/U+2029 are escaped for the same reason.
+ */
+export function serializeJsonLd(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+/**
+ * Time-boxed, fully guarded read for metadata/sitemap generation: resolves
+ * to the value, or null on timeout or any failure, so a slow RPC or dead
+ * metadata host can never stall or break the page.
+ */
+export async function guardedRead<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+    ]);
+  } catch {
+    return null;
+  }
+}
 
 type PageMetadataOptions = {
   /** Page title without the "| PLUCO" suffix (the root template adds it). */
