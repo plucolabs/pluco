@@ -16,6 +16,8 @@ import { formatEth } from "@/lib/chain-config";
 import { baseProvider, readEthBalance, readToken } from "@/lib/wallet/assets";
 import { CURATED_TOKENS, NATIVE_ETH } from "@/lib/tokens";
 import { TokenIcon } from "@/components/ui/token-icon";
+import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
+import { LiveIndicator, LivePrice } from "@/components/market/live-price";
 import Link from "next/link";
 
 export default function AppWallet() {
@@ -27,6 +29,13 @@ export default function AppWallet() {
   const [copyFailed, setCopyFailed] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [tokenBalances, setTokenBalances] = useState<Record<string, string>>({});
+  const priceFeed = useTokenPrices();
+  const [clock, setClock] = useState(0);
+  useEffect(() => {
+    queueMicrotask(() => setClock(Date.now()));
+    const timer = window.setInterval(() => setClock(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!account) { queueMicrotask(() => setTokenBalances({})); return; }
@@ -106,7 +115,13 @@ export default function AppWallet() {
                   <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Reading balance…
                 </p>
               ) : balance !== null ? (
-                <p className="num mt-1.5 break-all text-[25px] leading-tight text-paper">{balance} ETH</p>
+                <>
+                  <p className="num mt-1.5 break-all text-[25px] leading-tight text-paper">{balance} ETH</p>
+                  <p className="num mt-1 text-[12px] text-mute">
+                    {(() => { const v = usdValue(Number(balance), priceFor(priceFeed, NATIVE_ETH)); return v === null ? "" : "≈ " + formatTokenPrice(v) + " · "; })()}
+                    1 ETH = <LivePrice price={priceFor(priceFeed, NATIVE_ETH)} />
+                  </p>
+                </>
               ) : (
                 <p className="num mt-1.5 text-[25px] leading-tight text-paper">— ETH</p>
               )}
@@ -158,9 +173,26 @@ export default function AppWallet() {
               ) : null}
             </div>
             <div className="mt-5 border-t border-line pt-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <p className="text-[11px] text-faint">Tokens on Base</p>
                 <Link href="/trade" className="text-[11px] text-mute underline underline-offset-4 hover:text-paper">Trade tokens</Link>
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                <LiveIndicator feed={priceFeed} now={clock} />
+                <p className="num text-[12px] text-body">
+                  {(() => {
+                    let total = usdValue(Number(balance), priceFor(priceFeed, NATIVE_ETH)) ?? 0;
+                    let complete = balance !== null && priceFor(priceFeed, NATIVE_ETH) !== undefined;
+                    for (const token of CURATED_TOKENS) {
+                      if (token.address === NATIVE_ETH) continue;
+                      const raw = tokenBalances[token.address.toLowerCase()];
+                      const value = raw && raw !== "—" ? usdValue(Number(raw.replace(/,/g, "")), priceFor(priceFeed, token.address)) : null;
+                      if (value === null) { if (raw && raw !== "—" && Number(raw.replace(/,/g, "")) > 0) complete = false; }
+                      else total += value;
+                    }
+                    return "Total ≈ " + formatTokenPrice(total) + (complete ? "" : " (partial)");
+                  })()}
+                </p>
               </div>
               <ul className="mt-3 divide-y divide-line">
                 {CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH).map((token) => (
@@ -169,7 +201,13 @@ export default function AppWallet() {
                       <TokenIcon symbol={token.symbol} address={token.address} size={22} chain="base" />
                       {token.symbol} <span className="text-[11px] text-mute">{token.name}</span>
                     </span>
-                    <span className="num text-[13px] text-body">{tokenBalances[token.address.toLowerCase()] ?? "…"} {token.symbol}</span>
+                    <span className="text-right">
+                      <span className="num block text-[13px] text-body">{tokenBalances[token.address.toLowerCase()] ?? "…"} {token.symbol}</span>
+                      <span className="num block text-[11px] text-mute">
+                        {(() => { const raw = tokenBalances[token.address.toLowerCase()]; const v = raw && raw !== "—" ? usdValue(Number(raw.replace(/,/g, "")), priceFor(priceFeed, token.address)) : null; return v === null ? "" : "≈ " + formatTokenPrice(v) + " · "; })()}
+                        <LivePrice price={priceFor(priceFeed, token.address)} />
+                      </span>
+                    </span>
                   </li>
                 ))}
               </ul>

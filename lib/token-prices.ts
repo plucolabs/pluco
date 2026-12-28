@@ -1,0 +1,337 @@
+"use client";
+
+import { useEffect, useSyncExternalStore } from "react";
+import { CURATED_TOKENS, NATIVE_ETH } from "./tokens.ts";
+
+/**
+ * Live USD prices for the curated Base tokens.
+ *
+ * Primary source: DexScreener's public token endpoint, one batched
+ * request for every curated ERC-20 (verified 2026-12-27: returns a
+ * Base pair per token with priceUsd; a few stablecoin pairs omit the
+ * 24h change). Native ETH is priced from the WETH pool — WETH is
+ * redeemable 1:1 for ETH, so that is the real Base ETH price, not an
+ * assumption. Gaps (missing price or 24h change) are filled from
+ * CoinGecko's public markets endpoint, fetched at most once a minute
+ * and only when a gap exists. Stablecoins show whatever the source
+ * reports — never an assumed $1.0000.
+ *
+ * One shared store for every surface: single in-flight request,
+ * 20-second poll while any consumer is mounted and the tab is
+ * visible, exponential backoff on failure (20s → 40s → 80s → 120s
+ * cap). On failure the last known prices stay, labelled with their
+ * age by the UI via `updatedAt`/`stale` — never silently fresh,
+ * never invented.
+ */
+
+export const PRICE_POLL_MS = 20_000;
+export const PRICE_BACKOFF_CAP_MS = 120_000;
+const COINGECKO_MIN_INTERVAL_MS = 60_000;
+const FETCH_TIMEOUT_MS = 10_000;
+
+export type TokenPrice = {
+  /** USD price per whole token, from the source. */
+  priceUsd: number;
+  /** 24h change in percent, when a source reported it. */
+  change24h: number | null;
+  source: "dexscreener" | "coingecko";
+  /** Deepest Base pool stats, when DexScreener reported them. */
+  liquidityUsd?: number;
+  volume24h?: number;
+  marketCap?: number;
+  fdv?: number;
+  pairUrl?: string;
+};
+
+export type TokenPricesState = {
+  /** Keyed by lowercase token address (native ETH = zero address). */
+  prices: Record<string, TokenPrice>;
+  /** Epoch ms of the last successful primary fetch, 0 = never. */
+  updatedAt: number;
+  /** True when the latest poll failed; prices are last-known. */
+  stale: boolean;
+  loading: boolean;
+};
+
+const EMPTY: TokenPricesState = { prices: {}, updatedAt: 0, stale: false, loading: true };
+
+const ERC20_ADDRESSES = CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH).map((t) => t.address);
+export const DEXSCREENER_ENDPOINT =
+  "https://api.dexscreener.com/tokens/v1/base/" + ERC20_ADDRESSES.join(",");
+
+/** CoinGecko ids for gap-filling, keyed by lowercase address. USDbC has
+ *  no CoinGecko market (verified 2026-12-27) and is intentionally absent. */
+export const COINGECKO_ID_BY_ADDRESS: Record<string, string> = {
+  [NATIVE_ETH]: "ethereum",
+  "0x4200000000000000000000000000000000000006": "weth",
+  "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22": "coinbase-wrapped-staked-eth",
+  "0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452": "wrapped-steth",
+  "0x04c0599ae5a44757c0af6f9ec3b93da8976c150a": "wrapped-eeth",
+  "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": "usd-coin",
+  "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2": "tether",
+  "0x50c5725949a6f0c72e6c4a641f24049a917db0cb": "dai",
+  "0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42": "euro-coin",
+  "0x820c137fa70c8691f0e44dc420a5e53c168921dc": "usds",
+  "0x6bb7a212910682dcfdbd5bcbb3e28fb4e8da10ee": "gho",
+  "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf": "coinbase-wrapped-btc",
+  "0x940181a94a35a4569e4529a3cdfb74e38fd98631": "aerodrome-finance",
+};
+export const COINGECKO_ENDPOINT =
+  "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&price_change_percentage=24h&ids=" +
+  Object.values(COINGECKO_ID_BY_ADDRESS).join(",");
+
+function positive(value: unknown): number | null {
+  const n = typeof value === "string" ? Number(value) : value;
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
+}
+function finiteOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Parse a DexScreener tokens/v1 payload into prices keyed by lowercase
+ * address. When several pairs match a token, the deepest-liquidity
+ * direct pair wins; quote-side matches are inverted only when no
+ * direct pair exists. Native ETH mirrors the WETH pool price/change.
+ */
+export function parseDexScreenerPrices(json: unknown): Record<string, TokenPrice> {
+  const out: Record<string, TokenPrice> = {};
+  if (!Array.isArray(json)) return out;
+  const wanted = new Set(ERC20_ADDRESSES.map((a) => a.toLowerCase()));
+  type Candidate = { price: number; change: number | null; liquidity: number; direct: boolean;
+    volume24h?: number; marketCap?: number; fdv?: number; pairUrl?: string };
+  const best = new Map<string, Candidate>();
+  for (const raw of json) {
+    if (!raw || typeof raw !== "object") continue;
+    const pair = raw as Record<string, unknown>;
+    if (pair.chainId !== "base") continue;
+    const base = (pair.baseToken as Record<string, unknown> | undefined)?.address;
+    const quote = (pair.quoteToken as Record<string, unknown> | undefined)?.address;
+    const priceUsd = positive(pair.priceUsd);
+    if (priceUsd === null) continue;
+    const liquidity = positive((pair.liquidity as Record<string, unknown> | undefined)?.usd) ?? 0;
+    const change = finiteOrNull((pair.priceChange as Record<string, unknown> | undefined)?.h24);
+    const consider = (address: unknown, candidate: Candidate) => {
+      if (typeof address !== "string") return;
+      const key = address.toLowerCase();
+      if (!wanted.has(key)) return;
+      const existing = best.get(key);
+      if (!existing || (candidate.direct && !existing.direct) ||
+          (candidate.direct === existing.direct && candidate.liquidity > existing.liquidity)) {
+        best.set(key, candidate);
+      }
+    };
+    consider(base, { price: priceUsd, change, liquidity, direct: true,
+      volume24h: positive((pair.volume as Record<string, unknown> | undefined)?.h24) ?? undefined,
+      marketCap: positive(pair.marketCap) ?? undefined,
+      fdv: positive(pair.fdv) ?? undefined,
+      pairUrl: typeof pair.url === "string" && pair.url.startsWith("https://dexscreener.com/") ? pair.url : undefined,
+    });
+    const priceNative = positive(pair.priceNative);
+    if (priceNative !== null) {
+      consider(quote, { price: priceUsd / priceNative, change: null, liquidity, direct: false });
+    }
+  }
+  for (const [address, candidate] of best) {
+    out[address] = { priceUsd: candidate.price, change24h: candidate.change, source: "dexscreener",
+      liquidityUsd: candidate.liquidity || undefined, volume24h: candidate.volume24h,
+      marketCap: candidate.marketCap, fdv: candidate.fdv, pairUrl: candidate.pairUrl };
+  }
+  const weth = out["0x4200000000000000000000000000000000000006"];
+  if (weth) out[NATIVE_ETH] = { ...weth };
+  return out;
+}
+
+/** Parse a CoinGecko coins/markets payload into prices keyed by address. */
+export function parseCoinGeckoPrices(json: unknown): Record<string, TokenPrice> {
+  const out: Record<string, TokenPrice> = {};
+  if (!Array.isArray(json)) return out;
+  const addressById = new Map(
+    Object.entries(COINGECKO_ID_BY_ADDRESS).map(([address, id]) => [id, address])
+  );
+  for (const raw of json) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, unknown>;
+    const address = typeof row.id === "string" ? addressById.get(row.id) : undefined;
+    const price = positive(row.current_price);
+    if (!address || price === null) continue;
+    out[address] = {
+      priceUsd: price,
+      change24h: finiteOrNull(row.price_change_percentage_24h),
+      source: "coingecko",
+    };
+  }
+  return out;
+}
+
+/**
+ * Merge gap-fill prices into primary prices: primary always wins for
+ * price; a missing 24h change is filled from the fallback; tokens the
+ * primary missed entirely take the fallback row whole.
+ */
+export function mergePrices(
+  primary: Record<string, TokenPrice>,
+  fallback: Record<string, TokenPrice>
+): Record<string, TokenPrice> {
+  const out: Record<string, TokenPrice> = { ...primary };
+  for (const [address, fill] of Object.entries(fallback)) {
+    const existing = out[address];
+    if (!existing) out[address] = fill;
+    else if (existing.change24h === null && fill.change24h !== null) {
+      out[address] = { ...existing, change24h: fill.change24h };
+    }
+  }
+  return out;
+}
+
+/** True when any curated token lacks a price or a 24h change. */
+export function hasPriceGaps(prices: Record<string, TokenPrice>): boolean {
+  return CURATED_TOKENS.some((token) => {
+    const row = prices[token.address.toLowerCase()];
+    return !row || row.change24h === null;
+  });
+}
+
+/** Next poll delay after `failures` consecutive failures. */
+export function pollDelayMs(failures: number): number {
+  if (failures <= 0) return PRICE_POLL_MS;
+  return Math.min(PRICE_POLL_MS * 2 ** failures, PRICE_BACKOFF_CAP_MS);
+}
+
+/** "3s ago" / "2m ago" age label, or null when never updated. */
+export function priceAgeLabel(updatedAt: number, now: number): string | null {
+  if (!updatedAt) return null;
+  const seconds = Math.max(0, Math.round((now - updatedAt) / 1000));
+  if (seconds < 60) return seconds + "s ago";
+  return Math.round(seconds / 60) + "m ago";
+}
+
+/** Live price formatting: stables keep 4-6dp so real depeg drift shows. */
+export function formatTokenPrice(priceUsd: number | null | undefined): string {
+  if (priceUsd === null || priceUsd === undefined || !Number.isFinite(priceUsd) || priceUsd <= 0) return "—";
+  const digits = priceUsd >= 100 ? 2 : priceUsd >= 10 ? 3 : priceUsd >= 0.1 ? 4 : 6;
+  return new Intl.NumberFormat("en-US", {
+    style: "currency", currency: "USD",
+    minimumFractionDigits: digits, maximumFractionDigits: digits,
+  }).format(priceUsd);
+}
+
+export function formatChange24h(change: number | null | undefined): string {
+  if (change === null || change === undefined || !Number.isFinite(change)) return "—";
+  return (change > 0 ? "+" : "") + change.toFixed(2) + "%";
+}
+
+/** USD value of a token amount at a live price, or null when unknown. */
+export function usdValue(amount: number | null | undefined, price: TokenPrice | undefined): number | null {
+  if (amount === null || amount === undefined || !Number.isFinite(amount) || amount < 0 || !price) return null;
+  const value = amount * price.priceUsd;
+  return Number.isFinite(value) ? value : null;
+}
+
+let state: TokenPricesState = EMPTY;
+let failures = 0;
+let inFlight: Promise<void> | null = null;
+let timer: number | null = null;
+let consumers = 0;
+let lastCoinGeckoAt = 0;
+const listeners = new Set<() => void>();
+
+function setState(next: TokenPricesState) {
+  state = next;
+  for (const listener of listeners) listener();
+}
+
+async function fetchJson(url: string): Promise<unknown> {
+  const response = await fetch(url, {
+    headers: { accept: "application/json" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(url.split("/")[2] + " responded " + response.status);
+  return response.json();
+}
+
+async function poll(): Promise<void> {
+  try {
+    const primary = parseDexScreenerPrices(await fetchJson(DEXSCREENER_ENDPOINT));
+    if (!Object.keys(primary).length) throw new Error("DexScreener returned no curated prices");
+    let prices = primary;
+    if (hasPriceGaps(prices) && Date.now() - lastCoinGeckoAt >= COINGECKO_MIN_INTERVAL_MS) {
+      lastCoinGeckoAt = Date.now();
+      try {
+        prices = mergePrices(prices, parseCoinGeckoPrices(await fetchJson(COINGECKO_ENDPOINT)));
+      } catch {
+        // Gap-fill is best-effort; primary prices still publish.
+      }
+    }
+    failures = 0;
+    setState({ prices, updatedAt: Date.now(), stale: false, loading: false });
+  } catch {
+    failures += 1;
+    // Keep last-known prices, marked stale with their original age.
+    setState({ ...state, stale: state.updatedAt > 0, loading: false });
+  } finally {
+    inFlight = null;
+    schedule();
+  }
+}
+
+function schedule() {
+  if (typeof window === "undefined" || consumers === 0 || timer !== null) return;
+  timer = window.setTimeout(() => {
+    timer = null;
+    if (consumers === 0) return;
+    if (document.visibilityState === "hidden") {
+      schedule();
+      return;
+    }
+    if (!inFlight) inFlight = poll();
+  }, pollDelayMs(failures));
+}
+
+function ensurePolling() {
+  if (typeof window === "undefined") return;
+  if (!inFlight && state.updatedAt === 0) inFlight = poll();
+  else schedule();
+}
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+/**
+ * Shared live prices for every curated token. Polls every 20s while
+ * mounted and visible; all consumers share one request stream.
+ */
+export function useTokenPrices(): TokenPricesState {
+  const snapshot = useSyncExternalStore(subscribe, () => state, () => EMPTY);
+  useEffect(() => {
+    consumers += 1;
+    ensurePolling();
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && !inFlight &&
+          Date.now() - state.updatedAt >= PRICE_POLL_MS) {
+        if (timer !== null) { window.clearTimeout(timer); timer = null; }
+        inFlight = poll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      consumers -= 1;
+      document.removeEventListener("visibilitychange", onVisible);
+      if (consumers === 0 && timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+  }, []);
+  return snapshot;
+}
+
+/** Convenience: one token's live price by address (any case). */
+export function priceFor(state: TokenPricesState, address: string): TokenPrice | undefined {
+  return state.prices[address.toLowerCase()];
+}
