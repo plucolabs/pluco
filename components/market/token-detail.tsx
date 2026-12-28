@@ -20,6 +20,7 @@ import { Change24h, LiveIndicator, LivePrice } from "@/components/market/live-pr
 import { useWallet } from "@/components/account/wallet-provider";
 import { NATIVE_ETH, type CuratedToken } from "@/lib/tokens";
 import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
+import { chartSideFor, ohlcvUrl, parseOhlcvForToken } from "@/lib/token-chart";
 import { baseProvider, readEthBalance, readToken } from "@/lib/wallet/assets";
 
 const WETH = "0x4200000000000000000000000000000000000006";
@@ -36,14 +37,7 @@ function compact(value?: number) {
     : "—";
 }
 
-export function parseOhlcv(json: unknown): { t: number; close: number }[] {
-  const list = (json as { data?: { attributes?: { ohlcv_list?: unknown } } })?.data?.attributes?.ohlcv_list;
-  if (!Array.isArray(list)) return [];
-  return list
-    .filter((row): row is number[] => Array.isArray(row) && typeof row[0] === "number" && typeof row[4] === "number" && row[4] > 0)
-    .map((row) => ({ t: row[0], close: row[4] }))
-    .sort((a, b) => a.t - b.t);
-}
+export { parseOhlcv } from "@/lib/token-chart";
 
 export function TokenDetail({ token }: { token: CuratedToken }) {
   const feed = useTokenPrices();
@@ -56,8 +50,16 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
 
   const live = priceFor(feed, token.address);
   // Native ETH charts from the WETH pool (1:1 redeemable).
-  const pairAddress = live?.pairAddress ?? (token.address === NATIVE_ETH ? priceFor(feed, WETH)?.pairAddress : undefined);
-  const chartKey = pairAddress ? pairAddress + ":" + timeframe.id : null;
+  const chartPrice = live?.pairAddress
+    ? live
+    : token.address === NATIVE_ETH ? priceFor(feed, WETH) : undefined;
+  const pairAddress = chartPrice?.pairAddress;
+  // Candles are denominated in the pool's base token by default;
+  // a quote-side token (USDC in WETH/USDC) must request quote
+  // candles or the chart plots the counter-token's range.
+  const chartTokenAddress = token.address === NATIVE_ETH ? WETH : token.address;
+  const chartSide = chartSideFor(chartTokenAddress, chartPrice) ?? "base";
+  const chartKey = pairAddress ? pairAddress + ":" + chartSide + ":" + timeframe.id : null;
 
   useEffect(() => {
     queueMicrotask(() => setClock(Date.now()));
@@ -68,19 +70,23 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
   useEffect(() => {
     if (!pairAddress || !chartKey) return;
     let liveFlag = true;
-    const url = `https://api.geckoterminal.com/api/v2/networks/base/pools/${pairAddress}/ohlcv/${timeframe.path}?aggregate=${timeframe.aggregate}&limit=${timeframe.limit}&currency=usd`;
+    const url = ohlcvUrl(pairAddress, timeframe, chartSide);
     fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(12_000) })
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         if (!res.ok) throw new Error(res.status === 429 ? "Chart unavailable: rate limit reached." : "Chart data could not be loaded.");
-        return parseOhlcv(data);
+        // Never plot another token's candles: the response must be
+        // denominated in this token (meta.base address match).
+        const parsed = parseOhlcvForToken(data, chartTokenAddress);
+        if (parsed.mismatch) throw new Error("Chart pool returned candles for a different token; not showing them.");
+        return parsed.points;
       })
       .then((points) => { if (liveFlag) setChart({ key: chartKey, points, error: points.length > 1 ? null : "No chart data returned for this pool yet." }); })
       .catch((cause: unknown) => {
         if (liveFlag) setChart({ key: chartKey, points: [], error: cause instanceof Error ? cause.message : "Chart data could not be loaded." });
       });
     return () => { liveFlag = false; };
-  }, [pairAddress, chartKey, timeframe]);
+  }, [pairAddress, chartKey, timeframe, chartSide, chartTokenAddress]);
 
   useEffect(() => {
     let cancelled = false;

@@ -42,6 +42,11 @@ export type TokenPrice = {
   fdv?: number;
   pairUrl?: string;
   pairAddress?: string;
+  /** Pool token addresses (lowercase): which side this token is on
+   *  decides chart denomination — quote-side tokens must request
+   *  quote candles or the chart plots the counter-token. */
+  pairBaseAddress?: string;
+  pairQuoteAddress?: string;
   dexId?: string;
   txns24h?: { buys: number; sells: number };
 };
@@ -140,6 +145,11 @@ function positive(value: unknown): number | null {
 function finiteOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
+function validPoolAddress(value: unknown): string | undefined {
+  return typeof value === "string" && /^0x[a-fA-F0-9]{40}$/.test(value)
+    ? value.toLowerCase()
+    : undefined;
+}
 
 /**
  * Parse a DexScreener payload (tokens/v1 batches and/or token-pairs/v1
@@ -162,7 +172,8 @@ export function parseDexScreenerPrices(json: unknown): Record<string, TokenPrice
   const wanted = new Set(ERC20_ADDRESSES.map((a) => a.toLowerCase()));
   type Candidate = { price: number; change: number | null; liquidity: number; score: number;
     volume24h?: number; marketCap?: number; fdv?: number; pairUrl?: string;
-    pairAddress?: string; dexId?: string; txns24h?: { buys: number; sells: number } };
+    pairAddress?: string; pairBaseAddress?: string; pairQuoteAddress?: string;
+    dexId?: string; txns24h?: { buys: number; sells: number } };
   const best = new Map<string, Candidate>();
   const consider = (address: unknown, counterpart: unknown, direct: boolean,
                     price: number, pair: Record<string, unknown>) => {
@@ -192,6 +203,8 @@ export function parseDexScreenerPrices(json: unknown): Record<string, TokenPrice
       marketCap, fdv,
       pairUrl: typeof pair.url === "string" && pair.url.startsWith("https://dexscreener.com/") ? pair.url : undefined,
       pairAddress: typeof pair.pairAddress === "string" && /^0x[a-fA-F0-9]{40}$/.test(pair.pairAddress) ? pair.pairAddress : undefined,
+      pairBaseAddress: validPoolAddress((pair.baseToken as Record<string, unknown> | undefined)?.address),
+      pairQuoteAddress: validPoolAddress((pair.quoteToken as Record<string, unknown> | undefined)?.address),
       dexId: typeof pair.dexId === "string" ? pair.dexId : undefined,
       txns24h: h24 && typeof h24.buys === "number" && typeof h24.sells === "number"
         ? { buys: h24.buys, sells: h24.sells } : undefined,
@@ -213,7 +226,9 @@ export function parseDexScreenerPrices(json: unknown): Record<string, TokenPrice
     out[address] = { priceUsd: candidate.price, change24h: candidate.change, source: "dexscreener",
       liquidityUsd: candidate.liquidity || undefined, volume24h: candidate.volume24h,
       marketCap: candidate.marketCap, fdv: candidate.fdv, pairUrl: candidate.pairUrl,
-      pairAddress: candidate.pairAddress, dexId: candidate.dexId, txns24h: candidate.txns24h };
+      pairAddress: candidate.pairAddress, pairBaseAddress: candidate.pairBaseAddress,
+      pairQuoteAddress: candidate.pairQuoteAddress,
+      dexId: candidate.dexId, txns24h: candidate.txns24h };
   }
   const weth = out["0x4200000000000000000000000000000000000006"];
   if (weth) out[NATIVE_ETH] = { ...weth };
