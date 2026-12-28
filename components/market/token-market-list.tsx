@@ -26,8 +26,12 @@ const TOKENS: Token[] = [
   { symbol: "USDC", name: "USD Coin", id: "usd-coin", address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" },
   { symbol: "USDT", name: "Tether", id: "tether", address: "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2" },
   { symbol: "DAI", name: "Dai", id: "dai", address: "0x50c5725949a6f0c72e6c4a641f24049a917db0cb" },
-  { symbol: "cbBTC", name: "Coinbase Wrapped BTC", id: "coinbase-wrapped-btc", address: "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf" },
-  { symbol: "USDG", name: "Global Dollar", id: "global-dollar", address: "0x5fc5360d0400a0fd4f2af552add042d716f1d168" },
+  { symbol: "cbBTC", name: "Coinbase Wrapped BTC", id: "coinbase-wrapped-btc", address: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf" },
+  { symbol: "EURC", name: "EURC", id: "euro-coin", address: "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42" },
+  { symbol: "USDS", name: "USDS Stablecoin", id: "usds", address: "0x820C137fa70C8691f0e44Dc420a5e53c168921Dc" },
+  { symbol: "GHO", name: "Gho Token", id: "gho", address: "0x6Bb7a212910682DCFdbd5BCBb3e28FB4E8da10Ee" },
+  { symbol: "cbETH", name: "Coinbase Wrapped Staked ETH", id: "coinbase-wrapped-staked-eth", address: "0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22" },
+  { symbol: "AERO", name: "Aerodrome Finance", id: "aerodrome-finance", address: "0x940181a94A35A4569E4529A3CDfB74e38FD98631" },
 ];
 
 function usd(value: number) {

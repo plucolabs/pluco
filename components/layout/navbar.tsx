@@ -26,8 +26,7 @@ import {
   Settings,
   Trophy,
   Wallet,
-  X,
-} from "lucide-react";
+  X, ArrowRightLeft } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { WalletButton } from "../account/wallet-button";
 import { AlertsButton } from "./alerts-button";
@@ -39,6 +38,7 @@ const primary = [
   { label: "Explore", href: "/explore", icon: Compass },
   { label: "Collections", href: "/collections", icon: LayoutGrid },
   { label: "Rankings", href: "/rankings", icon: Trophy },
+  { label: "Trade", href: "/trade", icon: ArrowRightLeft },
   { label: "Activity", href: "/activity", icon: Activity },
   { label: "Create", href: "/studio", icon: Plus },
 ] as const;

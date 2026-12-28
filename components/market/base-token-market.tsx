@@ -6,10 +6,12 @@ import { ArrowDownToLine, ArrowDownUp, ArrowRightLeft, ArrowUpFromLine, BadgeChe
 import { TokenIcon } from "@/components/ui/token-icon";
 import { useWallet } from "@/components/account/wallet-provider";
 import { baseProvider, readEthBalance, readToken } from "@/lib/wallet/assets";
+import { CURATED_TOKENS } from "@/lib/tokens";
 
 const API = "https://li.quest/v1";
 const BASE = 8453;
-const TRADING_ENABLED = process.env.NEXT_PUBLIC_TRADING_ENABLED === "true";
+// Trading is live. The env var remains only as an emergency kill switch.
+const TRADING_ENABLED = process.env.NEXT_PUBLIC_TRADING_ENABLED !== "false";
 const NATIVE = ZeroAddress;
 const ERC20_ABI = [
   "function name() view returns (string)",
@@ -128,6 +130,7 @@ export function BaseTokenMarket() {
   const [loadingQuote, setLoadingQuote] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [txHash, setTxHash] = useState("");
   const [failure, setFailure] = useState("");
   const [slippage, setSlippage] = useState("0.5");
   const [customAddress, setCustomAddress] = useState("");
@@ -165,9 +168,17 @@ export function BaseTokenMarket() {
         .filter((token) => validAddress(token.address) && token.chainId === BASE && Number.isInteger(token.decimals) && token.decimals >= 0 && token.decimals <= 36)
         .filter((token) => token.verificationStatus !== "flagged");
       const unique = new Map<string, Token>();
-      unique.set(NATIVE.toLowerCase(), nativeToken);
       for (const token of discovered) unique.set(token.address.toLowerCase(), token);
-      const next = Array.from(unique.values()).sort((a, b) => a.symbol.localeCompare(b.symbol));
+      // Curated native/stablecoin/major tokens first, with verified
+      // addresses/decimals and official icons; discovery fills the rest.
+      const curated: Token[] = CURATED_TOKENS.map((token) => ({
+        address: token.address, chainId: BASE, symbol: token.symbol, name: token.name,
+        decimals: token.decimals, verificationStatus: "verified",
+        priceUSD: unique.get(token.address.toLowerCase())?.priceUSD,
+      }));
+      for (const token of curated) unique.delete(token.address.toLowerCase());
+      const rest = Array.from(unique.values()).sort((a, b) => a.symbol.localeCompare(b.symbol));
+      const next = [...curated, ...rest];
       setTokens(next);
       setFrom((current) => next.find((token) => token.address.toLowerCase() === current.address.toLowerCase()) || current);
       setTo((current) => current ? next.find((token) => token.address.toLowerCase() === current.address.toLowerCase()) || current : next.find((token) => token.symbol === "USDC") || null);
@@ -385,7 +396,7 @@ export function BaseTokenMarket() {
 
   const executeSwap = useCallback(async () => {
     if (!TRADING_ENABLED) {
-      setFailure("Token trading is paused until connected-wallet approval, swap and receipt verification is complete.");
+      setFailure("Trading is temporarily paused by the operator.");
       return;
     }
     if (!quote || !browser || !account || !provider) {
@@ -449,10 +460,11 @@ export function BaseTokenMarket() {
         value: BigInt(quote.transactionRequest.value || "0"),
         ...(quote.transactionRequest.gasLimit ? { gasLimit: BigInt(quote.transactionRequest.gasLimit) } : {}),
       });
+      setTxHash(tx.hash);
       setNotice("Swap submitted. Waiting for the Base transaction receipt…");
       const receipt = await tx.wait(1, 180_000);
       if (!receipt || receipt.status !== 1) throw new Error("The swap transaction reverted or has no successful receipt.");
-      setNotice("Swap confirmed on Base.");
+      setNotice("Swap confirmed on Base. Tx: " + tx.hash);
       setBalanceRefresh((value) => value + 1);
       setQuote(null);
       setAmount("");
@@ -538,8 +550,8 @@ export function BaseTokenMarket() {
             <RefreshCw size={16} aria-hidden="true" className={loadingTokens ? "animate-spin" : ""} />
           </button>
         </div>
-        <p className="mt-2 text-[12px] leading-6 text-mute">Inspect supported Base assets and request live routing quotes. Token approvals and swaps remain disabled until the connected-wallet transaction lifecycle is verified.</p>
-        {!TRADING_ENABLED && <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-line bg-paper/[.04] p-3 text-[11px] leading-5 text-body" role="status"><Ban size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span>Trading is not enabled yet. You can inspect live quotes, but PLUCO will not request token approvals or submit swap transactions.</span></div>}
+        <p className="mt-2 text-[12px] leading-6 text-mute">Trade native ETH, wrapped/staked ETH, stablecoins and major Base tokens. Live routing quotes, exact-amount approvals, and swaps signed in your wallet — PLUCO adds no swap fee; routing fees are shown in the quote before you sign.</p>
+        {!TRADING_ENABLED && <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-line bg-paper/[.04] p-3 text-[11px] leading-5 text-body" role="status"><Ban size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span>Trading is temporarily paused by the operator. You can still inspect live quotes.</span></div>}
 
         <div className="mt-7 rounded-xl border border-line bg-ink p-4">
           <div className="flex items-center justify-between text-[11px] text-mute"><label htmlFor="swap-amount" className="inline-flex items-center gap-1.5"><ArrowUpFromLine size={14} aria-hidden="true" />You pay</label><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />Balance: {fromBalance} {from.symbol}</span></div>
@@ -578,6 +590,7 @@ export function BaseTokenMarket() {
 
         {unverified && <div className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[11px] leading-5 text-amber-100"><div className="flex gap-2"><TriangleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" />One selected token is unverified. Confirm its full contract address and understand the risk before trading.</div><label className="mt-3 flex items-start gap-2 text-amber-50"><input type="checkbox" checked={acknowledgeUnverified} onChange={(event) => { setAcknowledgeUnverified(event.target.checked); setQuote(null); }} className="mt-0.5 accent-white" /><span>I understand this token is unverified and may be unsafe or illiquid.</span></label></div>}
         {failure && <p role="alert" className="mt-4 flex items-start gap-2.5 rounded-lg border border-red-400/25 bg-red-400/[.06] p-3 text-[12px] leading-5 text-red-200"><CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{failure}</span></p>}
+        {txHash && <p className="mt-3 text-[11px]"><a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-mute underline underline-offset-4">View transaction on BaseScan<ExternalLink size={14} aria-hidden="true" /></a></p>}
         {notice && <p role="status" className="mt-4 flex items-start gap-2.5 rounded-lg border border-line bg-paper/[.04] p-3 text-[12px] leading-5 text-body"><Check size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{notice}</span></p>}
 
         {!account ? (
@@ -605,11 +618,18 @@ export function BaseTokenMarket() {
               {from.address !== NATIVE && quote.estimate.approvalAddress ? <div className="flex justify-between gap-4"><span className="text-mute">Approval spender</span><span className="num break-all text-right text-paper">{quote.estimate.approvalAddress}</span></div> : null}
               <div className="flex justify-between gap-4"><span className="text-mute">Router destination</span><span className="num break-all text-right text-paper">{quote.transactionRequest.to}</span></div>
               <div className="flex justify-between gap-4"><span className="text-mute">Slippage</span><span>{slippage}%</span></div>
+              {(() => {
+                const inUsd = Number(from.priceUSD) * Number(amount);
+                const outUsd = Number(to?.priceUSD) * Number(displayAmount(quote.estimate.toAmount, to?.decimals || 18, 18).replace(/,/g, ""));
+                if (!Number.isFinite(inUsd) || !Number.isFinite(outUsd) || inUsd <= 0 || outUsd <= 0) return null;
+                const impact = Math.max(0, (1 - outUsd / inUsd) * 100);
+                return <div className="flex justify-between gap-4"><span className="text-mute">Price impact (est.)</span><span className={impact >= 3 ? "text-red-300" : undefined}>{impact.toFixed(2)}%</span></div>;
+              })()}
               <div className="h-px bg-line" />
               <div className="flex justify-between gap-4"><span className="text-mute">Routing</span><span>{quote.toolDetails?.name || "LI.FI route"}</span></div>
               {(quote.estimate.feeCosts || []).map((fee, index) => <div key={index} className="flex justify-between gap-4"><span className="text-mute">{fee.name || "Route fee"}</span><span>{fee.amountUSD ? money(fee.amountUSD) : fee.amount && fee.token ? displayAmount(fee.amount, fee.token.decimals) + " " + fee.token.symbol : "Included in quote"}</span></div>)}
               {(quote.estimate.gasCosts || []).map((gas, index) => <div key={"gas-" + index} className="flex justify-between gap-4"><span className="text-mute">Estimated gas</span><span>{gas.amountUSD ? money(gas.amountUSD) : gas.estimate && gas.token ? displayAmount(gas.estimate, gas.token.decimals) + " " + gas.token.symbol : "Wallet estimate"}</span></div>)}
-              <p className="pt-2 text-[10px] leading-5 text-faint">Market prices are indicative. This router quote is the execution estimate. Venue and network fees may apply.</p>
+              <p className="pt-2 text-[10px] leading-5 text-faint">PLUCO adds no swap fee. Any routing fee above is charged by the routing provider and included in the quote. Market prices are indicative. This router quote is the execution estimate. Venue and network fees may apply.</p>
             </div>
           )}
         </section>

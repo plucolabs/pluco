@@ -13,7 +13,10 @@ import { EmbeddedWalletSetup } from "@/components/account/embedded-wallet-setup"
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth } from "@/lib/chain-config";
-import { readEthBalance } from "@/lib/wallet/assets";
+import { baseProvider, readEthBalance, readToken } from "@/lib/wallet/assets";
+import { CURATED_TOKENS, NATIVE_ETH } from "@/lib/tokens";
+import { TokenIcon } from "@/components/ui/token-icon";
+import Link from "next/link";
 
 export default function AppWallet() {
   const { account, activeName, onBase, chainId, error: walletError, switchToBase } = useWallet();
@@ -23,6 +26,20 @@ export default function AppWallet() {
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
+  const [tokenBalances, setTokenBalances] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!account) { queueMicrotask(() => setTokenBalances({})); return; }
+    let live = true;
+    const rpc = baseProvider();
+    void Promise.all(CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH).map(async (token) => {
+      try {
+        const balance = await readToken(token.address, account, rpc);
+        return [token.address.toLowerCase(), balance.formatted] as const;
+      } catch { return [token.address.toLowerCase(), "—"] as const; }
+    })).then((rows) => { if (live) setTokenBalances(Object.fromEntries(rows)); });
+    return () => { live = false; };
+  }, [account]);
 
   const refreshBalance = useCallback(async () => {
     if (!account) {
@@ -139,6 +156,23 @@ export default function AppWallet() {
                   <AlertTriangle size={13} aria-hidden="true" /> Switch to Base
                 </button>
               ) : null}
+            </div>
+            <div className="mt-5 border-t border-line pt-4">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] text-faint">Tokens on Base</p>
+                <Link href="/trade" className="text-[11px] text-mute underline underline-offset-4 hover:text-paper">Trade tokens</Link>
+              </div>
+              <ul className="mt-3 divide-y divide-line">
+                {CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH).map((token) => (
+                  <li key={token.address} className="flex items-center justify-between gap-3 py-2.5">
+                    <span className="flex items-center gap-2.5 text-[13px] text-paper">
+                      <TokenIcon symbol={token.symbol} address={token.address} size={22} chain="base" />
+                      {token.symbol} <span className="text-[11px] text-mute">{token.name}</span>
+                    </span>
+                    <span className="num text-[13px] text-body">{tokenBalances[token.address.toLowerCase()] ?? "…"} {token.symbol}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
             {copyFailed ? (
               <p role="alert" className="mt-2 text-[11px] leading-5 text-gold">

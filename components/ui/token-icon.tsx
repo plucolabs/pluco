@@ -6,23 +6,9 @@
  */
 
 import { useState } from "react";
+import { TOKEN_ICON_BY_ADDRESS, TOKEN_ICON_BY_SYMBOL } from "@/lib/tokens";
 
-const LOGOS: Record<string, string> = {
-  eth: "/tokens/eth.png",
-  weth: "/tokens/eth.png",
-  "0x4200000000000000000000000000000000000006": "/tokens/eth.png",
-  "0x0bd7d308f8e1639fab988df18a8011f41eacad73": "/tokens/eth.png",
-  usdc: "/tokens/usdc.png",
-  "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": "/tokens/usdc.png",
-  usdt: "/tokens/usdt.png",
-  "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2": "/tokens/usdt.png",
-  dai: "/tokens/dai.png",
-  "0x50c5725949a6f0c72e6c4a641f24049a917db0cb": "/tokens/dai.png",
-  cbbtc: "/tokens/cbbtc.webp",
-  "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf": "/tokens/cbbtc.webp",
-  usdg: "/tokens/usdg.png",
-  "0x5fc5360d0400a0fd4f2af552add042d716f1d168": "/tokens/usdg.png",
-};
+const LOGOS: Record<string, string> = { ...TOKEN_ICON_BY_SYMBOL, ...TOKEN_ICON_BY_ADDRESS };
 
 /** Chain badge images, from each chain's own brand assets. */
 const CHAIN_BADGE: Record<string, string> = { base: "/tokens/base.png" };
