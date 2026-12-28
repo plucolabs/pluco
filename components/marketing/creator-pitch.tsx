@@ -19,7 +19,7 @@ const steps = [
     n: "01",
     icon: CircleUserRound,
     title: "Create your account",
-    body: "Continue with email, Google or a passkey and a wallet is created for you in seconds, synced across devices — or connect the wallet you already use.",
+    body: "Continue with email, Google or a passkey and a wallet is created for you, synced across devices — or connect the wallet you already use. Launching and uploads also need a separate PLUCO account (email and password); the gate walks you through both.",
   },
   {
     n: "02",
@@ -55,7 +55,7 @@ const features = [
   {
     icon: BadgeCheck,
     title: "Your contract, your name",
-    body: "Each collection is its own onchain contract owned by you and registered as yours.",
+    body: "Each collection is its own onchain contract owned by you. Registration records who registered it; it is not identity verification, so collectors should check the contract address.",
   },
   {
     icon: Gem,
@@ -82,7 +82,7 @@ const features = [
 const faqs = [
   {
     q: "What does it cost to launch a collection?",
-    a: "No PLUCO fee to create or register a collection, and no fee to list a piece — you only pay Base network gas, which varies with network conditions. Two fees apply later: primary mints carry a mint fee to the PLUCO treasury, 2.5% by default at launch (you can set it at deploy, capped at 10% in the contract), and when a piece resells on the PLUCO marketplace, the marketplace fee set in the contract (capped at 5%; the current rate is shown on the protocol page, read onchain) is deducted from the sale proceeds.",
+    a: "No PLUCO fee to create or register a collection, and no fee to list a piece — you only pay Base network gas, which varies with network conditions. Two fees apply later: primary mints carry a mint fee to the PLUCO treasury, currently 2.5% by default at launch (you can set it at deploy, capped at 10% in the contract), and when a piece resells on the PLUCO marketplace, the marketplace fee (currently 2.5%, capped at 5% in the contract, read live on the protocol page) is deducted from the sale proceeds.",
   },
   {
     q: "How do royalties work?",
@@ -116,7 +116,7 @@ export function CreatorSteps({ showMore = true }: { showMore?: boolean }) {
             From first upload to first sale in four steps.
           </h2>
           <p className="mt-4 text-[14px] leading-7 text-mute">
-            No applications, no invites, no gatekeepers. Bring your work and open your collection.
+            No applications and no invites to register a collection you own. Bring your work and open your collection — registry admin powers and delisting rules are stated plainly in the legal page.
           </p>
         </div>
 
@@ -157,11 +157,10 @@ export function CreatorFeatures() {
           <div className="lg:sticky lg:top-24">
             <p className="eyebrow">Why PLUCO</p>
             <h2 className="mt-4 text-balance text-[32px] leading-[1.05] sm:text-[44px]">
-              Built for the artist, not the gatekeeper.
+              Built for the artist, with the rules in the open.
             </h2>
             <p className="mt-4 max-w-[380px] text-[14px] leading-7 text-mute">
-              Everything a creator needs to publish, sell and keep earning on their own terms — and
-              nothing that gets in the way.
+              Everything a creator needs to publish, sell and keep earning on their own terms — with fees, admin powers and delisting rules disclosed, not hidden.
             </p>
           </div>
 

@@ -19,10 +19,16 @@ export function SearchResults({
   query,
   onNavigate,
   variant = "dropdown",
+  id = "search-results",
+  activeIndex = -1,
 }: {
   query: string;
   onNavigate: () => void;
   variant?: "dropdown" | "inline";
+  /** Listbox id the combobox input points at via aria-controls. */
+  id?: string;
+  /** Keyboard-highlighted option index across tokens then collections. */
+  activeIndex?: number;
 }) {
   const q = query.trim();
   const { catalog, loading } = useCatalog(220, q.length >= 2);
@@ -32,7 +38,7 @@ export function SearchResults({
   const collections = rankCollections(q, catalog?.collections ?? []);
   if (!tokens.length && !collections.length && !loading) {
     return (
-      <div className={variant === "dropdown" ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)]" : "mb-3 border border-line bg-surface p-4"}>
+      <div id={id} role="listbox" aria-label="Search results" className={variant === "dropdown" ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)]" : "mb-3 border border-line bg-surface p-4"}>
         <p className="text-[12.5px] leading-6 text-mute">
           No token or collection matches “{q}”. Press Enter to search items.
         </p>
@@ -42,6 +48,8 @@ export function SearchResults({
 
   return (
     <div
+      id={id}
+      role="listbox"
       aria-label="Search results"
       className={
         variant === "dropdown"
@@ -51,21 +59,25 @@ export function SearchResults({
     >
       {tokens.length ? (
         <>
-          <p className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[10px] uppercase tracking-[.16em] text-faint">
+          <p aria-hidden="true" className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[10px] uppercase tracking-[.16em] text-faint">
             <ArrowRightLeft size={14} aria-hidden="true" /> Tokens
           </p>
-          <ul>
-            {tokens.map((token) => (
-              <li key={token.address}>
+          <ul role="group" aria-label="Tokens">
+            {tokens.map((token, index) => (
+              <li key={token.address} role="none">
                 <Link
+                  id={id + "-option-" + index}
+                  role="option"
+                  aria-selected={activeIndex === index}
+                  tabIndex={-1}
                   href={tokenPagePath(token)}
                   onClick={onNavigate}
-                  className="focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05]"
+                  className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === index ? "bg-paper/[.08]" : "")}
                 >
                   <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-medium text-paper">{token.symbol}</span>
-                    <span className="block truncate text-[11.5px] text-faint">{token.name}</span>
+                    <span className="block break-words text-[11.5px] text-faint">{token.name}</span>
                   </span>
                 </Link>
               </li>
@@ -75,22 +87,26 @@ export function SearchResults({
       ) : null}
       {collections.length || loading ? (
         <>
-          <p className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[10px] uppercase tracking-[.16em] text-faint">
+          <p aria-hidden="true" className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[10px] uppercase tracking-[.16em] text-faint">
             <LayoutGrid size={14} aria-hidden="true" /> Collections
           </p>
           {loading && !collections.length ? (
             <p role="status" className="px-3 py-2 text-[12.5px] text-mute">Reading collections from Base…</p>
           ) : (
-            <ul>
-              {collections.map((collection) => (
-                <li key={collection.key}>
+            <ul role="group" aria-label="Collections">
+              {collections.map((collection, index) => (
+                <li key={collection.key} role="none">
                   <Link
+                    id={id + "-option-" + (tokens.length + index)}
+                    role="option"
+                    aria-selected={activeIndex === tokens.length + index}
+                    tabIndex={-1}
                     href={"/collections/" + collection.address + "/"}
                     onClick={onNavigate}
-                    className="focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05]"
+                    className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === tokens.length + index ? "bg-paper/[.08]" : "")}
                   >
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13.5px] font-medium text-paper">{collection.name}</span>
+                      <span className="block break-words text-[13.5px] font-medium text-paper">{collection.name}</span>
                       <span className="num block truncate text-[11.5px] text-faint">
                         {collection.floorEth !== null ? "Floor " + formatEth(collection.floorEth) + " ETH" : "No floor in scan"}
                         {collection.volumeEth != null ? " · Volume " + formatEth(collection.volumeEth) + " ETH" : ""}

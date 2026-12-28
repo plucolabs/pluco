@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Interface, type InterfaceAbi } from "ethers";
 import Link from "next/link";
 import { ExternalLink, Loader2, Pause, Play, Plus, RefreshCw, Rocket, TriangleAlert } from "lucide-react";
@@ -9,6 +9,9 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isAddress, loadChainConfig, networkFor, parseEth, short } from "@/lib/chain-config";
 import { collectionPageUrl } from "@/lib/artwork";
+import { getBaseProvider, withTimeout } from "@/lib/rpc";
+import { formatEthExact } from "@/lib/market/format";
+import { classifyTxError } from "@/lib/tx-errors";
 import {
   CollectionProfileFields,
   EMPTY_PROFILE_FORM,
@@ -183,6 +186,12 @@ export default function LaunchPage() {
     });
   }
   const [registering, setRegistering] = useState(false);
+  const busyRef = useRef(false);
+  // Acknowledgements keyed to the exact values they approve, so editing
+  // the form after ticking never carries approval to new values.
+  const [priceAck, setPriceAck] = useState("");
+  const [contractAck, setContractAck] = useState("");
+  const [contractWarning, setContractWarning] = useState("");
 
   const net = networkFor(chainId);
   const logoPreview = useMemo(
@@ -242,22 +251,45 @@ export default function LaunchPage() {
   // wallet", which follows the connected account without a render loop.
   const royaltyAddress = royalty || account || "";
 
-  async function send(data: string) {
+  /** Chain + account must still match what the UI showed, immediately
+   *  before every transaction (wallets can switch mid-flow). */
+  async function assertChainAndAccount() {
     if (!provider || !account) throw new Error("Connect a wallet first.");
-    return (await provider.request({
+    const [chainHex, accounts] = await Promise.all([
+      provider.request({ method: "eth_chainId" }) as Promise<string>,
+      provider.request({ method: "eth_accounts" }) as Promise<string[]>,
+    ]);
+    if (parseInt(chainHex, 16) !== BASE_MAINNET) {
+      throw new Error("Your wallet is not on Base mainnet (chain 8453). Nothing was sent.");
+    }
+    if (!Array.isArray(accounts) || !accounts.some((a) => a.toLowerCase() === account.toLowerCase())) {
+      throw new Error("The wallet account changed. Reconnect the account shown above — nothing was sent.");
+    }
+  }
+
+  /** Simulate, assert, then send. Simulation failure = nothing sent. */
+  async function sendTx(tx: { to?: string; data: string; value?: string }) {
+    if (!provider || !account) throw new Error("Connect a wallet first.");
+    await provider.request({ method: "eth_call", params: [{ from: account, ...tx }, "latest"] });
+    await assertChainAndAccount();
+    return String(await provider.request({
       method: "eth_sendTransaction",
-      params: [{ from: account, data }],
-    })) as string;
+      params: [{ from: account, ...tx }],
+    }));
   }
 
   async function waitFor(addressHash: string) {
     if (!provider) return null;
     for (let i = 0; i < 40; i++) {
-      const receipt = (await provider.request({
-        method: "eth_getTransactionReceipt",
-        params: [addressHash],
-      })) as { status?: string; contractAddress?: string } | null;
-      if (receipt) return receipt;
+      try {
+        const receipt = (await provider.request({
+          method: "eth_getTransactionReceipt",
+          params: [addressHash],
+        })) as { status?: string; contractAddress?: string } | null;
+        if (receipt) return receipt;
+      } catch {
+        // Polling failure = submitted-but-unknown, never "failed".
+      }
       await new Promise((r) => setTimeout(r, 2500));
     }
     return null;
@@ -312,14 +344,10 @@ export default function LaunchPage() {
     }
     try {
       setStatus("Confirm setting the collection artwork onchain (contractURI) in your wallet…");
-      const hash = String(await provider.request({
-        method: "eth_sendTransaction",
-        params: [{
-          from: account,
-          to: record.address,
-          data: CONTRACT_URI_INTERFACE.encodeFunctionData("setContractURI", [record.metadataURI]),
-        }],
-      }));
+      const hash = await sendTx({
+        to: record.address,
+        data: CONTRACT_URI_INTERFACE.encodeFunctionData("setContractURI", [record.metadataURI]),
+      });
       setStatus("Collection artwork submitted onchain. Waiting for Base confirmation…");
       const receipt = await waitFor(hash);
       if (!receipt || receipt.status !== "0x1") return false;
@@ -373,10 +401,7 @@ export default function LaunchPage() {
     const uriSet = await ensureContractURI(record);
     setStatus("Confirm the registry registration in your wallet…");
     const registrationData = REGISTRY_INTERFACE.encodeFunctionData("register", [record.address, record.name, record.category, record.metadataURI]);
-    const registerHash = String(await provider.request({
-      method: "eth_sendTransaction",
-      params: [{ from: account, to: activeRegistry, data: registrationData }],
-    }));
+    const registerHash = await sendTx({ to: activeRegistry, data: registrationData });
     setRegistrationHash(registerHash);
     setStatus("Registration submitted. Waiting for Base confirmation…");
     const receipt = await waitFor(registerHash);
@@ -398,7 +423,8 @@ export default function LaunchPage() {
   }
 
   async function retryRegistration(record: PendingRegistration | null = pending) {
-    if (!record || !record.address || registering || busy) return;
+    if (!record || !record.address || registering || busy || busyRef.current) return;
+    busyRef.current = true;
     setRegistering(true);
     try {
       if (record.registered && !record.contractUriSet) {
@@ -416,11 +442,11 @@ export default function LaunchPage() {
       await registerCollection(record);
       await refreshSaleOpen(record.address);
     } catch (error) {
-      const code = (error as { code?: number }).code;
-      setStatus(code === 4001
+      setStatus(classifyTxError(error).kind === "rejected"
         ? "Registration was rejected in your wallet. The deployed collection is saved below — nothing is lost; use “Register this collection” when ready."
         : (error instanceof Error ? error.message : "Registration failed.") + " The deployed collection is saved below for recovery.");
     } finally {
+      busyRef.current = false;
       setRegistering(false);
     }
   }
@@ -440,6 +466,7 @@ export default function LaunchPage() {
   }
 
   async function deploy() {
+    if (busyRef.current) return;
     setStatus("");
     if (!artifact) {
       setStatus(artifactError || "The collection contract is still loading. Wait a moment, then try again.");
@@ -475,6 +502,42 @@ export default function LaunchPage() {
       priceWei = parseEth(price);
     } catch (error) {
       return setStatus(error instanceof Error ? error.message : "Enter a valid ETH price.");
+    }
+    // Price sanity: free or >1 ETH mints are usually a typo (extra zero,
+    // wei pasted as ETH) and price is fixed at deploy — require an
+    // explicit acknowledgement of the exact price.
+    const priceKey = priceWei.toString();
+    if ((priceWei === BigInt(0) || priceWei > BigInt(1_000_000_000_000_000_000)) && priceAck !== priceKey) {
+      return setStatus("Mint price is exactly " + formatEthExact(priceWei) + " ETH, fixed at deploy. Tick the price confirmation below if that is really intended — nothing was sent.");
+    }
+    // Treasury/royalty contract-code warning: fees/royalties sent to a
+    // contract that cannot receive/withdraw them can be stuck forever.
+    const ackKey = treasury.toLowerCase() + ":" + royaltyAddress.toLowerCase();
+    // Acquire the guard before the first await so a double-click during
+    // the contract-code check cannot start a second deploy.
+    busyRef.current = true;
+    if (contractAck !== ackKey) {
+      try {
+        const read = getBaseProvider();
+        const [treasuryCode, royaltyCode] = await Promise.all([
+          withTimeout(read.getCode(treasury), 10_000, "code read timed out"),
+          withTimeout(read.getCode(royaltyAddress), 10_000, "code read timed out"),
+        ]);
+        const warnings = [
+          treasuryCode !== "0x" ? "Treasury " + treasury + " is a contract address — mint fees paid there may be stuck if it cannot receive or withdraw ETH." : "",
+          royaltyCode !== "0x" ? "Royalty receiver " + royaltyAddress + " is a contract address — royalties credited there may be stuck if it cannot withdraw." : "",
+        ].filter(Boolean);
+        if (warnings.length) {
+          busyRef.current = false;
+          setContractWarning(warnings.join(" "));
+          return setStatus(warnings.join(" ") + " Tick the acknowledgement below to deploy anyway — nothing was sent.");
+        }
+        setContractWarning("");
+      } catch {
+        busyRef.current = false;
+        setContractWarning("Whether the treasury and royalty receiver are contract addresses could not be read from Base, so it is unknown — not assumed safe.");
+        return setStatus("Whether the treasury and royalty receiver are contract addresses could not be read from Base. Tick the acknowledgement below to deploy anyway — nothing was sent.");
+      }
     }
 
     setBusy(true);
@@ -516,7 +579,18 @@ export default function LaunchPage() {
         BigInt(fee),
       ]);
       const data = artifact.bytecode + constructorData.slice(2);
-      const hash = await send(data);
+      // Simulate the deployment and check estimated gas cost against the
+      // live balance before asking for a signature.
+      const [gasHex, gasPriceHex, liveBalanceHex] = await Promise.all([
+        provider.request({ method: "eth_estimateGas", params: [{ from: account, data }] }) as Promise<string>,
+        provider.request({ method: "eth_gasPrice" }) as Promise<string>,
+        provider.request({ method: "eth_getBalance", params: [account, "latest"] }) as Promise<string>,
+      ]);
+      const gasCost = BigInt(gasHex) * BigInt(gasPriceHex);
+      if (BigInt(liveBalanceHex) < gasCost) {
+        throw new Error("Estimated deployment gas is about " + formatEthExact(gasCost) + " ETH but this wallet holds " + formatEthExact(BigInt(liveBalanceHex)) + " ETH on Base. Fund it first — nothing was sent.");
+      }
+      const hash = await sendTx({ data });
       setTxHash(hash);
       // Persist the deploy hash immediately, before waiting: a closed tab
       // or timed-out receipt must not orphan the deployment.
@@ -578,20 +652,20 @@ export default function LaunchPage() {
       try {
         await registerCollection(record);
       } catch (error) {
-        const code = (error as { code?: number }).code;
-        setStatus(code === 4001
+        setStatus(classifyTxError(error).kind === "rejected"
           ? "Collection deployed at " + deployed + ", but registration was rejected in your wallet. It is saved below — use “Register this collection” to finish; do not redeploy."
           : "Collection deployed at " + deployed + ", but registration did not complete: " + (error instanceof Error ? error.message : "unknown error") + " It is saved below — use “Register this collection” to retry.");
       }
     } catch (error) {
-      const code = (error as { code?: number }).code;
-      setStatus(code === 4001 ? "Deployment was rejected in your wallet. Nothing was deployed." : error instanceof Error ? error.message : "Deployment failed.");
+      setStatus(classifyTxError(error).kind === "rejected" ? "Deployment was rejected in your wallet. Nothing was deployed." : error instanceof Error ? error.message : "Deployment failed.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   async function toggleSale(open: boolean) {
+    if (busyRef.current) return;
     if (saleOpen === null && address) {
       setBusy(true);
       const current = await refreshSaleOpen(address);
@@ -605,15 +679,13 @@ export default function LaunchPage() {
       setStatus("Reconnect the wallet that deployed this collection before changing the sale.");
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     try {
       await switchChain(chainId);
       if (!artifact) throw new Error("The collection ABI is unavailable. Reload before changing the sale.");
       const data = new Interface(artifact.abi).encodeFunctionData("setSaleOpen", [open]);
-      const hash = (await provider.request({
-        method: "eth_sendTransaction",
-        params: [{ from: account, to: address, data }],
-      })) as string;
+      const hash = await sendTx({ to: address, data });
       setStatus((open ? "Opening" : "Closing") + " the sale — transaction " + hash.slice(0, 10) + "…");
       const receipt = await waitFor(hash);
       if (!receipt) {
@@ -631,8 +703,9 @@ export default function LaunchPage() {
           ? "Sale is open (read from the contract). The mint page will take payments now."
           : "Sale is closed (read from the contract).");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not change the sale state.");
+      setStatus(classifyTxError(error).kind === "rejected" ? "Sale change rejected in your wallet. Nothing was sent." : error instanceof Error ? error.message : "Could not change the sale state.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -813,6 +886,25 @@ export default function LaunchPage() {
               above and can be changed later in Creator Studio.
             </p>
 
+            {(() => {
+              let wei: bigint | null = null;
+              try { wei = parseEth(price); } catch { wei = null; }
+              return wei !== null && (wei === BigInt(0) || wei > BigInt(1_000_000_000_000_000_000)) ? (
+                <label className="mt-4 flex items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                  <input type="checkbox" disabled={busy} className="mt-1" checked={priceAck === wei.toString()}
+                    onChange={(event) => setPriceAck(event.target.checked ? wei!.toString() : "")} />
+                  <span>Mint price is exactly {formatEthExact(wei)} ETH and is fixed at deploy. I confirm this is intended.</span>
+                </label>
+              ) : null;
+            })()}
+            {contractWarning ? (
+              <label className="mt-4 flex items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                <input type="checkbox" disabled={busy} className="mt-1"
+                  checked={contractAck === treasury.toLowerCase() + ":" + royaltyAddress.toLowerCase()}
+                  onChange={(event) => setContractAck(event.target.checked ? treasury.toLowerCase() + ":" + royaltyAddress.toLowerCase() : "")} />
+                <span>{contractWarning} I accept this and want to deploy with these addresses.</span>
+              </label>
+            ) : null}
             {artifactError ? (
               <div className="mt-6">
                 <p role="alert" className="text-sm leading-6 text-gold">{artifactError}</p>
@@ -876,7 +968,7 @@ export default function LaunchPage() {
                     <img src={logoPreview || profile.coverImage || ""} alt="" className="size-full object-cover" />
                   ) : (name.trim() || "P").slice(0, 1)}
                 </div>
-                <p className="truncate text-[16px] font-semibold text-paper">{name.trim() || "Your collection"}</p>
+                <p className="break-words text-[16px] font-semibold text-paper">{name.trim() || "Your collection"}</p>
                 <p className="mt-0.5 text-[12px] text-faint">{category} · Base{symbol.trim() ? " · " + symbol.trim().toUpperCase() : ""}</p>
                 {profile.description.trim() ? (
                   <p className="mt-2 line-clamp-2 text-[12.5px] leading-5 text-mute">{profile.description.trim()}</p>
@@ -890,8 +982,8 @@ export default function LaunchPage() {
                   <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Sale at deploy</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{address ? (saleOpen === null ? "Unknown — check" : saleOpen ? "Open" : "Closed") : "Closed"}</dd></div>
                 </dl>
                 <dl className="mt-3 space-y-1.5 border-t border-line pt-3 text-[11px] leading-5">
-                  <div className="flex justify-between gap-3"><dt className="text-faint">Treasury (mint fees)</dt><dd className="break-all font-mono text-body">{isAddress(treasury) ? short(treasury) : treasury || "—"}{treasury.toLowerCase() === TREASURY_DEFAULT.toLowerCase() ? " (PLUCO default)" : ""}</dd></div>
-                  <div className="flex justify-between gap-3"><dt className="text-faint">Royalty receiver</dt><dd className="break-all font-mono text-body">{royaltyAddress ? short(royaltyAddress) : "your wallet"}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-faint">Treasury (mint fees)</dt><dd className="break-all font-mono text-body">{isAddress(treasury) ? treasury : treasury || "—"}{treasury.toLowerCase() === TREASURY_DEFAULT.toLowerCase() ? " (PLUCO default)" : ""}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-faint">Royalty receiver</dt><dd className="break-all font-mono text-body">{royaltyAddress || "your wallet"}</dd></div>
                 </dl>
               </div>
             </div>

@@ -4,8 +4,8 @@
  * Wallet panel: unlock the wallet stored on this device, see balances, receive, send and swap.
  */
 
-import { useEffect, useState } from "react";
-import { formatEther, formatUnits, parseUnits } from "ethers";
+import { useEffect, useRef, useState } from "react";
+import { ZeroAddress, formatEther, formatUnits, getAddress, parseUnits } from "ethers";
 import {
   ArrowDownToLine,
   ArrowLeftRight,
@@ -39,7 +39,9 @@ import {
   type NftHolding,
   type TokenBalance,
 } from "@/lib/wallet/assets";
-import { quoteBest, swap, WETH_BASE, type Quote } from "@/lib/wallet/swap";
+import { QUOTE_TTL_MS, quoteBest, swap, WETH_BASE, type Quote } from "@/lib/wallet/swap";
+import { checkedRecipient } from "@/lib/wallet/assets";
+import { classifyTxError } from "@/lib/tx-errors";
 import { readEthUsd, tokenUsdValue } from "@/lib/wallet/portfolio";
 import { TokenIcon } from "@/components/ui/token-icon";
 import { PortfolioChart } from "@/components/ui/portfolio-chart";
@@ -52,12 +54,7 @@ const ADDRESS_PATTERN = /^0x[a-fA-F0-9]{40}$/;
 type Holding = TokenBalance & { usd: number | null };
 
 function friendlyError(cause: unknown, fallback: string): string {
-  const code = (cause as { code?: number } | null)?.code;
-  if (code === 4001) return "Request rejected in the wallet.";
-  const message = cause instanceof Error ? cause.message : "";
-  if (/insufficient funds/i.test(message)) return "Insufficient balance for this transfer plus Base gas.";
-  if (/greater than zero|valid recipient|valid token|amount/i.test(message) && message.length < 140) return message;
-  return fallback;
+  return classifyTxError(cause, fallback).message;
 }
 
 function savedTokenAddresses(): string[] {
@@ -114,6 +111,26 @@ export function WalletPanel() {
   const [nftTo, setNftTo] = useState("");
   const [nftConfirmed, setNftConfirmed] = useState(false);
   const [sendConfirmed, setSendConfirmed] = useState(false);
+  const [swapAckUnverified, setSwapAckUnverified] = useState(false);
+  const [clock, setClock] = useState(0);
+  // Receipt-timeout lock: a submitted tx with unknown outcome blocks any
+  // resubmission until the user confirms they checked BaseScan.
+  const [unknownOutcome, setUnknownOutcome] = useState<{ hash: string | null; label: string } | null>(null);
+  const inFlight = useRef(false);
+  function beginTx(): boolean {
+    if (inFlight.current || unknownOutcome) return false;
+    inFlight.current = true;
+    return true;
+  }
+  function endTx() { inFlight.current = false; }
+  function noteTxError(cause: unknown, label: string, fallback: string) {
+    const classified = classifyTxError(cause, fallback);
+    if (classified.kind === "receipt-timeout") {
+      setUnknownOutcome({ hash: classified.txHash, label });
+      if (classified.txHash) setTxHash(classified.txHash);
+    }
+    setError(classified.message);
+  }
 
   // Wallet existence lives in localStorage, so it is read after mount:
   // reading it during render would mismatch the server-rendered page.
@@ -132,6 +149,13 @@ export function WalletPanel() {
     window.addEventListener("pluco-wallet-changed", sync);
     return () => window.removeEventListener("pluco-wallet-changed", sync);
   }, []);
+
+  useEffect(() => {
+    if (!quote) return;
+    const sync = window.setTimeout(() => setClock(Date.now()), 0);
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => { window.clearTimeout(sync); window.clearInterval(timer); };
+  }, [quote]);
 
   async function unlocked() {
     const stored = loadWallet();
@@ -236,12 +260,15 @@ export function WalletPanel() {
     saveTokenAddresses(next.map((row) => row.address));
   }
 
-  function validateSend(): boolean {
-    if (!ADDRESS_PATTERN.test(sendTo.trim())) {
-      setError("Enter a valid recipient address (0x followed by 40 hex characters).");
+  function validateSend(decimals = 18): boolean {
+    let recipient: string;
+    try {
+      recipient = checkedRecipient(sendTo);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Enter a valid recipient address.");
       return false;
     }
-    if (address && sendTo.trim().toLowerCase() === address.toLowerCase()) {
+    if (address && recipient.toLowerCase() === address.toLowerCase()) {
       setError("That recipient is this same legacy wallet. Enter the destination wallet instead.");
       return false;
     }
@@ -250,20 +277,25 @@ export function WalletPanel() {
       return false;
     }
     try {
-      if (parseUnits(sendAmount.trim(), 18) <= BigInt(0)) throw new Error("zero");
+      if (parseUnits(sendAmount.trim(), decimals) <= BigInt(0)) throw new Error("zero");
     } catch {
-      setError("Enter an amount greater than zero.");
+      setError("Enter an amount greater than zero (at most " + decimals + " decimal places for this asset).");
       return false;
     }
     return true;
   }
 
   async function send() {
-    if (!validateSend()) return;
-    if (eth !== "—" && Number(sendAmount) > Number(eth)) {
-      setError("Amount exceeds your ETH balance (" + eth + " ETH) before gas.");
-      return;
+    if (!validateSend(18)) return;
+    if (eth !== "—") {
+      try {
+        if (parseUnits(sendAmount.trim(), 18) > parseUnits(eth, 18)) {
+          setError("Amount exceeds your ETH balance (" + eth + " ETH) before gas.");
+          return;
+        }
+      } catch { /* balance re-checked onchain in sendEth */ }
     }
+    if (!beginTx()) { setError(unknownOutcome ? "A previous transaction outcome is unknown — check BaseScan and unlock below before sending again." : "A transaction is already in progress."); return; }
     setBusy(true);
     setError(null);
     setTxHash(null);
@@ -271,18 +303,29 @@ export function WalletPanel() {
       const wallet = await unlocked();
       const tx = await sendEth(wallet, sendTo.trim(), sendAmount.trim());
       setTxHash(tx.hash);
-      setStatus("ETH transfer submitted. It settles once Base confirms it.");
+      setStatus("ETH transfer confirmed on Base.");
       setSendAmount(""); setSendConfirmed(false);
-      if (address) setEth(formatEther(await readEthBalance(address)));
+      if (address) await refreshBalances(address).catch(() => undefined);
     } catch (cause) {
-      setError(friendlyError(cause, "The transfer did not go through. Nothing was sent if the wallet rejected it; check BaseScan before retrying."));
+      noteTxError(cause, "ETH transfer", "The transfer did not go through. Check BaseScan before retrying.");
     } finally {
+      endTx();
       setBusy(false);
     }
   }
 
   async function sendTokenAmount(token: Holding) {
-    if (!validateSend()) return;
+    if (!validateSend(token.decimals)) return;
+    try {
+      if (parseUnits(sendAmount.trim(), token.decimals) > token.raw) {
+        setError("Amount exceeds your " + token.symbol + " balance (" + token.formatted + " " + token.symbol + ").");
+        return;
+      }
+    } catch {
+      setError("Enter a valid amount for " + token.symbol + " (" + token.decimals + " decimals).");
+      return;
+    }
+    if (!beginTx()) { setError(unknownOutcome ? "A previous transaction outcome is unknown — check BaseScan and unlock below before sending again." : "A transaction is already in progress."); return; }
     setBusy(true);
     setError(null);
     setTxHash(null);
@@ -290,11 +333,13 @@ export function WalletPanel() {
       const wallet = await unlocked();
       const tx = await sendToken(wallet, token.address, sendTo.trim(), sendAmount.trim(), token.decimals);
       setTxHash(tx.hash);
-      setStatus(token.symbol + " transfer submitted. It settles once Base confirms it.");
+      setStatus(token.symbol + " transfer confirmed on Base.");
       setSendAmount(""); setSendConfirmed(false);
+      if (address) await refreshBalances(address).catch(() => undefined);
     } catch (cause) {
-      setError(friendlyError(cause, "The token transfer did not go through. Check BaseScan before retrying."));
+      noteTxError(cause, token.symbol + " transfer", "The token transfer did not go through. Check BaseScan before retrying.");
     } finally {
+      endTx();
       setBusy(false);
     }
   }
@@ -304,8 +349,16 @@ export function WalletPanel() {
       setError("Token trading is paused until connected-wallet approval, swap and receipt verification is complete.");
       return;
     }
-    if (!ADDRESS_PATTERN.test(swapTokenOut.trim())) {
-      setError("Enter the token contract you want to buy (0x followed by 40 hex characters).");
+    if (!ADDRESS_PATTERN.test(swapTokenOut.trim()) || swapTokenOut.trim().toLowerCase() === ZeroAddress) {
+      setError("Enter the token contract you want to buy (a non-zero 0x address).");
+      return;
+    }
+    if (swapTokenOut.trim().toLowerCase() === WETH_BASE.toLowerCase()) {
+      setError("That is WETH — swapping ETH for WETH is not a trade here.");
+      return;
+    }
+    if (!swapAckUnverified) {
+      setError("Acknowledge that a token entered by contract address is unverified before requesting a quote.");
       return;
     }
     let amountIn: bigint;
@@ -316,13 +369,21 @@ export function WalletPanel() {
       setError("Enter an ETH amount greater than zero.");
       return;
     }
+    if (eth !== "—") {
+      try {
+        if (amountIn > parseUnits(eth, 18)) {
+          setError("ETH amount exceeds your balance (" + eth + " ETH) before gas.");
+          return;
+        }
+      } catch { /* balance re-checked onchain at swap time */ }
+    }
     setBusy(true);
     setError(null);
     setQuote(null); setQuoteToken(null);
     try {
-      const best = await quoteBest(WETH_BASE, swapTokenOut.trim(), amountIn);
+      const best = await quoteBest(WETH_BASE, getAddress(swapTokenOut.trim()), amountIn);
       if (!best) {
-        setError("No pool for that pair on Base.");
+        setError("No Uniswap V3 pool for that pair on Base (the quoter answered; this is not an RPC failure).");
         return;
       }
       setQuote(best);
@@ -330,8 +391,9 @@ export function WalletPanel() {
         const meta = address ? await readToken(swapTokenOut.trim(), address) : null;
         setQuoteToken(meta ? { symbol: meta.symbol, decimals: meta.decimals } : null);
       } catch { setQuoteToken(null); }
-    } catch {
-      setError("Could not read a quote from Base. Try again in a moment.");
+    } catch (cause) {
+      // RPC failure is reported as such, never as "no pool".
+      setError(friendlyError(cause, "Could not read a quote from Base. Try again in a moment."));
     } finally {
       setBusy(false);
     }
@@ -346,6 +408,16 @@ export function WalletPanel() {
       setError("Get a quote first, then swap at that quoted rate.");
       return;
     }
+    if (clock > 0 && clock - quote.quotedAt > QUOTE_TTL_MS) {
+      setQuote(null); setQuoteToken(null);
+      setError("This quote has expired (valid 30 seconds). Get a fresh quote before swapping.");
+      return;
+    }
+    if (!swapAckUnverified) {
+      setError("Acknowledge the unverified-token risk before swapping.");
+      return;
+    }
+    if (!beginTx()) { setError(unknownOutcome ? "A previous transaction outcome is unknown — check BaseScan and unlock below before swapping again." : "A transaction is already in progress."); return; }
     setBusy(true);
     setError(null);
     setTxHash(null);
@@ -353,12 +425,14 @@ export function WalletPanel() {
       const wallet = await unlocked();
       const tx = await swap(wallet, quote);
       setTxHash(tx.hash);
-      setStatus("Swap submitted. It settles once Base confirms it.");
+      setStatus("Swap confirmed on Base.");
       setQuote(null); setQuoteToken(null);
       setSwapAmount("");
+      if (address) await refreshBalances(address).catch(() => undefined);
     } catch (cause) {
-      setError(friendlyError(cause, "The swap did not go through. Get a fresh quote before retrying."));
+      noteTxError(cause, "Swap", "The swap did not go through. Get a fresh quote before retrying.");
     } finally {
+      endTx();
       setBusy(false);
     }
   }
@@ -439,8 +513,10 @@ export function WalletPanel() {
       setError("Enter the token id to transfer (check the collection first, or type it).");
       return;
     }
-    if (!ADDRESS_PATTERN.test(nftTo.trim())) {
-      setError("Enter a valid recipient address (0x followed by 40 hex characters).");
+    try {
+      checkedRecipient(nftTo);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Enter a valid recipient address.");
       return;
     }
     if (address && nftTo.trim().toLowerCase() === address.toLowerCase()) {
@@ -451,6 +527,7 @@ export function WalletPanel() {
       setError("Confirm the transfer details before sending the NFT.");
       return;
     }
+    if (!beginTx()) { setError(unknownOutcome ? "A previous transaction outcome is unknown — check BaseScan and unlock below before sending again." : "A transaction is already in progress."); return; }
     setBusy(true);
     setError(null);
     setTxHash(null);
@@ -458,12 +535,13 @@ export function WalletPanel() {
       const wallet = await unlocked();
       const tx = await sendNft(wallet, nftCollection.trim(), nftTo.trim(), nftTokenId.trim());
       setTxHash(tx.hash);
-      setStatus("NFT transfer submitted. It settles once Base confirms it.");
+      setStatus("NFT transfer confirmed on Base.");
       setNftConfirmed(false);
       setNftHolding(null);
     } catch (cause) {
-      setError(friendlyError(cause, "The NFT transfer did not go through. Check BaseScan before retrying — the wallet may not own that token id, or it needs ETH for Base gas."));
+      noteTxError(cause, "NFT transfer", "The NFT transfer did not go through. Check BaseScan before retrying — the wallet may not own that token id, or it needs ETH for Base gas.");
     } finally {
+      endTx();
       setBusy(false);
     }
   }
@@ -584,18 +662,21 @@ export function WalletPanel() {
 
       <PortfolioChart points={history.length ? history : loadHistory()} />
 
-      <div className="flex items-center gap-4 border-b border-line text-[13px]" role="tablist" aria-label="Wallet sections">
+      {/* View switcher as toggle buttons (aria-pressed), not a tablist:
+          holdings spans several sibling sections, so there is no single
+          tabpanel to wire aria-controls to. Same pattern as collection
+          and profile section switchers. */}
+      <div className="flex items-center gap-4 border-b border-line text-[13px]" role="group" aria-label="Wallet sections">
         {([["holdings", "Holdings"], ["activity", "Activity"]] as const).map(([option, label]) => (
           <button
             key={option}
             type="button"
-            role="tab"
-            aria-selected={tab === option}
+            aria-pressed={tab === option}
             onClick={() => setTab(option)}
             className={
               tab === option
-                ? "-mb-px inline-flex min-h-11 items-center border-b-2 border-paper pb-2 text-paper"
-                : "inline-flex min-h-11 items-center pb-2 text-mute"
+                ? "focus-ring -mb-px inline-flex min-h-11 items-center border-b-2 border-paper pb-2 text-paper"
+                : "focus-ring inline-flex min-h-11 items-center pb-2 text-mute"
             }
           >
             {label}
@@ -833,7 +914,8 @@ export function WalletPanel() {
             {sendTo.trim() && sendAmount.trim() ? (
               <p role="status" className="mt-3 max-w-[420px] break-all rounded-lg border border-line bg-ink px-3 py-2 text-[12.5px] leading-6 text-body">
                 You are sending <strong className="text-paper">{sendAmount.trim()}</strong> (ETH or the token you pick below) to{" "}
-                <span className="font-mono text-paper">{sendTo.trim()}</span> on Base. This cannot be undone.
+                <span className="font-mono text-paper">{(() => { try { return getAddress(sendTo.trim()); } catch { return sendTo.trim(); } })()}</span> on Base. This cannot be undone.
+                {sendTo.trim().toLowerCase() === ZeroAddress ? <span className="block text-gold">Warning: that is the zero address — sending there burns the asset. This will be blocked.</span> : null}
                 {address && sendTo.trim().toLowerCase() === address.toLowerCase() ? <span className="block text-gold">Warning: that is this same legacy wallet.</span> : null}
               </p>
             ) : null}
@@ -842,7 +924,7 @@ export function WalletPanel() {
               I checked the amount, token and full recipient address.
             </label>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button type="submit" disabled={busy || !sendConfirmed} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
+              <button type="submit" disabled={busy || !sendConfirmed || Boolean(unknownOutcome)} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
                 {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Send size={13} aria-hidden="true" />} Send ETH
               </button>
               {tokens.map((token) => (
@@ -850,7 +932,7 @@ export function WalletPanel() {
                   key={token.address}
                   type="button"
                   onClick={() => void sendTokenAmount(token)}
-                  disabled={busy || !sendConfirmed}
+                  disabled={busy || !sendConfirmed || Boolean(unknownOutcome)}
                   className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50"
                 >
                   <Send size={13} aria-hidden="true" /> Send {token.symbol}
@@ -869,7 +951,7 @@ export function WalletPanel() {
                 Collection contract address
                 <input
                   value={nftCollection}
-                  onChange={(event) => { setNftCollection(event.target.value); setNftHolding(null); }}
+                  onChange={(event) => { setNftCollection(event.target.value); setNftHolding(null); setNftConfirmed(false); }}
                   placeholder="0x…"
                   spellCheck={false}
                   className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
@@ -898,7 +980,7 @@ export function WalletPanel() {
                 Token id
                 <input
                   value={nftTokenId}
-                  onChange={(event) => setNftTokenId(event.target.value)}
+                  onChange={(event) => { setNftTokenId(event.target.value); setNftConfirmed(false); }}
                   placeholder="e.g. 42"
                   inputMode="numeric"
                   spellCheck={false}
@@ -909,7 +991,7 @@ export function WalletPanel() {
                 Recipient address
                 <input
                   value={nftTo}
-                  onChange={(event) => setNftTo(event.target.value)}
+                  onChange={(event) => { setNftTo(event.target.value); setNftConfirmed(false); }}
                   placeholder="0x…"
                   spellCheck={false}
                   className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
@@ -927,7 +1009,7 @@ export function WalletPanel() {
             </div>
             <button
               type="button"
-              disabled={busy || !nftConfirmed}
+              disabled={busy || !nftConfirmed || Boolean(unknownOutcome)}
               onClick={() => void transferNft()}
               className="btn mt-3 inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50"
             >
@@ -964,7 +1046,7 @@ export function WalletPanel() {
                   Token to buy (contract address)
                   <input
                     value={swapTokenOut}
-                    onChange={(event) => { setSwapTokenOut(event.target.value); setQuote(null); setQuoteToken(null); }}
+                    onChange={(event) => { setSwapTokenOut(event.target.value); setQuote(null); setQuoteToken(null); setSwapAckUnverified(false); }}
                     placeholder="0x…"
                     spellCheck={false}
                     required
@@ -972,17 +1054,27 @@ export function WalletPanel() {
                   />
                 </label>
               </div>
+              <label className="mt-3 flex min-h-11 max-w-[460px] cursor-pointer items-start gap-2 py-2 text-[12.5px] leading-6 text-body">
+                <input type="checkbox" checked={swapAckUnverified} onChange={(event) => { setSwapAckUnverified(event.target.checked); setQuote(null); setQuoteToken(null); }} className="mt-1" />
+                I understand a token entered by contract address is unverified — names and symbols can be copied, and it may be unsafe or illiquid. I checked the full address
+                {swapTokenOut.trim() ? <span className="font-mono text-paper"> {swapTokenOut.trim()}</span> : null}.
+              </label>
               <div className="mt-3 flex flex-wrap items-center gap-3">
-                <button type="submit" disabled={busy} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
+                <button type="submit" disabled={busy || !swapAckUnverified} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
                   {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <ArrowLeftRight size={13} aria-hidden="true" />} Get quote
                 </button>
+                {quote ? (() => {
+                  const secondsLeft = Math.max(0, Math.ceil((QUOTE_TTL_MS - ((clock || quote.quotedAt) - quote.quotedAt)) / 1000));
+                  return (
+                    <span className="num max-w-[460px] break-all text-[12px] leading-6 text-body" role="status">
+                      {quoteToken ? formatUnits(quote.amountOut, quoteToken.decimals) + " " + quoteToken.symbol : quote.amountOut.toString() + " smallest units (decimals unread)"} expected out at fee {quote.fee / 10000}%.
+                      {" "}Minimum received at 0.5% slippage: <strong className="text-paper">{quoteToken ? formatUnits(quote.amountOutMin, quoteToken.decimals) + " " + quoteToken.symbol : quote.amountOutMin.toString() + " smallest units"}</strong>.
+                      {" "}{secondsLeft > 0 ? "Quote expires in " + secondsLeft + "s." : "Quote expired — get a fresh quote."}
+                    </span>
+                  );
+                })() : null}
                 {quote ? (
-                  <span className="num text-[12px] text-body">
-                    {quoteToken ? formatUnits(quote.amountOut, quoteToken.decimals) + " " + quoteToken.symbol : quote.amountOut.toString() + " smallest units (decimals unread)"} out at fee {quote.fee / 10000}%
-                  </span>
-                ) : null}
-                {quote ? (
-                  <button type="button" onClick={() => void doSwap()} disabled={busy} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
+                  <button type="button" onClick={() => void doSwap()} disabled={busy || Boolean(unknownOutcome) || (clock > 0 && clock - quote.quotedAt > QUOTE_TTL_MS)} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
                     <ArrowLeftRight size={13} aria-hidden="true" /> Swap
                   </button>
                 ) : null}
@@ -992,6 +1084,13 @@ export function WalletPanel() {
         </section>
       ) : null}
 
+      {unknownOutcome ? (
+        <p role="alert" className="sticky bottom-4 z-30 break-all rounded-2xl border border-line bg-surface/95 px-4 py-3 text-[12.5px] leading-6 text-gold shadow-lg backdrop-blur">
+          {unknownOutcome.label} submitted, outcome unknown — check BaseScan before retrying. Sending, swapping and NFT transfer stay locked until you confirm you checked.
+          {unknownOutcome.hash ? <a href={"https://basescan.org/tx/" + unknownOutcome.hash} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 underline underline-offset-4">View transaction <ExternalLink size={12} aria-hidden="true" /></a> : null}
+          <button type="button" onClick={() => setUnknownOutcome(null)} className="ml-3 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button>
+        </p>
+      ) : null}
       {status && tab !== "activity" ? (
         <p role="status" className="sticky bottom-4 z-30 break-all rounded-2xl border border-line bg-surface/95 px-4 py-3 text-[12.5px] text-body shadow-lg backdrop-blur">
           {status}

@@ -65,7 +65,7 @@ test("aggregateLifetime sums sales/fees/royalties and per-collection volume", ()
 test("parseIndexCache rejects garbage and coverage math is honest", () => {
   assert.deepEqual(parseIndexCache("not json"), emptyIndex());
   assert.deepEqual(parseIndexCache(null), emptyIndex());
-  const cache = { ...emptyIndex(), scannedFrom: 501, scannedTo: 1000, deploymentBlock: 0 };
+  const cache = { ...emptyIndex(), scannedFrom: 501, scannedTo: 1000, deploymentBlock: 0, updatedAt: Date.now() };
   assert.equal(isComplete(cache), false);
   assert.ok(Math.abs(coveragePercent(cache) - (500 / 1001) * 100) < 0.01);
   assert.equal(isComplete({ ...cache, scannedFrom: 0 }), true);

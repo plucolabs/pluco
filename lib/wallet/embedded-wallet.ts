@@ -9,9 +9,18 @@
 import { HDNodeWallet, Wallet, Mnemonic, getAddress } from "ethers";
 
 const STORAGE_KEY = "pluco.wallet.v1";
-const PBKDF2_ITERATIONS = 210_000;
+/** Current PBKDF2 work factor for new/re-wrapped wallets (OWASP 2023+). */
+export const PBKDF2_ITERATIONS = 600_000;
+/** Work factor legacy stored wallets (no version/iterations) were made with. */
+export const LEGACY_PBKDF2_ITERATIONS = 210_000;
+/** Minimum passphrase length for newly created/restored device wallets. */
+export const MIN_PASSPHRASE_LENGTH = 12;
 
 export type StoredWallet = {
+  /** 2 = PBKDF2 600k (kdfIterations recorded). Absent = legacy 210k. */
+  version?: 2;
+  /** PBKDF2 iterations used for this ciphertext. Absent = legacy 210k. */
+  kdfIterations?: number;
   address: string;
   /** base64 salt for PBKDF2 */
   salt: string;
@@ -45,10 +54,20 @@ function bytes(value: Uint8Array): ArrayBuffer {
   return copy;
 }
 
-async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+/** Iterations a stored wallet was encrypted with; legacy records default. */
+export function storedKdfIterations(stored: Pick<StoredWallet, "kdfIterations">): number {
+  const n = stored.kdfIterations;
+  // Bound the recorded value so a tampered record cannot force a
+  // trivially weak or effectively endless derivation.
+  return typeof n === "number" && Number.isInteger(n) && n >= 100_000 && n <= 2_000_000
+    ? n
+    : LEGACY_PBKDF2_ITERATIONS;
+}
+
+async function deriveKey(passphrase: string, salt: Uint8Array, iterations: number): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey("raw", bytes(new TextEncoder().encode(passphrase)), "PBKDF2", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt: bytes(salt), iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
+    { name: "PBKDF2", salt: bytes(salt), iterations, hash: "SHA-256" },
     material,
     { name: "AES-GCM", length: 256 },
     false,
@@ -77,12 +96,24 @@ export function addressForMnemonic(phrase: string): string {
   return HDNodeWallet.fromPhrase(phrase.trim()).address;
 }
 
-export async function encryptWallet(mnemonic: string, passphrase: string): Promise<StoredWallet> {
+export async function encryptWallet(
+  mnemonic: string,
+  passphrase: string,
+  options: { allowLegacyPassphrase?: boolean } = {}
+): Promise<StoredWallet> {
+  // New wallets need a longer passphrase. The one exception is re-wrapping
+  // an existing legacy wallet on unlock, which must keep working with the
+  // passphrase the user already has (see decryptWallet).
+  if (!options.allowLegacyPassphrase && passphrase.length < MIN_PASSPHRASE_LENGTH) {
+    throw new Error(`Use a passphrase of at least ${MIN_PASSPHRASE_LENGTH} characters.`);
+  }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveKey(passphrase, salt);
+  const key = await deriveKey(passphrase, salt, PBKDF2_ITERATIONS);
   const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: bytes(iv) }, key, bytes(new TextEncoder().encode(mnemonic)));
   return {
+    version: 2,
+    kdfIterations: PBKDF2_ITERATIONS,
     address: getAddress(addressForMnemonic(mnemonic)),
     salt: toBase64(salt),
     iv: toBase64(iv),
@@ -91,9 +122,25 @@ export async function encryptWallet(mnemonic: string, passphrase: string): Promi
 }
 
 export async function decryptWallet(stored: StoredWallet, passphrase: string): Promise<string> {
-  const key = await deriveKey(passphrase, fromBase64(stored.salt));
+  const iterations = storedKdfIterations(stored);
+  const key = await deriveKey(passphrase, fromBase64(stored.salt), iterations);
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(fromBase64(stored.iv)) }, key, bytes(fromBase64(stored.ciphertext)));
-  return new TextDecoder().decode(plain);
+  const mnemonic = new TextDecoder().decode(plain);
+  // Transparent upgrade: a legacy (210k) wallet that unlocks successfully
+  // is re-wrapped at 600k with fresh salt/IV, same passphrase, when it is
+  // the wallet currently stored on this device. Best-effort — a storage
+  // failure never blocks unlocking.
+  if (iterations < PBKDF2_ITERATIONS && typeof window !== "undefined") {
+    try {
+      const current = loadWallet();
+      if (current && current.ciphertext === stored.ciphertext && current.address === stored.address) {
+        saveWallet(await encryptWallet(mnemonic, passphrase, { allowLegacyPassphrase: true }));
+      }
+    } catch {
+      // Keep the legacy record; it will retry on the next unlock.
+    }
+  }
+  return mnemonic;
 }
 
 /** Tell the rest of the app the device wallet changed (created, restored, removed). */
@@ -130,7 +177,10 @@ export function loadWallet(): StoredWallet | null {
       typeof parsed.address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(parsed.address) ||
       typeof parsed.salt !== "string" || !parsed.salt ||
       typeof parsed.iv !== "string" || !parsed.iv ||
-      typeof parsed.ciphertext !== "string" || !parsed.ciphertext
+      typeof parsed.ciphertext !== "string" || !parsed.ciphertext ||
+      (parsed.version !== undefined && parsed.version !== 2) ||
+      (parsed.kdfIterations !== undefined &&
+        (typeof parsed.kdfIterations !== "number" || !Number.isInteger(parsed.kdfIterations)))
     ) return null;
     return parsed as StoredWallet;
   } catch {

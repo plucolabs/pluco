@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Interface, type InterfaceAbi } from "ethers";
 import Link from "next/link";
 import { ExternalLink, Loader2, Plus, RefreshCw, Sparkles, TriangleAlert } from "lucide-react";
@@ -14,6 +14,13 @@ import { verifyPublicTokenMetadata } from "@/lib/metadata-validation";
 import { verifyMintReceipt } from "@/lib/mint-receipt";
 import { Contract } from "ethers";
 import { getBaseProvider } from "@/lib/rpc";
+import { formatEthExact } from "@/lib/market/format";
+import { classifyTxError } from "@/lib/tx-errors";
+
+const FEE_INTERFACE = new Interface([
+  "function feeBps() view returns (uint96)",
+  "function treasury() view returns (address)",
+]);
 
 const READS = ["totalMinted", "maxSupply", "saleOpen", "mintPrice", "owner", "name", "maxPerWallet"] as const;
 const PENDING_MINT_KEY = "pluco:pending-mint:v1";
@@ -94,6 +101,8 @@ export default function MintPage() {
   const [selectedContract, setSelectedContract] = useState("");
   const [uri, setUri] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [unknownRegistryAck, setUnknownRegistryAck] = useState("");
   const [status, setStatus] = useState("");
   const [txHash, setTxHash] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -128,7 +137,7 @@ export default function MintPage() {
   const readContext = useMemo(() => ({ provider, contract, onBase, account }), [provider, contract, onBase, account]);
   const [snapshot, setSnapshot] = useState<{
     context: typeof readContext;
-    data: { minted: number; supply: number; open: boolean; priceWei: bigint; owner: string; name: string; maxPerWallet: number | null; mintedByYou: number | null } | null;
+    data: { minted: number; supply: number; open: boolean; priceWei: bigint; owner: string; name: string; maxPerWallet: number | null; mintedByYou: number | null; feeBps: number | null; treasury: string | null } | null;
     error: string | null;
   } | null>(null);
   const current = snapshot?.context === readContext ? snapshot : null;
@@ -310,6 +319,10 @@ export default function MintPage() {
                 .then((value) => Number(BigInt(value as string)))
                 .catch(() => null)
             : null;
+          const [feeBps, treasury] = await Promise.all([
+            call(FEE_INTERFACE.encodeFunctionData("feeBps")).then((v) => Number(BigInt(v as string))).catch(() => null),
+            call(FEE_INTERFACE.encodeFunctionData("treasury")).then((v) => "0x" + String(v).slice(-40)).catch(() => null),
+          ]);
           const data = {
             minted: Number(BigInt(results[0] as string)),
             supply: Number(BigInt(results[1] as string)),
@@ -319,6 +332,8 @@ export default function MintPage() {
             name: collectionName,
             maxPerWallet: results[6] === null ? null : Number(BigInt(results[6] as string)),
             mintedByYou,
+            feeBps,
+            treasury,
           };
           if (active) setSnapshot({ context: readContext, data, error: null });
         } catch {
@@ -342,7 +357,42 @@ export default function MintPage() {
     pendingForUri && account && pendingForUri.account.toLowerCase() === account.toLowerCase()
   );
 
+  /** Chain + account must still be exactly what the UI showed, checked
+   *  immediately before sending (wallets can switch mid-flow). */
+  async function assertChainAndAccount(expectedChain: number) {
+    if (!provider || !account) throw new Error("Connect a wallet before minting.");
+    const [chainHex, accounts] = await Promise.all([
+      provider.request({ method: "eth_chainId" }) as Promise<string>,
+      provider.request({ method: "eth_accounts" }) as Promise<string[]>,
+    ]);
+    if (parseInt(chainHex, 16) !== expectedChain) {
+      throw new Error("Your wallet is not on Base mainnet (chain 8453). Nothing was sent.");
+    }
+    if (!Array.isArray(accounts) || !accounts.some((a) => a.toLowerCase() === account.toLowerCase())) {
+      throw new Error("The wallet account changed. Reconnect the account shown above — nothing was sent.");
+    }
+  }
+
+  /** Poll for a receipt; polling errors mean submitted-but-unknown,
+   *  never "mint failed". Returns null on timeout/error exhaustion. */
+  async function pollReceipt(hash: string) {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      try {
+        const receipt = (await provider!.request({
+          method: "eth_getTransactionReceipt",
+          params: [hash],
+        })) as { status?: string; logs?: Array<{ address?: string; topics?: string[]; data?: string }> } | null;
+        if (receipt) return receipt;
+      } catch {
+        // Keep polling: the transaction was submitted, its state is unknown.
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 2500));
+    }
+    return null;
+  }
+
   async function mint() {
+    if (busyRef.current) return;
     if (!provider || !account) { setStatus("Connect a wallet before minting."); return; }
     if (!contract || !config) { setStatus("No collection is configured yet. Launch one first."); return; }
     if (!contractInterface) { setStatus(artifactError || "The collection contract is still loading."); return; }
@@ -355,6 +405,10 @@ export default function MintPage() {
     if (soldOut) { setStatus("This collection is sold out — paid minting is disabled."); return; }
     if (registryBlocksMint) {
       setStatus("This collection is not active in the PLUCO registry, so PLUCO will not take a paid mint for it. The collection owner can register or relist it in Creator Studio.");
+      return;
+    }
+    if (registryForContract?.state === "unknown" && unknownRegistryAck !== contract.toLowerCase()) {
+      setStatus("Registry status for " + contract + " could not be read, so it is unknown — not assumed active. Tick the acknowledgement below only if you accept minting without registry confirmation.");
       return;
     }
     const duplicate = pendingMints.find((row) => row.uri === target && row.contract.toLowerCase() === contract.toLowerCase());
@@ -370,6 +424,7 @@ export default function MintPage() {
       setStatus("You own this collection: a paid mint charges your own wallet the mint price plus gas. Use the creator reserve mint below instead, or tick the confirmation to pay anyway.");
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setStatus("Checking public metadata and artwork…");
     try {
@@ -387,8 +442,22 @@ export default function MintPage() {
         setStatus("The mint price changed. Review the updated price before trying again.");
         return;
       }
+      // Fresh fee-split read: if the split changed since it was shown,
+      // stop and let the buyer review the new disclosure.
+      const [freshFee, freshTreasury] = await Promise.all([
+        provider.request({ method: "eth_call", params: [{ to: contract, data: FEE_INTERFACE.encodeFunctionData("feeBps") }, "latest"] })
+          .then((v) => Number(BigInt(v as string))).catch(() => null),
+        provider.request({ method: "eth_call", params: [{ to: contract, data: FEE_INTERFACE.encodeFunctionData("treasury") }, "latest"] })
+          .then((v) => "0x" + String(v).slice(-40)).catch(() => null),
+      ]);
+      if (freshFee !== (current?.data?.feeBps ?? null) || (freshTreasury ?? "").toLowerCase() !== (current?.data?.treasury ?? "").toLowerCase()) {
+        setRefresh((value) => value + 1);
+        setStatus("The mint fee split changed since it was shown. Review the updated fee disclosure below before trying again — nothing was sent.");
+        return;
+      }
       const transaction = { from: account, to: contract, data: contractInterface.encodeFunctionData("mint", [target]), value: "0x" + currentPrice.toString(16) };
       await provider.request({ method: "eth_call", params: [transaction, "latest"] });
+      await assertChainAndAccount(config.chainId);
       const hash = (await provider.request({
         method: "eth_sendTransaction",
         params: [transaction],
@@ -397,17 +466,9 @@ export default function MintPage() {
       const pendingRecord: PendingMint = { hash, contract, uri: target, account, kind: "mint", createdAt: Date.now() };
       upsertPendingMint(pendingRecord);
       setStatus("Transaction submitted. Waiting for confirmation…");
-      let receipt: { status?: string; logs?: Array<{ address?: string; topics?: string[]; data?: string }> } | null = null;
-      for (let attempt = 0; attempt < 40; attempt++) {
-        receipt = (await provider.request({
-          method: "eth_getTransactionReceipt",
-          params: [hash],
-        })) as { status?: string } | null;
-        if (receipt) break;
-        await new Promise((resolve) => window.setTimeout(resolve, 2500));
-      }
+      const receipt = await pollReceipt(hash);
       if (!receipt) {
-        setStatus("Transaction is still pending or receipt timed out. It is saved on this device and this metadata URI is blocked from a duplicate mint until the transaction confirms or fails. Verify it on BaseScan.");
+        setStatus("Transaction submitted but its state is unknown (still pending, or receipt polling failed). It is saved on this device and this metadata URI is blocked from a duplicate mint until the transaction confirms or fails. Verify " + hash + " on BaseScan before retrying.");
         return;
       }
       let tokenId: string;
@@ -432,14 +493,15 @@ export default function MintPage() {
       setStatus("Mint confirmed on Base. Token #" + tokenId + " is owned by your connected wallet and its on-chain metadata URI matches the uploaded artwork.");
       setRefresh((value) => value + 1);
     } catch (e) {
-      const code = (e as { code?: number }).code;
-      setStatus(code === 4001 ? "Request rejected in the wallet." : e instanceof Error ? e.message : "Mint failed.");
+      setStatus(classifyTxError(e).kind === "rejected" ? "Request rejected in the wallet. Nothing was sent." : e instanceof Error ? e.message : "Mint failed.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   async function reserveMint() {
+    if (busyRef.current) return;
     if (!provider || !account) { setStatus("Connect the collection owner wallet before creating a piece."); return; }
     if (!contract || !contractInterface) { setStatus(artifactError || "The collection contract is still loading."); return; }
     if (!uri.trim()) { setStatus("Add the metadata URI for this piece first."); return; }
@@ -452,6 +514,7 @@ export default function MintPage() {
         : "Warning: another wallet (" + short(duplicate.account) + ") has a pending mint of this exact metadata URI. Creating it here too could duplicate the piece.");
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setStatus("Checking public metadata and artwork…");
     try {
@@ -460,19 +523,15 @@ export default function MintPage() {
       await switchChain(config?.chainId ?? 8453);
       const transaction = { from: account, to: contract, data: contractInterface.encodeFunctionData("ownerMint", [account, uri.trim()]) };
       await provider.request({ method: "eth_call", params: [transaction, "latest"] });
+      await assertChainAndAccount(config?.chainId ?? 8453);
       const hash = String(await provider.request({ method: "eth_sendTransaction", params: [transaction] }));
       setTxHash(hash);
       const pendingRecord: PendingMint = { hash, contract, uri: uri.trim(), account, kind: "reserve", createdAt: Date.now() };
       upsertPendingMint(pendingRecord);
       setStatus("Creator mint submitted. Waiting for confirmation…");
-      let receipt: { status?: string } | null = null;
-      for (let attempt = 0; attempt < 40; attempt++) {
-        receipt = await provider.request({ method: "eth_getTransactionReceipt", params: [hash] }) as { status?: string; logs?: Array<{ address?: string; topics?: string[]; data?: string }> } | null;
-        if (receipt) break;
-        await new Promise((resolve) => window.setTimeout(resolve, 2500));
-      }
+      const receipt = await pollReceipt(hash);
       if (!receipt) {
-        setStatus("Creator mint is still pending or the receipt timed out. It is saved on this device and this metadata URI is blocked from a duplicate mint until it confirms or fails. Verify it on BaseScan.");
+        setStatus("Creator mint submitted but its state is unknown (still pending, or receipt polling failed). It is saved on this device and this metadata URI is blocked from a duplicate mint until it confirms or fails. Verify " + hash + " on BaseScan before retrying.");
         return;
       }
       let tokenId: string;
@@ -495,9 +554,9 @@ export default function MintPage() {
       setStatus("Piece #" + tokenId + " created and verified on Base. Its owner and on-chain metadata URI match this wallet and artwork. The creator reserve mint does not charge the public mint price; network gas still applies.");
       setRefresh((value) => value + 1);
     } catch (e) {
-      const code = (e as { code?: number }).code;
-      setStatus(code === 4001 ? "Request rejected in the wallet." : e instanceof Error ? e.message : "Creator mint failed.");
+      setStatus(classifyTxError(e).kind === "rejected" ? "Request rejected in the wallet. Nothing was sent." : e instanceof Error ? e.message : "Creator mint failed.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -539,7 +598,7 @@ export default function MintPage() {
             <div className="mt-6 grid grid-cols-2 gap-4 text-sm">
               <div>
                 <p className="text-body">Collection</p>
-                <p className="mt-1 truncate text-[15px] font-semibold">{current?.data?.name || registryForContract?.name || (contract ? short(contract) : "—")}</p>
+                <p className="mt-1 break-words text-[15px] font-semibold">{current?.data?.name || registryForContract?.name || (contract ? short(contract) : "—")}</p>
                 <p className="mt-1 text-xs text-faint">
                   Owner {current?.data?.owner ? short(current.data.owner) : "—"}
                   {registryForContract?.artist ? " · registered by " + short(registryForContract.artist) : ""}
@@ -633,7 +692,7 @@ export default function MintPage() {
             {pendingMints.map((record) => (
               <p key={pendingMintKey(record)} role="alert" className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
                 A mint transaction is still pending ({record.hash.slice(0, 10)}…) for metadata URI {record.uri}
-                {account && record.account.toLowerCase() !== account.toLowerCase() ? " from another wallet (" + short(record.account) + ")" : ""}.
+                {account && record.account.toLowerCase() !== account.toLowerCase() ? <> from another wallet (<span className="break-all font-mono">{record.account}</span>)</> : ""}.
                 Minting the same URI again is blocked until it confirms and verifies, or fails, so you cannot create a duplicate by accident.
                 {net ? <> <a className="link-underline text-body" href={net.explorer + "/tx/" + record.hash} target="_blank" rel="noreferrer">View transaction</a></> : null}
               </p>
@@ -679,7 +738,21 @@ export default function MintPage() {
                       : "This collection is not registered in the PLUCO registry, so paid minting through PLUCO is disabled until its owner registers it in Creator Studio."}
                   </p>
                 ) : registryForContract?.state === "unknown" ? (
-                  <p role="status" className="mb-4 text-[12px] leading-5 text-faint">Registry status could not be read from Base; it is unknown, not assumed active.</p>
+                  <label className="mb-4 flex items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                    <input type="checkbox" disabled={busy} className="mt-1"
+                      checked={unknownRegistryAck === contract.toLowerCase()}
+                      onChange={(event) => setUnknownRegistryAck(event.target.checked ? contract.toLowerCase() : "")} />
+                    <span>Registry status for <span className="break-all font-mono">{contract}</span> could not be read from Base; it is unknown, not assumed active. I accept minting without registry confirmation.</span>
+                  </label>
+                ) : null}
+                {priceLoaded ? (
+                  <p className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-body">
+                    {current?.data?.feeBps !== null && current?.data?.feeBps !== undefined && current?.data?.treasury ? (
+                      <>Mint fee split: you pay exactly {formatEthExact(priceWei)} ETH plus gas. {(current.data.feeBps / 100)}% ({formatEthExact((priceWei * BigInt(current.data.feeBps)) / BigInt(10_000))} ETH) goes to the treasury <span className="break-all font-mono">{current.data.treasury}</span>; the remaining {formatEthExact(priceWei - (priceWei * BigInt(current.data.feeBps)) / BigInt(10_000))} ETH stays in the collection contract for its owner.</>
+                    ) : (
+                      <>You pay exactly {formatEthExact(priceWei)} ETH plus gas. The collection&apos;s mint fee split could not be read from Base, so no split is assumed — check the contract before minting.</>
+                    )}
+                  </p>
                 ) : null}
                 <ArtworkUploader disabled={busy} externalUrl={isAddress(contract) ? collectionPageUrl(contract) : undefined} onUploaded={(next) => setUri(next ?? "")} />
                 <label className="mt-5 block">
@@ -706,7 +779,7 @@ export default function MintPage() {
                 <button
                   type="button"
                   onClick={() => void mint()}
-                  disabled={busy || !priceLoaded || open === false || !uri.trim() || soldOut || registryBlocksMint || pendingBlocksUri || (isCollectionOwner && !ownerPaidConfirmed)}
+                  disabled={busy || !priceLoaded || open === false || !uri.trim() || soldOut || registryBlocksMint || (registryForContract?.state === "unknown" && unknownRegistryAck !== contract.toLowerCase()) || pendingBlocksUri || (isCollectionOwner && !ownerPaidConfirmed)}
                   className="focus-ring mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink disabled:opacity-50"
                 >
                   {busy || !priceLoaded
@@ -723,7 +796,7 @@ export default function MintPage() {
                           : open === false
                             ? "Sale not open yet"
                             : priceLoaded
-                              ? "Mint for " + formatEth(priceWei) + " ETH"
+                              ? "Mint for " + formatEthExact(priceWei) + " ETH"
                               : "Loading mint price…"}
                 </button>
                 {!uri.trim() && open !== false && !soldOut ? (
@@ -747,7 +820,7 @@ export default function MintPage() {
             )}
 
             <p className="mt-4 text-xs leading-5 text-faint">
-              Connected wallet: {account ? short(account) : "none"}.
+              Connected wallet: {account ? <span className="break-all font-mono">{account}</span> : "none"}.
             </p>
             {artifactError ? (
               <div className="mt-3">

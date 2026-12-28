@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { asset } from "./asset.ts";
+import { parsePublicHttpsUrl } from "./market/uri.ts";
 
 /** Canonical origin (matches the root layout's metadataBase). */
 export const SITE_ORIGIN = "https://pluco.vectolith.workers.dev";
@@ -28,8 +29,51 @@ export function socialImage(
   artworkUrl: string | null | undefined,
   alt: string
 ): { url: string; alt: string } | typeof OG_IMAGE {
-  const url = artworkUrl?.trim();
-  return url && url.startsWith("https://") ? { url, alt } : OG_IMAGE;
+  const parsed = parsePublicHttpsUrl(artworkUrl);
+  return parsed ? { url: parsed.toString(), alt } : OG_IMAGE;
+}
+
+
+/** decodeURIComponent that never throws on malformed %-escapes. */
+export function safeDecodeSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * Canonical collection address for URLs/metadata: lowercase, valid,
+ * non-zero — or null when the segment is not an address at all (the
+ * route then 404s instead of indexing a junk URL).
+ */
+export function canonicalCollectionAddress(value: string): string | null {
+  const decoded = safeDecodeSegment(value).trim();
+  if (!/^0x[a-fA-F0-9]{40}$/.test(decoded)) return null;
+  const lower = decoded.toLowerCase();
+  return lower === "0x0000000000000000000000000000000000000000" ? null : lower;
+}
+
+/**
+ * Canonical item id "0x…:tokenId": address lowercased, token id with
+ * leading zeros stripped and inside uint256 — or null when malformed.
+ */
+export function canonicalItemId(value: string): string | null {
+  const decoded = safeDecodeSegment(value).trim();
+  const match = /^(0x[a-fA-F0-9]{40}):(\d+)$/.exec(decoded);
+  if (!match) return null;
+  const address = canonicalCollectionAddress(match[1]);
+  if (!address) return null;
+  const tokenId = BigInt(match[2]);
+  if (tokenId >= (BigInt(1) << BigInt(256))) return null;
+  return address + ":" + tokenId.toString();
+}
+
+/** Cap creator-controlled text used in titles/descriptions/JSON-LD. */
+export function truncateMetadataText(value: string, maxChars: number): string {
+  const text = value.trim();
+  return text.length <= maxChars ? text : text.slice(0, Math.max(0, maxChars - 1)).trimEnd() + "…";
 }
 
 /**

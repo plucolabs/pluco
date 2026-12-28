@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { BrowserProvider, Contract, Interface, formatEther } from "ethers";
@@ -21,6 +21,7 @@ import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { basescanAddress, readMarketFee } from "@/lib/onchain";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
 import { v1SaleBreakdown } from "@/lib/market/sale-math";
+import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace } from "@/lib/tx-errors";
 import { ACTIVITY_WINDOW_LABEL, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { ListingManager } from "@/components/market/listing-manager";
@@ -69,6 +70,8 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   const [transactionHash, setTransactionHash] = useState("");
   const [purchaseComplete, setPurchaseComplete] = useState(false);
   const [copied, setCopied] = useState(false);
+  const buyInFlight = useRef(false);
+  const [buyUnknown, setBuyUnknown] = useState<string | null>(null);
   const [shared, setShared] = useState(false);
 
       const catalogItem = useMemo(() => catalog?.items.find((row) => row.id.toLowerCase() === id.toLowerCase()) ?? null, [catalog, id]);
@@ -141,12 +144,23 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
           .then((bps: bigint) => Number(bps))
           .catch(() => null)
       : readMarketFee().then((percent) => (percent === null ? null : Math.round(percent * 100))).catch(() => null);
-    const royaltyPromise = new Contract(
+    // EIP-2981 royalty is only read when the collection advertises the
+    // interface (0x2a55205a). Not supported = no royalty; interface check
+    // itself failing = unknown (null), never assumed zero.
+    const nftRead = new Contract(
       collectionKeyForBreakdown,
-      ["function royaltyInfo(uint256 tokenId, uint256 salePrice) view returns (address receiver, uint256 amount)"],
+      [
+        "function supportsInterface(bytes4 interfaceId) view returns (bool)",
+        "function royaltyInfo(uint256 tokenId, uint256 salePrice) view returns (address receiver, uint256 amount)",
+      ],
       provider
-    ).royaltyInfo(tokenIdForBreakdown, BigInt(priceWeiForBreakdown))
-      .then((row: [string, bigint]) => (row[0] === "0x0000000000000000000000000000000000000000" ? "0" : BigInt(row[1]).toString()))
+    );
+    const royaltyPromise = nftRead.supportsInterface("0x2a55205a")
+      .then(async (supported: boolean) => {
+        if (!supported) return "0";
+        const row = await nftRead.royaltyInfo(tokenIdForBreakdown, BigInt(priceWeiForBreakdown)) as [string, bigint];
+        return row[0] === "0x0000000000000000000000000000000000000000" ? "0" : BigInt(row[1]).toString();
+      })
       .catch(() => null);
     void Promise.all([feePromise, royaltyPromise]).then(([feeBps, royaltyWei]) => {
       if (live) setBreakdown({ forId: itemId, feeBps, royaltyWei });
@@ -162,6 +176,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
     setNotice("");
     setTransactionHash("");
     setPurchaseComplete(false);
+    setBuyUnknown(null);
   }
 
   const isOwnListing = Boolean(item?.seller && account && item.seller.toLowerCase() === account.toLowerCase());
@@ -172,10 +187,14 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   );
 
   async function buy() {
+    if (buyInFlight.current) return;
+    if (buyUnknown !== null) { setNotice("A previous purchase was submitted, outcome unknown — check BaseScan and unlock below before buying again."); return; }
     if (!item || item.listingId === null || item.priceWei === null) return;
     if (isOwnListing) { setNotice("You listed this item, so you cannot buy it from yourself."); return; }
     if (saleWouldRevert) { setNotice("This listing cannot settle: the royalty exceeds the price minus the marketplace fee, so a purchase would revert onchain."); return; }
     if (!provider || !account) { setNotice("Connect a wallet to buy this piece."); return; }
+    buyInFlight.current = true;
+    let sentHash = "";
     setBusy(true);
     setNotice("");
     setTransactionHash("");
@@ -183,12 +202,19 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       const config = await loadChainConfig();
       const settlementMarketplace = item.listingMarketplace || config.marketplace;
       if (!settlementMarketplace || config.chainId !== BASE_MAINNET) throw new Error("Marketplace configuration is not valid for Base.");
+      // Settlement must be the configured marketplace (or legacy predecessor),
+      // never an arbitrary contract a catalog row points at.
+      if (!isAllowedMarketplace(settlementMarketplace, config)) {
+        throw new Error("This listing's settlement contract (" + settlementMarketplace + ") is not the configured PLUCO marketplace. Purchase aborted — nothing was sent.");
+      }
       await switchChain(BASE_MAINNET);
       const wallet = new BrowserProvider(provider as never);
       const signer = await wallet.getSigner();
-      if ((await signer.getAddress()).toLowerCase() !== account.toLowerCase()) {
-        throw new Error("The wallet account changed. Reconnect and try again.");
-      }
+      const assertNow = async () => {
+        const [network, address] = await Promise.all([wallet.getNetwork(), signer.getAddress()]);
+        assertBaseAndAccount(network.chainId, address, account);
+      };
+      await assertNow();
       // Re-read the listing fresh: never send against a stale catalog row.
       const marketRead = new Contract(settlementMarketplace, [
         "function listings(uint256 listingId) view returns (address seller, address collection, uint256 tokenId, uint256 price, bool active)",
@@ -223,7 +249,9 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         value: "0x" + BigInt(item.priceWei).toString(16),
       };
       await provider.request({ method: "eth_call", params: [tx, "latest"] });
+      await assertNow(); // chain + account immediately before signing
       const sent = await signer.sendTransaction(tx);
+      sentHash = sent.hash;
       setTransactionHash(sent.hash);
       setNotice("Transaction submitted.");
       const receipt = await waitForReceipt(sent, "Purchase");
@@ -235,9 +263,14 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       reload();
       setActivityNonce((value) => value + 1);
     } catch (err) {
-      const code = (err as { code?: number }).code;
-      setNotice(code === 4001 ? "Transaction cancelled in wallet." : err instanceof Error ? err.message : "Transaction failed.");
+      const classified = classifyTxError(err, "Transaction failed. Check BaseScan before retrying.");
+      if (classified.kind === "receipt-timeout") {
+        setBuyUnknown(classified.txHash ?? sentHash);
+        if (classified.txHash) setTransactionHash(classified.txHash);
+      }
+      setNotice(classified.message);
     } finally {
+      buyInFlight.current = false;
       setBusy(false);
     }
   }
@@ -354,7 +387,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
 
               <div className="mt-5 rounded-2xl border border-line bg-surface p-5">
                 <p className="flex items-center gap-1.5 text-[11px] text-faint"><Tag size={14} aria-hidden="true" />Current price</p>
-                <p className="num mt-1 text-[30px] font-semibold text-paper">{item.priceEth === null ? "Not listed" : formatEth(item.priceEth) + " ETH"}{usdLabel ? <span className="ml-2 align-middle text-[15px] font-normal text-mute" title="Approximate USD value at the current ETH price (CoinGecko)">≈ {usdLabel}</span> : null}</p>
+                <p className="num mt-1 break-all text-[30px] font-semibold text-paper">{item.priceWei === null ? (item.priceEth === null ? "Not listed" : formatEth(item.priceEth) + " ETH") : formatEther(BigInt(item.priceWei)) + " ETH"}{usdLabel ? <span className="ml-2 align-middle text-[15px] font-normal text-mute" title="Approximate USD value at the current ETH price (CoinGecko)">≈ {usdLabel}</span> : null}</p>
             {item.seller ? <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-faint"><Wallet size={14} aria-hidden="true" />seller {shortAddress(item.seller)}{isOwnListing ? <span className="font-sans text-mute">(you)</span> : null}</p> : null}
             {item.priceWei ? (() => {
               const priceWei = BigInt(item.priceWei);
@@ -370,7 +403,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
               const royaltyWei = math?.royaltyWei ?? royaltyRaw;
               const sellerWei = math ? math.sellerWei : null;
               const wouldRevert = math?.wouldRevert ?? false;
-              const eth = (wei: bigint | null) => wei === null ? "—" : formatEth(Number(formatEther(wei))) + " ETH";
+              const eth = (wei: bigint | null) => wei === null ? "—" : formatEther(wei) + " ETH";
               const pct = (wei: bigint | null) => wei === null || priceWei === 0n ? "" : " (" + (Number((wei * 10000n) / priceWei) / 100).toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "%)";
               return (
                 <dl className="mt-4 space-y-1.5 border-t border-line pt-3 text-[12px]" aria-label="Price breakdown">
@@ -407,8 +440,8 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   <WalletButton />
                 </div>
               ) : (
-                <button type="button" onClick={() => void buy()} disabled={busy || purchaseComplete || isOwnListing || saleWouldRevert} className="btn justify-center text-[12.5px] disabled:opacity-50">
-                  {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : isOwnListing ? <><Wallet size={14} aria-hidden="true" />You listed this item</> : saleWouldRevert ? <><TriangleAlert size={14} aria-hidden="true" />Sale would revert — see breakdown</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now</>}
+                <button type="button" onClick={() => void buy()} disabled={busy || purchaseComplete || isOwnListing || saleWouldRevert || buyUnknown !== null} className="btn justify-center text-[12.5px] disabled:opacity-50">
+                  {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : isOwnListing ? <><Wallet size={14} aria-hidden="true" />You listed this item</> : saleWouldRevert ? <><TriangleAlert size={14} aria-hidden="true" />Sale would revert — see breakdown</> : buyUnknown !== null ? <><TriangleAlert size={14} aria-hidden="true" />Outcome unknown — check BaseScan</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now{item.priceWei ? " for exactly " + formatEther(BigInt(item.priceWei)) + " ETH" : ""}</>}
                 </button>
               )}
               {collection?.address && item.priceEth !== null ? (
@@ -480,6 +513,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
               <p role="status" className="mt-3 break-all border border-line px-3 py-2 text-[11.5px] leading-5 text-body">
                 {notice}
                 {transactionHash ? <a className="link-underline ml-1.5 inline-flex items-center gap-1 text-paper" href={"https://basescan.org/tx/" + transactionHash} target="_blank" rel="noreferrer">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}
+                {buyUnknown !== null ? <button type="button" onClick={() => setBuyUnknown(null)} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button> : null}
               </p>
             ) : null}
           </div>

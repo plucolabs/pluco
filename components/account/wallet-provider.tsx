@@ -144,6 +144,26 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const restoreAttempts = useRef(new Set<InjectedProvider>());
   const walletConnectProjectId = useRef("");
   const [privyReady, setPrivyReady] = useState(false);
+  // Privy SDK renders only on connect intent or after first paint goes
+  // idle — except a stored/intended Privy session, which loads at once
+  // so restore is never delayed. Log in queues until the bridge is ready.
+  const [privyWanted, setPrivyWanted] = useState(false);
+  useEffect(() => {
+    if (privyWanted) return;
+    if (storedWallet() === "privy" || privyIntent()) {
+      queueMicrotask(() => setPrivyWanted(true));
+      return;
+    }
+    let idleId: number | null = null;
+    const timer = window.setTimeout(() => setPrivyWanted(true), 4_000);
+    if ("requestIdleCallback" in window) {
+      idleId = window.requestIdleCallback(() => setPrivyWanted(true), { timeout: 2_500 });
+    }
+    return () => {
+      window.clearTimeout(timer);
+      if (idleId !== null && "cancelIdleCallback" in window) window.cancelIdleCallback(idleId);
+    };
+  }, [privyWanted]);
   const [privyFailed, setPrivyFailed] = useState(false);
   const [privyBridgeKey, setPrivyBridgeKey] = useState(0);
   const queuedPrivyMethod = useRef<PrivyLoginMethod | null>(null);
@@ -178,7 +198,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   // network), the email/Google/passkey rows must not sit on "Loading
   // sign-in…" forever: fail honestly and let a tap remount the bridge.
   useEffect(() => {
-    if (!privyAppId || privyReady) return;
+    if (!privyAppId || !privyWanted || privyReady) return;
     const timer = window.setTimeout(() => {
       setPrivyFailed(true);
       if (queuedPrivyMethod.current) {
@@ -189,7 +209,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       }
     }, 20000);
     return () => window.clearTimeout(timer);
-  }, [privyAppId, privyReady, privyBridgeKey]);
+  }, [privyAppId, privyWanted, privyReady, privyBridgeKey]);
 
   // Same for the public config itself: if it never resolves, stop claiming
   // sign-in is loading and fall back to the setup-pending state.
@@ -473,6 +493,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       }
       // Record intent before anything async: whenever this login completes
       // — after the UI timeout, after a reload — it is auto-selected.
+      setPrivyWanted(true);
       privyIntentRef.current = true;
       setPrivyIntent(true);
       setPrivyOptedOut(false);
@@ -616,7 +637,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <WalletContext.Provider value={value}>
-      {privyAppId ? (
+      {privyAppId && privyWanted ? (
         <PrivyBridge
           key={privyBridgeKey}
           appId={privyAppId}

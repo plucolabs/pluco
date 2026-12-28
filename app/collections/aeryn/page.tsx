@@ -116,10 +116,10 @@ export default function AerynPage() {
           <div>
             <h2 className="text-2xl font-semibold">What it is, precisely.</h2>
             <p className="mt-4 text-sm leading-6 text-body">
-              Each token is one card. Nothing is fractional, nothing is duplicated, and no piece is
-              minted twice. Copies carrying the same face differ by grade and print side, which is
-              what the four pieces shown here are. No price is quoted on this page because any
-              earlier listing price would be stale; OpenSea carries the live state.
+              Each token shown represents one graded card, front or back. This archived page does
+              not verify supply, uniqueness or current ownership — check the contract on Basescan
+              for that. No price is quoted here because any earlier listing price would be stale;
+              OpenSea carries current listings.
             </p>
           </div>
           <dl className="grid gap-4 text-sm">
@@ -134,12 +134,19 @@ export default function AerynPage() {
             <div className="flex justify-between gap-6 border-b border-line pb-4">
               <dt className="text-faint">Contract</dt>
               <dd className="font-mono text-xs">
-                {CONTRACT.slice(0, 10)}…{CONTRACT.slice(-6)}
+                <a
+                  href={`https://basescan.org/address/${CONTRACT}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="break-all underline decoration-white/30 underline-offset-4 hover:decoration-white/60"
+                >
+                  {CONTRACT}
+                </a>
               </dd>
             </div>
             <div className="flex justify-between gap-6 border-b border-line pb-4">
-              <dt className="text-faint">Live marketplace</dt>
-              <dd>OpenSea</dd>
+              <dt className="text-faint">Current listings</dt>
+              <dd>OpenSea (external)</dd>
             </div>
             <div className="flex justify-between gap-6">
               <dt className="text-faint">Chain</dt>

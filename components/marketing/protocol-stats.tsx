@@ -11,7 +11,7 @@ import { readMarketFee } from "@/lib/onchain";
  * standalone eth_calls read empty NEXT_PUBLIC_* addresses and showed —).
  */
 export function ProtocolStats() {
-  const { catalog } = useCatalog();
+  const { catalog, loading } = useCatalog();
   // Marketplace fee read from the contract (feeBps); null until read or on
   // error, rendered as a dash — never a hardcoded stand-in.
   const [feePercent, setFeePercent] = useState<number | null>(null);
@@ -22,19 +22,26 @@ export function ProtocolStats() {
       .catch(() => { if (live) setFeePercent(null); });
     return () => { live = false; };
   }, []);
-  const unknown = !catalog || (catalog.error !== null && catalog.registeredCollections === 0 && catalog.listingsCreated === 0);
-  const collections = unknown ? null : catalog.registeredCollections;
-  const listings = unknown ? null : catalog.listingsCreated;
+  // Per-stat unknown: a failed registry read blanks only the collections
+  // count, a failed listings read only the listings count — never both,
+  // and never a zero presented as fact. (Cached catalogs from before the
+  // per-source fields existed fall back to the combined error.)
+  const registryUnknown = !catalog || (catalog.registryError ?? catalog.error) !== null;
+  const listingsUnknown = !catalog || (catalog.listingsError ?? catalog.error) !== null;
+  const collections = registryUnknown ? null : catalog.registeredCollections;
+  const listings = listingsUnknown ? null : catalog.listingsCreated;
+  const note = (unknown: boolean) => (unknown ? (loading && !catalog ? "reading…" : "unknown — could not read") : null);
 
   const value = (n: number | null) => (n === null ? "—" : n.toLocaleString());
 
   const items = [
-    { value: value(collections), label: "Collections registered", icon: Layers },
-    { value: value(listings), label: "Listings created", icon: ListChecks },
+    { value: value(collections), label: "Collections registered", icon: Layers, note: note(registryUnknown) },
+    { value: value(listings), label: "Listings created", icon: ListChecks, note: note(listingsUnknown) },
     {
       value: feePercent === null ? "—" : (Number.isInteger(feePercent) ? feePercent.toFixed(0) : feePercent.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")) + "%",
       label: "Marketplace fee on a sale, read onchain (contract cap 5%)",
       icon: Percent,
+      note: feePercent === null ? "unknown — could not read" : null,
     },
   ];
 
@@ -49,6 +56,7 @@ export function ProtocolStats() {
             <item.icon size={14} aria-hidden="true" className="shrink-0" />
             {item.label}
           </p>
+          {item.note ? <p className="mt-1 text-[11px] text-faint">{item.note}</p> : null}
         </div>
       ))}
     </div>

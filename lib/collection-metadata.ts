@@ -5,6 +5,11 @@
  * (contractURI) JSON — { "name", "description", "image" (square 1:1
  * collection artwork), "banner_image", "external_link" } — with
  * coverImage/bannerImage accepted as backwards-compatible aliases.
+ *
+ * The URI and every URL inside the document are creator-controlled, so
+ * reads go through the guarded fetch in lib/market/uri (public https /
+ * ipfs only, private/reserved hosts rejected, redirect target re-checked,
+ * JSON content-type, body byte cap) and text fields are length-capped.
  */
 
 export type CollectionMetadata = {
@@ -18,7 +23,7 @@ export type CollectionMetadata = {
   discord: string | null;
 };
 
-import { IPFS_GATEWAY, isResolvableIpfs } from "./market/uri";
+import { IPFS_GATEWAY, fetchPublicJson, isResolvableIpfs, parsePublicHttpsUrl, safeImageUri } from "./market/uri.ts";
 
 const EMPTY: CollectionMetadata = {
   name: null,
@@ -30,75 +35,68 @@ const EMPTY: CollectionMetadata = {
   discord: null,
 };
 
+export const MAX_COLLECTION_NAME_CHARS = 200;
+export const MAX_COLLECTION_DESCRIPTION_CHARS = 2_000;
+
 export function ipfsToHttp(uri: string): string {
   if (uri.startsWith("ipfs://ipfs/")) return IPFS_GATEWAY + uri.slice("ipfs://ipfs/".length);
   if (uri.startsWith("ipfs://")) return IPFS_GATEWAY + uri.slice("ipfs://".length);
   return uri;
 }
 
-function asText(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
+function asText(value: unknown, maxChars: number): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  return text ? text.slice(0, maxChars) : null;
 }
 
 function asImage(value: unknown): string | null {
-  const text = asText(value);
+  const text = typeof value === "string" ? value.trim() : "";
   if (!text) return null;
-  if (text.startsWith("ipfs://")) return ipfsToHttp(text);
-  if (text.startsWith("https://")) return text;
-  return null;
+  // https (public host, parsed) or ipfs only; http/private/data dropped.
+  if (text.startsWith("data:")) return null;
+  return safeImageUri(text) || null;
 }
 
-function asHttpsUrl(value: unknown): string | null {
-  const text = asText(value);
+function asHttpsUrl(value: unknown, allowedHosts?: string[]): string | null {
+  const text = typeof value === "string" ? value.trim() : "";
   if (!text) return null;
-  try {
-    const url = new URL(text);
-    return url.protocol === "https:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
+  const url = parsePublicHttpsUrl(text);
+  if (!url) return null;
+  if (allowedHosts && !allowedHosts.includes(url.hostname.toLowerCase())) return null;
+  return url.toString();
 }
 
 /** X/Twitter profile: accepts an https URL or a bare @handle. */
 function asTwitter(value: unknown): string | null {
-  const text = asText(value);
+  const text = typeof value === "string" ? value.trim() : "";
   if (!text) return null;
   const handle = text.replace(/^@/, "");
   if (/^[A-Za-z0-9_]{1,15}$/.test(handle)) return "https://x.com/" + handle;
-  const url = asHttpsUrl(text);
-  if (!url) return null;
-  const host = new URL(url).hostname.toLowerCase();
-  return host === "x.com" || host === "www.x.com" || host === "twitter.com" || host === "www.twitter.com"
-    ? url
-    : null;
+  return asHttpsUrl(text, ["x.com", "www.x.com", "twitter.com", "www.twitter.com"]);
 }
 
 export function parseCollectionMetadata(raw: unknown): CollectionMetadata {
   if (!raw || typeof raw !== "object") return EMPTY;
   const data = raw as Record<string, unknown>;
   return {
-    name: asText(data.name),
-    description: asText(data.description),
+    name: asText(data.name, MAX_COLLECTION_NAME_CHARS),
+    description: asText(data.description, MAX_COLLECTION_DESCRIPTION_CHARS),
     coverImage: asImage(data.image ?? data.coverImage),
     bannerImage: asImage(data.banner_image ?? data.bannerImage ?? data.banner),
     website: asHttpsUrl(data.website ?? data.external_link ?? data.external_url ?? data.externalUrl),
     twitter: asTwitter(data.twitter ?? data.x),
-    discord: asHttpsUrl(data.discord),
+    discord: asHttpsUrl(data.discord, ["discord.com", "www.discord.com", "discord.gg"]),
   };
 }
 
 export async function readCollectionMetadata(uri: string | null | undefined): Promise<CollectionMetadata> {
-      if (!uri) return EMPTY;
-      if (uri.startsWith("ipfs://") && !isResolvableIpfs(uri)) return EMPTY;
-      const url = ipfsToHttp(uri);
-      if (!url.startsWith("https://")) return EMPTY;
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!response.ok) return EMPTY;
-    return parseCollectionMetadata(await response.json());
-  } catch {
-    return EMPTY;
-  }
+  if (!uri) return EMPTY;
+  const trimmed = uri.trim();
+  if (trimmed.startsWith("ipfs://") && !isResolvableIpfs(trimmed)) return EMPTY;
+  const url = ipfsToHttp(trimmed);
+  const raw = await fetchPublicJson(url, { timeoutMs: 8_000 });
+  return raw === null ? EMPTY : parseCollectionMetadata(raw);
 }
 
 /**
@@ -114,7 +112,7 @@ export async function readContractURI(address: string): Promise<string | null> {
     const { getBaseProvider } = await import("./rpc");
     const contract = new Contract(address, ["function contractURI() view returns (string)"], getBaseProvider());
     const value = String(await contract.contractURI());
-    return value.trim() ? value.trim() : null;
+    return value.trim() ? value.trim().slice(0, 2_048) : null;
   } catch {
     return null;
   }

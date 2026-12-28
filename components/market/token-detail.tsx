@@ -125,15 +125,20 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
   const up = points.length > 1 && points[points.length - 1].close >= points[0].close;
   const balanceUsd = balance !== null ? usdValue(Number(balance), live) : null;
 
+  // Every figure is labelled with the source that reported it; pool
+  // figures come from DexScreener's deepest Base pool, and a CoinGecko
+  // fallback price carries no pool figures at all.
+  const priceSource = live ? (live.source === "coingecko" ? "CoinGecko" : "DexScreener") : "source pending";
   const stats: [string, string][] = [
-    ["Liquidity (deepest pool)", compact(live?.liquidityUsd)],
-    ["24h volume", compact(live?.volume24h)],
-    ["Market cap", compact(live?.marketCap)],
-    ["Fully diluted value", compact(live?.fdv)],
-    ["24h trades", live?.txns24h ? `${live.txns24h.buys + live.txns24h.sells} (${live.txns24h.buys} buys · ${live.txns24h.sells} sells)` : "—"],
-    ["Deepest pool", live?.dexId ? live.dexId : "—"],
-    ["Decimals", String(token.decimals)],
-    ["Kind", token.kind],
+    ["Price source", priceSource],
+    ["Liquidity (DexScreener deepest pool)", compact(live?.liquidityUsd)],
+    ["24h volume (DexScreener pool)", compact(live?.volume24h)],
+    ["Market cap (DexScreener)", compact(live?.marketCap)],
+    ["Fully diluted value (DexScreener)", compact(live?.fdv)],
+    ["24h trades (DexScreener pool)", live?.txns24h ? `${live.txns24h.buys + live.txns24h.sells} (${live.txns24h.buys} buys · ${live.txns24h.sells} sells)` : "—"],
+    ["Deepest pool (DexScreener)", live?.dexId ? live.dexId : "—"],
+    ["Decimals (onchain / LI.FI list)", String(token.decimals)],
+    ["Kind (PLUCO curation)", token.kind],
   ];
 
   return (
@@ -148,7 +153,7 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
             {token.name}
             <span className="text-mute">{token.symbol}</span>
             <span className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[10px] text-mute">
-              <BadgeCheck size={14} aria-hidden="true" />Verified on Base
+              <BadgeCheck size={14} aria-hidden="true" />Curated · address checked
             </span>
           </h1>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-mute">
@@ -235,15 +240,16 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
           <p className="mt-4 flex items-start gap-2 text-[11px] leading-5 text-mute">
             <ShieldCheck size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
             <span>
-              Address and decimals verified against LI.FI&apos;s verified Base token list and an onchain
-              symbol/decimals read. A verified listing is not a safety guarantee — verify the full
-              contract address before trading.
+              Curated by PLUCO: address and decimals checked against LI.FI&apos;s Base token list and an
+              onchain symbol/decimals read. Curation is not a safety guarantee and not an endorsement —
+              verify the full contract address before trading. Prices above are third-party reference
+              data (DexScreener/CoinGecko; chart candles GeckoTerminal), not executable quotes.
             </span>
           </p>
           {account ? (
             <p className="mt-3 flex items-center gap-2 text-[12.5px] text-paper">
               <Wallet size={14} aria-hidden="true" className="text-mute" />
-              Your balance: {balanceState === "loading" ? "loading…" : balanceState === "error" ? <>couldn&apos;t read <button type="button" onClick={() => setBalanceNonce((v) => v + 1)} className="inline-flex min-h-11 items-center underline underline-offset-4">Retry</button></> : balance === null ? "—" : `${Number(balance).toLocaleString(undefined, { maximumFractionDigits: 6 })} ${token.symbol}`}
+              Your balance (read onchain): {balanceState === "loading" ? "loading…" : balanceState === "error" ? <>couldn&apos;t read <button type="button" onClick={() => setBalanceNonce((v) => v + 1)} className="inline-flex min-h-11 items-center underline underline-offset-4">Retry</button></> : balance === null ? "—" : `${Number(balance).toLocaleString(undefined, { maximumFractionDigits: 6 })} ${token.symbol}`}
               {balanceUsd !== null ? <span className="text-mute">≈ {formatTokenPrice(balanceUsd)}</span> : null}
             </p>
           ) : null}

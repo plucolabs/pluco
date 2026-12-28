@@ -9,10 +9,15 @@
 import { Contract, Interface } from "ethers";
 import { ChainCollection, getProvider, multicall, readAllRegistry, readCollection, readListings } from "@/lib/onchain";
 import { withRarity } from "./rarity";
-import { isResolvableIpfs, resolveUri, safeImageUri } from "./uri";
+import { fetchPublicJson, isResolvableIpfs, resolveUri, safeImageUri } from "./uri";
 import { ActivityEvent, CollectionSummary, MarketItem, Offer, Trait } from "./types";
 
 type TokenMetadata = { name: string | null; image: string | null; traits: Trait[] };
+
+export const MAX_TOKEN_NAME_CHARS = 200;
+export const MAX_TRAITS = 100;
+export const MAX_TRAIT_TYPE_CHARS = 100;
+export const MAX_TRAIT_VALUE_CHARS = 500;
 
 async function readMetadata(uri: string): Promise<TokenMetadata> {
   const empty: TokenMetadata = { name: null, image: null, traits: [] };
@@ -28,26 +33,33 @@ async function readMetadata(uri: string): Promise<TokenMetadata> {
     if (url.startsWith("data:application/json,")) {
       return parseMetadata(JSON.parse(decodeURIComponent(url.slice(22))) as Record<string, unknown>);
     }
-    const res = await fetch(url, { cache: "force-cache", signal: AbortSignal.timeout(4_000) });
-    if (!res.ok) return empty;
-    return parseMetadata((await res.json()) as Record<string, unknown>);
+    // Creator-hosted JSON: public https/ipfs only, private/reserved hosts
+    // rejected, redirect target re-checked, JSON content-type and a body
+    // byte cap (see fetchPublicJson). A hostile host yields empty metadata.
+    const raw = await fetchPublicJson(url, { timeoutMs: 4_000 });
+    if (!raw || typeof raw !== "object") return empty;
+    return parseMetadata(raw as Record<string, unknown>);
   } catch {
     return empty;
   }
 }
 
-function parseMetadata(raw: Record<string, unknown>): TokenMetadata {
-  const name = typeof raw.name === "string" ? raw.name : null;
+/** Parse creator metadata with length/count caps; non-primitive trait values drop. */
+export function parseMetadata(raw: Record<string, unknown>): TokenMetadata {
+  const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim().slice(0, MAX_TOKEN_NAME_CHARS) : null;
   const image = typeof raw.image === "string" ? safeImageUri(raw.image) || null : null;
-  const attributes = Array.isArray(raw.attributes) ? raw.attributes : [];
+  const attributes = Array.isArray(raw.attributes) ? raw.attributes.slice(0, MAX_TRAITS) : [];
   const traits: Trait[] = [];
   for (const attribute of attributes) {
     if (!attribute || typeof attribute !== "object") continue;
     const record = attribute as Record<string, unknown>;
-    const type = typeof record.trait_type === "string" ? record.trait_type : null;
+    const type = typeof record.trait_type === "string" && record.trait_type.trim()
+      ? record.trait_type.trim().slice(0, MAX_TRAIT_TYPE_CHARS)
+      : null;
     const value = record.value;
     if (!type || value === undefined || value === null) continue;
-    traits.push({ type, value: String(value) });
+    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") continue;
+    traits.push({ type, value: String(value).slice(0, MAX_TRAIT_VALUE_CHARS) });
   }
   return { name, image, traits };
 }
@@ -64,6 +76,9 @@ export type Catalog = {
   /** Listings ever created across marketplaces. */
   listingsCreated: number;
   error: string | null;
+  /** Per-source read errors, so one failed read does not blank the other stat. */
+  registryError?: string | null;
+  listingsError?: string | null;
 };
 
 function summarize(
@@ -110,6 +125,8 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       registeredCollections: 0,
       listingsCreated: listingsResult.total,
       error: listingsResult.error ?? registryResult.error,
+      registryError: registryResult.error,
+      listingsError: listingsResult.error,
     };
   }
 
@@ -228,6 +245,8 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
         registeredCollections: registry.length,
         listingsCreated: listingsResult.total,
         error: registryResult.error ?? listingsResult.error,
+        registryError: registryResult.error,
+        listingsError: listingsResult.error,
       };
     }
 
@@ -241,13 +260,16 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       const match = /^(0x[a-fA-F0-9]{40}):(\d+)$/.exec(id.trim());
       if (!match) return null;
       const collectionKey = match[1].toLowerCase();
-      const tokenId = Number(match[2]);
-      if (!Number.isSafeInteger(tokenId)) return null;
+      // Canonical token id: leading zeros stripped, full uint256 range.
+      const tokenIdBig = BigInt(match[2]);
+      if (tokenIdBig >= (BigInt(1) << BigInt(256))) return null;
+      const tokenIdText = tokenIdBig.toString();
+      const tokenId = Number(tokenIdBig);
       try {
         const token = new Contract(collectionKey, ITEM_TOKEN_ABI, getProvider());
         let owner: unknown;
         try {
-          owner = await token.ownerOf(tokenId);
+          owner = await token.ownerOf(tokenIdBig);
         } catch (cause) {
           // A contract revert means the token does not exist; an RPC
           // failure means unknown and must not render as "not found".
@@ -256,7 +278,7 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
           throw cause;
         }
         if (!owner) return null;
-        const uri = String(await token.tokenURI(tokenId));
+        const uri = String(await token.tokenURI(tokenIdBig));
         const meta = uri ? await readMetadata(uri) : { name: null, image: null, traits: [] };
         const registered = (await readCollection(collectionKey)).data;
         // Cheapest active listing for this token, so item pages and their
@@ -266,7 +288,7 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
         try {
           const { data } = await readListings(220);
           for (const row of data) {
-            if (row.collection.toLowerCase() !== collectionKey || row.tokenId !== tokenId) continue;
+            if (row.collection.toLowerCase() !== collectionKey || String(row.tokenId) !== tokenIdText) continue;
             const priceEth = Number(row.priceEth);
             if (!listing || priceEth < listing.priceEth) {
               listing = { priceEth, priceWei: row.priceWei, listingId: row.listingId, marketplace: row.marketplace, seller: row.seller };
@@ -277,12 +299,12 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
         }
         const baseName = registered?.name || collectionKey.slice(0, 10) + "…";
         return {
-          id: collectionKey + ":" + tokenId,
+          id: collectionKey + ":" + tokenIdText,
           collectionKey,
           collectionName: baseName,
           category: (registered?.category || "Uncategorized").split(" · ")[0],
           tokenId,
-          name: meta.name ?? baseName + " #" + tokenId,
+          name: meta.name ?? baseName + " #" + tokenIdText,
           image: meta.image,
           priceEth: listing?.priceEth ?? null,
           priceWei: listing?.priceWei ?? null,

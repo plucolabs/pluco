@@ -10,6 +10,9 @@
 import { Contract, Interface, formatEther } from "ethers";
 import { loadChainConfig } from "./chain-config";
 import { BASE_RPC_URL, getBaseProvider } from "./rpc";
+import { isTransientRpcError, mapBounded } from "./market/format";
+
+export { isTransientRpcError, mapBounded };
 
 export const BASE_RPC = BASE_RPC_URL;
 
@@ -55,43 +58,51 @@ const MULTICALL_ABI = [
 
 export type MulticallRequest = { target: string; iface: Interface; fragment: string; args: unknown[] };
 
+const MULTICALL_CHUNK = 100;
+
 /**
- * Batch many view calls into one eth_call via Multicall3. Returns decoded
- * results in request order, null where a call reverted. Falls back to
- * parallel individual calls if Multicall3 itself is unreachable, so reads
- * never depend on it.
+ * Batch many view calls into Multicall3 eth_calls (chunked, bounded
+ * concurrency). Returns decoded results in request order, null where a
+ * call reverted. On a network/rate-limit failure there is NO fallback
+ * burst of individual calls — results are null (unknown). Only a
+ * non-transient Multicall3 failure (e.g. aggregate3 unavailable) falls
+ * back, and then with bounded concurrency.
  */
 export async function multicall(requests: MulticallRequest[]): Promise<(unknown[] | null)[]> {
   if (!requests.length) return [];
   const provider = getProvider();
+  const chunks: MulticallRequest[][] = [];
+  for (let i = 0; i < requests.length; i += MULTICALL_CHUNK) chunks.push(requests.slice(i, i + MULTICALL_CHUNK));
   try {
-    const mc = new Contract(MULTICALL3, MULTICALL_ABI, provider);
-    const calls = requests.map((r) => ({
-      target: r.target,
-      allowFailure: true,
-      callData: r.iface.encodeFunctionData(r.fragment, r.args),
-    }));
-    const rows = (await mc.aggregate3(calls)) as [boolean, string][];
-    return rows.map((row, i) => {
-      if (!row[0] || row[1] === "0x") return null;
+    const perChunk = await mapBounded(chunks, 3, async (chunk) => {
+      const mc = new Contract(MULTICALL3, MULTICALL_ABI, provider);
+      const calls = chunk.map((r) => ({
+        target: r.target,
+        allowFailure: true,
+        callData: r.iface.encodeFunctionData(r.fragment, r.args),
+      }));
+      const rows = (await mc.aggregate3(calls)) as [boolean, string][];
+      return rows.map((row, i) => {
+        if (!row[0] || row[1] === "0x") return null;
+        try {
+          return [...chunk[i].iface.decodeFunctionResult(chunk[i].fragment, row[1])] as unknown[];
+        } catch {
+          return null;
+        }
+      });
+    });
+    return perChunk.flat();
+  } catch (error) {
+    if (isTransientRpcError(error)) return requests.map(() => null);
+    return mapBounded(requests, 4, async (r) => {
       try {
-        return [...requests[i].iface.decodeFunctionResult(requests[i].fragment, row[1])] as unknown[];
+        const contract = new Contract(r.target, r.iface, provider);
+        const value = await contract.getFunction(r.fragment)(...r.args);
+        return Array.isArray(value) ? [...value] : [value];
       } catch {
         return null;
       }
     });
-  } catch {
-    return Promise.all(
-      requests.map(async (r) => {
-        try {
-          const contract = new Contract(r.target, r.iface, provider);
-          const value = await contract.getFunction(r.fragment)(...r.args);
-          return Array.isArray(value) ? [...value] : [value];
-        } catch {
-          return null;
-        }
-      })
-    );
   }
 }
 
@@ -175,9 +186,8 @@ export async function readAllRegistry(pageSize = 48): Promise<ReadResult<ChainCo
     }
     const total = Number(totalRaw);
     const offsets = Array.from({ length: Math.ceil(total / pageSize) }, (_, i) => i * pageSize);
-    const pages = await Promise.all(
-      offsets.map((offset) => registry.page(offset, Math.min(pageSize, total - offset)) as Promise<Parameters<typeof toCollection>[0][]>)
-    );
+    const pages = await mapBounded(offsets, 4, (offset) =>
+      registry.page(offset, Math.min(pageSize, total - offset)) as Promise<Parameters<typeof toCollection>[0][]>);
     return { data: pages.flatMap((page) => page.map(toCollection)), error: null, configured: true };
   } catch (err) {
     return { data: [], error: explain(err), configured: true };
@@ -367,59 +377,3 @@ export const WRITE_ABIS = {
   approve: ["function approve(address to, uint256 tokenId) external"],
   setApprovalForAll: ["function setApprovalForAll(address operator, bool approved) external"],
 };
-
-export type Eip1193Provider = {
-  request: (args: { method: string; params?: unknown[] | object }) => Promise<unknown>;
-};
-
-/** Broadcast an onchain mint call to Base mainnet. */
-export async function broadcastMint(
-  provider: Eip1193Provider,
-  from: string,
-  contractAddress: string,
-  metadataURI: string,
-  priceWei: bigint
-): Promise<string> {
-  const bytes = new TextEncoder().encode(metadataURI);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  const padded = hex.padEnd(Math.max(64, Math.ceil(hex.length / 64) * 64), "0");
-  const data = "0xd85d3d27" + BigInt(32).toString(16).padStart(64, "0") + BigInt(bytes.length).toString(16).padStart(64, "0") + padded;
-
-  const txHash = await provider.request({
-    method: "eth_sendTransaction",
-    params: [
-      {
-        from,
-        to: contractAddress,
-        data,
-        value: "0x" + priceWei.toString(16),
-      },
-    ],
-  });
-  return String(txHash);
-}
-
-/** Broadcast an onchain buy transaction on VectolithMarketplace. */
-export async function broadcastBuy(
-  provider: Eip1193Provider,
-  from: string,
-  marketplaceAddress: string,
-  listingId: number,
-  priceWei: bigint
-): Promise<string> {
-  // buy(uint256) selector: 0xd96a094a
-  const data = "0xd96a094a" + BigInt(listingId).toString(16).padStart(64, "0");
-  const txHash = await provider.request({
-    method: "eth_sendTransaction",
-    params: [
-      {
-        from,
-        to: marketplaceAddress,
-        data,
-        value: "0x" + priceWei.toString(16),
-      },
-    ],
-  });
-  return String(txHash);
-}
-

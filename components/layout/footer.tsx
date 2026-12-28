@@ -84,6 +84,11 @@ export function Footer() {
           <span aria-hidden="true" className="hidden sm:inline">·</span>
           <span>Built for art and the people who collect it.</span>
         </div>
+        <p className="mx-auto mt-3 max-w-[560px] text-center text-[11px] leading-5 text-faint">
+          Official site: <span className="text-mute">pluco.vectolith.workers.dev</span> — check the
+          address before signing. PLUCO will never ask for your seed phrase or private key;
+          any site or message that does is not PLUCO.
+        </p>
       </div>
     </footer>
   );

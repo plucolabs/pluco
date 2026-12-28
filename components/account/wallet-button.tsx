@@ -72,7 +72,7 @@ export function WalletButton({ className = "" }: { className?: string }) {
 
   const accountSection = accountEmail ? (
     <div className="mt-1 border-t border-line pt-1">
-      <p className="truncate px-3 pb-1 pt-2 text-[11px] text-mute" title={accountEmail}>PLUCO account · {accountEmail}</p>
+      <p className="break-all px-3 pb-1 pt-2 text-[11px] text-mute" title={accountEmail}>PLUCO account · {accountEmail}</p>
       {signOutError ? <p role="alert" className="px-3 pb-1 text-[11px] leading-5 text-gold">{signOutError}</p> : null}
       <button
         type="button"
@@ -134,7 +134,8 @@ export function WalletButton({ className = "" }: { className?: string }) {
         <button
           type="button"
           onClick={(event) => togglePanel("login", event.currentTarget)}
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
+          aria-controls="wallet-connect-panel"
           aria-expanded={open && intent === "login"}
           disabled={connecting}
           className={cls + (connecting ? " opacity-60" : "")}
@@ -144,7 +145,8 @@ export function WalletButton({ className = "" }: { className?: string }) {
         <button
           type="button"
           onClick={(event) => togglePanel("signup", event.currentTarget)}
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
+          aria-controls="wallet-connect-panel"
           aria-expanded={open && intent === "signup"}
           disabled={connecting}
           className={cn(
@@ -158,8 +160,9 @@ export function WalletButton({ className = "" }: { className?: string }) {
 
       {open && (
         <div
+          id="wallet-connect-panel"
           ref={panelRef}
-          role="menu"
+          role="dialog"
           aria-label={intent === "signup" ? "Create your account" : "Log in"}
           className={panelClass + " sm:w-[320px]"}
         >

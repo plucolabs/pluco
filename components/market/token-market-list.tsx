@@ -31,18 +31,11 @@ function compact(value: number) {
 
 export function TokenMarketList() {
   const priceFeed = useTokenPrices();
-  const [clock, setClock] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [seriesState, setSeriesState] = useState<{ symbol: string | null; points: number[]; error: string | null } | null>(null);
   const series = seriesState?.symbol === selected ? seriesState.points : [];
   const seriesError = seriesState?.symbol === selected ? seriesState.error : null;
   const seriesLoading = selected !== null && seriesState?.symbol !== selected;
-
-  useEffect(() => {
-    queueMicrotask(() => setClock(Date.now()));
-    const timer = window.setInterval(() => setClock(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     if (!selected) return;
@@ -91,7 +84,7 @@ export function TokenMarketList() {
         Native ETH, wrapped/staked ETH, stablecoins and major Base tokens. Prices update
         live from Base pools every 20 seconds.
       </p>
-      <p className="mt-1.5"><LiveIndicator feed={priceFeed} now={clock} /></p>
+      <p className="mt-1.5"><LiveIndicator feed={priceFeed} /></p>
       <ul className="mt-4 divide-y divide-line border-y border-line">
         {TOKENS.map((token) => {
           const open = selected === token.symbol;
@@ -108,7 +101,7 @@ export function TokenMarketList() {
               >
                 <TokenIcon symbol={token.symbol} address={token.address} size={40} chain="base" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-paper">{token.name}</span>
+                  <span className="block break-words text-[13px] font-medium text-paper">{token.name}</span>
                   <span className="num flex items-center gap-1 text-[11px] text-mute">
                     <Change24h price={live} />
                     {live?.marketCap ? <span>· cap {compact(live.marketCap)}</span> : null}

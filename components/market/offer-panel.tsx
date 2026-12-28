@@ -9,6 +9,7 @@ import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
 import { OFFER_SCAN_NOTE } from "@/lib/market/collection-chain";
 import { v1SaleBreakdown } from "@/lib/market/sale-math";
+import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace, isZeroAddress } from "@/lib/tx-errors";
 
 const ABI = [
   "function getOfferCount(address collection,uint256 tokenId) view returns(uint256)",
@@ -28,7 +29,9 @@ const NFT_ABI = [
   "function isApprovedForAll(address owner,address operator) view returns(bool)",
   "function approve(address to,uint256 tokenId)",
   "function royaltyInfo(uint256 tokenId,uint256 salePrice) view returns(address receiver,uint256 amount)",
+  "function supportsInterface(bytes4 interfaceId) view returns(bool)",
 ];
+const ERC2981_INTERFACE_ID = "0x2a55205a";
 
 type OfferRow = {
   id: bigint;
@@ -55,6 +58,9 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
   const [status, setStatus] = useState("");
   const [txHash, setTxHash] = useState("");
   const [clock, setClock] = useState(0);
+  const [pendingAccept, setPendingAccept] = useState<{ id: bigint; bidder: string; amount: bigint; feeWei: bigint; royaltyWei: bigint; netWei: bigint; expiresAt: bigint } | null>(null);
+  const [unknownOutcome, setUnknownOutcome] = useState<string | null>(null);
+  const inFlight = useRef(false);
   const identity = collection.toLowerCase() + ":" + tokenId + ":" + (account?.toLowerCase() ?? "");
   const lastIdentity = useRef(identity);
 
@@ -143,21 +149,82 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
   const isOwner = Boolean(account && owner && account.toLowerCase() === owner.toLowerCase());
   const ownerKnown = owner !== null;
 
+  /** Fresh-read an offer + fee/royalty and stage an exact confirm step. */
+  const prepareAccept = useCallback(async (offerId: bigint) => {
+    if (inFlight.current || unknownOutcome !== null) return;
+    setBusy(true); setStatus("");
+    try {
+      const config = await loadChainConfig();
+      if (!config.marketplaceOffersEnabled || config.chainId !== BASE_MAINNET) {
+        throw new Error("The unified onchain offer system is not enabled for this deployment.");
+      }
+      const read = new Contract(config.marketplace, ABI, getBaseProvider());
+      const nft = new Contract(collection, NFT_ABI, getBaseProvider());
+      const [row, currentOwner, feeNow, supportsRoyalty] = await Promise.all([
+        read.offers(offerId),
+        nft.ownerOf(BigInt(tokenId)).then(String),
+        read.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
+        nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
+      ]);
+      const bidder = String(row[0]);
+      const amountWei = BigInt(row[3]);
+      const expiresAt = BigInt(row[4]);
+      if (!Boolean(row[5])) throw new Error("This offer is no longer active on Base. Nothing was sent.");
+      if (String(row[1]).toLowerCase() !== collection.toLowerCase() || BigInt(row[2]) !== BigInt(tokenId)) {
+        throw new Error("This offer no longer matches the item shown. Nothing was sent.");
+      }
+      if (expiresAt <= BigInt(Math.floor(Date.now() / 1000))) throw new Error("This offer has expired. Nothing was sent.");
+      if (isZeroAddress(bidder) || amountWei <= 0n) throw new Error("This offer has an invalid bidder or amount. Nothing was sent.");
+      if (!account || currentOwner.toLowerCase() !== account.toLowerCase()) throw new Error("Only the current NFT owner can accept this offer.");
+      if (bidder.toLowerCase() === account.toLowerCase()) throw new Error("You cannot accept your own offer.");
+      if (feeNow === null) throw new Error("The marketplace fee could not be read from Base, so the exact net cannot be shown. Accept blocked — retry in a moment.");
+      if (supportsRoyalty === null) throw new Error("Whether this collection supports EIP-2981 royalties could not be read, so the exact net cannot be shown. Accept blocked — retry in a moment.");
+      let royaltyWei = 0n;
+      if (supportsRoyalty) {
+        const royalty = await nft.royaltyInfo(BigInt(tokenId), amountWei).catch(() => null);
+        if (!royalty) throw new Error("The creator royalty could not be read from Base, so the exact net cannot be shown. Accept blocked — retry in a moment.");
+        royaltyWei = isZeroAddress(String(royalty[0])) ? 0n : BigInt(royalty[1]);
+      }
+      const math = v1SaleBreakdown(amountWei, feeNow, royaltyWei);
+      if (math.wouldRevert || math.sellerWei === null) {
+        throw new Error("Accepting would revert: the creator royalty on this offer exceeds the amount minus the marketplace fee. Lower the royalty or decline this offer.");
+      }
+      setPendingAccept({ id: offerId, bidder, amount: amountWei, feeWei: math.feeWei, royaltyWei: math.royaltyWei, netWei: math.sellerWei, expiresAt });
+    } catch (error) {
+      setStatus(classifyTxError(error, "Could not verify this offer on Base.").message);
+      void refresh();
+    } finally { setBusy(false); }
+  }, [account, collection, tokenId, refresh, unknownOutcome]);
+
   const act = useCallback(async (action: "make" | "cancel" | "expire" | "accept" | "withdraw", offerId?: bigint, settlementAddress?: string) => {
     if (!provider || !account) { setStatus("Connect a wallet to continue."); return; }
+    if (inFlight.current) return; // synchronous double-submit guard
+    if (unknownOutcome !== null) {
+      setStatus("A previous transaction was submitted, outcome unknown — check BaseScan and unlock below before sending another.");
+      return;
+    }
+    inFlight.current = true;
     setBusy(true); setStatus(""); setTxHash("");
+    let sentHash = "";
     try {
       const config = await loadChainConfig();
       if ((action !== "withdraw" && !config.marketplaceOffersEnabled) || config.chainId !== BASE_MAINNET) {
         throw new Error("The unified onchain offer system is not enabled for this deployment.");
       }
+      const settlement = action === "withdraw" && settlementAddress ? settlementAddress : config.marketplace;
+      if (!isAllowedMarketplace(settlement, config)) {
+        throw new Error("Settlement contract " + settlement + " is not the configured PLUCO marketplace. Nothing was sent.");
+      }
       await switchChain(BASE_MAINNET);
       const wallet = new BrowserProvider(provider as never);
       const signer = await wallet.getSigner();
-      if ((await signer.getAddress()).toLowerCase() !== account.toLowerCase()) {
-        throw new Error("The wallet account changed. Reconnect and try again.");
-      }
-      const market = new Contract(action === "withdraw" && settlementAddress ? settlementAddress : config.marketplace, ABI, signer);
+      const assertNow = async () => {
+        const [network, address] = await Promise.all([wallet.getNetwork(), signer.getAddress()]);
+        assertBaseAndAccount(network.chainId, address, account);
+      };
+      await assertNow();
+      const market = new Contract(settlement, ABI, signer);
+      const readMarket = new Contract(config.marketplace, ABI, getBaseProvider());
       let tx;
       if (action === "make") {
         let value: bigint;
@@ -174,58 +241,114 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         }
         const expiry = BigInt(Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60);
         await market.makeOffer.staticCall(collection, BigInt(tokenId), expiry, { value });
+        await assertNow();
         tx = await market.makeOffer(collection, BigInt(tokenId), expiry, { value });
-      } else if (action === "cancel") {
-        await market.cancelOffer.staticCall(offerId);
-        tx = await market.cancelOffer(offerId);
-      } else if (action === "expire") {
-        await market.expireOffer.staticCall(offerId);
-        tx = await market.expireOffer(offerId);
+      } else if (action === "cancel" || action === "expire") {
+        const row = await readMarket.offers(offerId);
+        if (!Boolean(row[5])) throw new Error("This offer is no longer active on Base. Nothing was sent.");
+        if (action === "cancel" && String(row[0]).toLowerCase() !== account.toLowerCase()) {
+          throw new Error("Only the bidder can cancel this offer. Nothing was sent.");
+        }
+        if (action === "expire" && BigInt(row[4]) > BigInt(Math.floor(Date.now() / 1000))) {
+          throw new Error("This offer has not expired yet. Nothing was sent.");
+        }
+        if (action === "cancel") {
+          await market.cancelOffer.staticCall(offerId);
+          await assertNow();
+          tx = await market.cancelOffer(offerId);
+        } else {
+          await market.expireOffer.staticCall(offerId);
+          await assertNow();
+          tx = await market.expireOffer(offerId);
+        }
       } else if (action === "withdraw") {
+        const credit = BigInt(await market.credits(account));
+        if (credit <= 0n) throw new Error("No withdrawable ETH credit on this marketplace. Nothing was sent.");
         await market.withdraw.staticCall();
+        await assertNow();
         tx = await market.withdraw();
       } else {
+        // Accept: fresh-read everything BEFORE any approval, and require the
+        // exact confirm step staged by prepareAccept to still match chain.
+        if (!pendingAccept || pendingAccept.id !== offerId) {
+          throw new Error("Review the exact offer amount, fee, royalty and net first, then confirm acceptance.");
+        }
         const nft = new Contract(collection, NFT_ABI, signer);
-        const currentOwner = String(await nft.ownerOf(BigInt(tokenId)));
+        const [row, currentOwner, feeNow, supportsRoyalty] = await Promise.all([
+          readMarket.offers(offerId),
+          nft.ownerOf(BigInt(tokenId)).then(String),
+          readMarket.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
+          nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
+        ]);
+        const bidder = String(row[0]);
+        const amountWei = BigInt(row[3]);
+        const expiresAt = BigInt(row[4]);
+        if (!Boolean(row[5])) throw new Error("This offer is no longer active on Base. Nothing was sent.");
+        if (String(row[1]).toLowerCase() !== collection.toLowerCase() || BigInt(row[2]) !== BigInt(tokenId)) {
+          throw new Error("This offer no longer matches the item shown. Nothing was sent.");
+        }
+        if (expiresAt <= BigInt(Math.floor(Date.now() / 1000))) throw new Error("This offer has expired. Nothing was sent.");
+        if (isZeroAddress(bidder) || amountWei <= 0n) throw new Error("This offer has an invalid bidder or amount. Nothing was sent.");
         if (currentOwner.toLowerCase() !== account.toLowerCase()) throw new Error("Only the current NFT owner can accept this offer.");
+        if (bidder.toLowerCase() !== pendingAccept.bidder.toLowerCase() || amountWei !== pendingAccept.amount || expiresAt !== pendingAccept.expiresAt) {
+          setPendingAccept(null);
+          throw new Error("The offer changed since you reviewed it (bidder, amount or expiry). Nothing was sent — review the fresh offer and confirm again.");
+        }
+        if (feeNow === null || supportsRoyalty === null) {
+          throw new Error("Fee or royalty support could not be re-read from Base, so the exact net cannot be verified. Accept blocked — retry in a moment.");
+        }
+        let royaltyWei = 0n;
+        if (supportsRoyalty) {
+          const royalty = await nft.royaltyInfo(BigInt(tokenId), amountWei).catch(() => null);
+          if (!royalty) throw new Error("The creator royalty could not be re-read from Base. Accept blocked — retry in a moment.");
+          royaltyWei = isZeroAddress(String(royalty[0])) ? 0n : BigInt(royalty[1]);
+        }
+        const math = v1SaleBreakdown(amountWei, feeNow, royaltyWei);
+        if (math.wouldRevert || math.sellerWei === null) {
+          throw new Error("Accepting would revert: the creator royalty on this offer exceeds the amount minus the marketplace fee. Lower the royalty or decline this offer.");
+        }
+        if (math.feeWei !== pendingAccept.feeWei || math.royaltyWei !== pendingAccept.royaltyWei || math.sellerWei !== pendingAccept.netWei) {
+          setPendingAccept(null);
+          throw new Error("The fee/royalty/net changed since you reviewed it. Nothing was sent — review the fresh breakdown and confirm again.");
+        }
         const approved = String(await nft.getApproved(BigInt(tokenId)));
         const approvedAll = Boolean(await nft.isApprovedForAll(account, config.marketplace));
         if (approved.toLowerCase() !== config.marketplace.toLowerCase() && !approvedAll) {
-          setStatus("Accepting first approves the marketplace for this token. That approval persists until the token transfers or you revoke it.");
+          setStatus("Accepting first approves the marketplace (" + config.marketplace + ") for this token. That approval persists until the token transfers or you revoke it, including if acceptance then fails.");
           await nft.approve.staticCall(config.marketplace, BigInt(tokenId));
+          await assertNow();
           const approval = await nft.approve(config.marketplace, BigInt(tokenId));
+          sentHash = approval.hash;
           setTxHash(approval.hash);
           setStatus("NFT approval submitted. Waiting for confirmation…");
           const approvalReceipt = await waitForReceipt(approval, "NFT approval");
           if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("NFT approval did not confirm.");
-        }
-        const offerRow = rows.find((row) => row.id === offerId);
-        if (offerRow) {
-          const [feeNow, royaltyNow] = await Promise.all([
-            market.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
-            nft.royaltyInfo(BigInt(tokenId), offerRow.amount).catch(() => null),
-          ]);
-          if (feeNow !== null && royaltyNow && String(royaltyNow[0]).toLowerCase() !== "0x0000000000000000000000000000000000000000") {
-            if (v1SaleBreakdown(offerRow.amount, feeNow, BigInt(royaltyNow[1])).wouldRevert) {
-              throw new Error("Accepting would revert: the creator royalty on this offer exceeds the amount minus the marketplace fee. Lower the royalty or decline this offer.");
-            }
+          // Offer may have been cancelled/expired while approval confirmed.
+          const after = await readMarket.offers(offerId);
+          if (!Boolean(after[5]) || BigInt(after[4]) <= BigInt(Math.floor(Date.now() / 1000))) {
+            throw new Error("The offer is no longer active after approval. The marketplace approval for this token remains until the token transfers or you revoke it from the item page.");
           }
         }
         await market.acceptOffer.staticCall(offerId);
+        await assertNow();
         tx = await market.acceptOffer(offerId);
       }
+      sentHash = tx.hash;
       setTxHash(tx.hash);
       setStatus("Transaction submitted. Waiting for Base confirmation…");
       const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Transaction did not confirm successfully.");
       setStatus(action === "make" ? "Offer escrowed on Base." : action === "accept" ? "Offer accepted and NFT transferred." : action === "cancel" ? "Offer cancelled. Escrow is available to withdraw." : action === "expire" ? "Expired offer released. Escrow is available to withdraw." : "ETH credit withdrawn to your wallet.");
       if (action === "make") setAmount("");
+      if (action === "accept") setPendingAccept(null);
       await refresh();
     } catch (error) {
-      const code = (error as { code?: number }).code;
-      setStatus(code === 4001 ? "Transaction cancelled in wallet." : error instanceof Error ? error.message : "Offer action failed.");
-    } finally { setBusy(false); }
-  }, [provider, account, amount, collection, tokenId, switchChain, refresh, rows]);
+      const classified = classifyTxError(error, "Offer action failed. Check BaseScan before retrying.");
+      if (classified.kind === "receipt-timeout") setUnknownOutcome(classified.txHash ?? sentHash);
+      setStatus(classified.message);
+    } finally { inFlight.current = false; setBusy(false); }
+  }, [provider, account, amount, collection, tokenId, switchChain, refresh, pendingAccept, unknownOutcome]);
+
 
   const creditRows = account ? creditBalances.filter((entry) => entry.balance === null || entry.balance > 0n) : [];
   const creditsBlock = creditRows.length ? (
@@ -243,6 +366,29 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         </div>
       ))}
     </>
+  ) : null;
+  const confirmBlock = pendingAccept ? (
+    <div role="alert" className="mt-3 border border-line-strong bg-ink/40 p-3 text-[12px] leading-6 text-body">
+      <p className="font-medium text-paper">Confirm acceptance — exact amounts</p>
+      <dl className="num mt-1 space-y-0.5 break-all">
+        <div className="flex justify-between gap-3"><dt>Offer amount</dt><dd className="text-paper">{formatEther(pendingAccept.amount)} ETH</dd></div>
+        <div className="flex justify-between gap-3"><dt>Marketplace fee</dt><dd>−{formatEther(pendingAccept.feeWei)} ETH</dd></div>
+        <div className="flex justify-between gap-3"><dt>Creator royalty</dt><dd>−{formatEther(pendingAccept.royaltyWei)} ETH</dd></div>
+        <div className="flex justify-between gap-3 border-t border-line pt-1"><dt className="text-paper">You receive (credited, withdrawable)</dt><dd className="font-semibold text-paper">{formatEther(pendingAccept.netWei)} ETH</dd></div>
+      </dl>
+      <p className="mt-1 break-all text-[11px] leading-5 text-faint">Bidder {pendingAccept.bidder} · expires {new Date(Number(pendingAccept.expiresAt) * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. Accepting transfers the NFT to the bidder and may first approve the marketplace for this token (that approval persists until transfer or revoke). Gas is separate. The offer is re-read fresh before signing; any change aborts.</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" disabled={busy || unknownOutcome !== null} onClick={() => void act("accept", pendingAccept.id)} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><Check size={14} aria-hidden="true" />Confirm accept for exactly {formatEther(pendingAccept.amount)} ETH</button>
+        <button type="button" disabled={busy} onClick={() => setPendingAccept(null)} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-[11px] text-mute disabled:opacity-50"><X size={14} aria-hidden="true" />Cancel</button>
+      </div>
+    </div>
+  ) : null;
+  const unknownBlock = unknownOutcome !== null ? (
+    <p role="alert" className="mt-3 break-all text-[11px] leading-5 text-gold">
+      Transaction submitted, outcome unknown — check BaseScan before retrying. Offer actions stay locked until you confirm you checked.
+      {unknownOutcome ? <a href={"https://basescan.org/tx/" + unknownOutcome} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center gap-1 underline">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}
+      <button type="button" onClick={() => setUnknownOutcome(null)} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button>
+    </p>
   ) : null;
   const statusBlock = status ? (
     <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">
@@ -272,7 +418,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
           </p>
         )}
         {creditsBlock}
-        {statusBlock}
+        {confirmBlock}{unknownBlock}{statusBlock}
       </section>
     );
   }
@@ -283,7 +429,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       <p className="mt-2 flex items-start gap-2 text-[12px] leading-5 text-mute"><Clock size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>Onchain offers are not enabled for this deployment yet. No browser-local offers are represented as bids.</span></p>
       {loadErrorBlock}
       {creditsBlock}
-      {statusBlock}
+      {confirmBlock}{unknownBlock}{statusBlock}
     </section>
   );
 
@@ -346,7 +492,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
             <div key={row.id.toString()} className={"flex items-center justify-between gap-3 py-3 " + (expired ? "opacity-60" : "")}>
               <div className="min-w-0">
                 <p className="num text-[13px] text-paper">
-                  {formatEth(Number(formatEther(row.amount)))} ETH
+                  {formatEther(row.amount)} ETH
                   {expired ? <span className="ml-2 rounded-full border border-line px-1.5 py-0.5 text-[9.5px] uppercase tracking-wide text-gold">Expired</span> : null}
                 </p>
                 <p className="flex items-center gap-1 truncate font-mono text-[10px] text-faint">
@@ -360,7 +506,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
                 : mine
                   ? <button type="button" onClick={() => void act("cancel", row.id)} disabled={busy} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><X size={14} aria-hidden="true" />Cancel</button>
                   : isOwner
-                    ? <button type="button" onClick={() => void act("accept", row.id)} disabled={busy} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><Check size={14} aria-hidden="true" />Accept</button>
+                    ? <button type="button" onClick={() => void prepareAccept(row.id)} disabled={busy || unknownOutcome !== null} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><Check size={14} aria-hidden="true" />Accept</button>
                     : account
                       ? <span className="text-[10.5px] text-faint">Only the owner can accept</span>
                       : null}
@@ -378,7 +524,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
           <p role="status" className="flex items-center gap-2 py-3 text-[12px] text-mute"><Loader2 size={13} aria-hidden="true" className="animate-spin" /> Loading offers…</p>
         ) : null}
       </div>
-      {statusBlock}
+      {confirmBlock}{unknownBlock}{statusBlock}
     </section>
   );
 }

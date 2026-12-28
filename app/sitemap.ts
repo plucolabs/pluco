@@ -32,7 +32,6 @@ const routes: { path: string; priority: number }[] = [
   { path: "/docs", priority: 0.6 },
   { path: "/brand", priority: 0.5 },
   { path: "/community", priority: 0.5 },
-  { path: "/connect", priority: 0.5 },
   { path: "/contact", priority: 0.4 },
   { path: "/legal", priority: 0.3 },
 ];
@@ -69,7 +68,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       if (seen.has(key)) continue;
       seen.add(key);
       entries.push({
-        url: `${base}/collections/${encodeURIComponent(address)}/`,
+        url: `${base}/collections/${key}/`, // canonical lowercase form
         priority: 0.6,
         // registeredAt is the real onchain registration time; omit it when
         // the registry did not report a usable one.

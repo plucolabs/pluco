@@ -16,6 +16,7 @@ import {
   encryptWallet,
   isValidMnemonic,
   loadWallet,
+  MIN_PASSPHRASE_LENGTH,
   saveWallet,
 } from "@/lib/wallet/embedded-wallet";
 
@@ -71,8 +72,8 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
   }
 
   async function finish() {
-    if (passphrase.length < 8) {
-      setError("Use at least 8 characters.");
+    if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
+      setError(`Use at least ${MIN_PASSPHRASE_LENGTH} characters.`);
       return;
     }
     if (passphrase !== confirm) {
@@ -108,8 +109,8 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
       setError("That seed phrase is not valid.");
       return;
     }
-    if (passphrase.length < 8) {
-      setError("Use at least 8 characters.");
+    if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
+      setError(`Use at least ${MIN_PASSPHRASE_LENGTH} characters.`);
       return;
     }
     if (passphrase !== confirm) {
@@ -269,9 +270,9 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
                 type="password"
                 value={passphrase}
                 onChange={(event) => setPassphrase(event.target.value)}
-                placeholder="Passphrase (8+ characters)"
+                placeholder={`Passphrase (${MIN_PASSPHRASE_LENGTH}+ characters)`}
                 autoComplete="new-password"
-                minLength={8}
+                minLength={MIN_PASSPHRASE_LENGTH}
                 required
                 className={inputClass}
               />
@@ -284,7 +285,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
                 onChange={(event) => setConfirm(event.target.value)}
                 placeholder="Repeat passphrase"
                 autoComplete="new-password"
-                minLength={8}
+                minLength={MIN_PASSPHRASE_LENGTH}
                 required
                 className={inputClass}
               />
@@ -347,9 +348,9 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
                 type="password"
                 value={passphrase}
                 onChange={(event) => setPassphrase(event.target.value)}
-                placeholder="New passphrase for this device (8+ characters)"
+                placeholder={`New passphrase for this device (${MIN_PASSPHRASE_LENGTH}+ characters)`}
                 autoComplete="new-password"
-                minLength={8}
+                minLength={MIN_PASSPHRASE_LENGTH}
                 required
                 className={inputClass}
               />
@@ -362,7 +363,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
                 onChange={(event) => setConfirm(event.target.value)}
                 placeholder="Repeat passphrase"
                 autoComplete="new-password"
-                minLength={8}
+                minLength={MIN_PASSPHRASE_LENGTH}
                 required
                 className={inputClass}
               />

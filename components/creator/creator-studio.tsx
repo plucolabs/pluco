@@ -24,7 +24,8 @@ import { shortAddress } from "@/lib/onchain";
 import { readCollectionMetadata, type CollectionMetadata } from "@/lib/collection-metadata";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
-import { compact, formatEth } from "@/lib/market/format";
+import { compact, formatEth, formatEthExact } from "@/lib/market/format";
+import { classifyTxError } from "@/lib/tx-errors";
 import { EthIcon } from "@/components/ui/eth-icon";
 import {
   CollectionProfileFields,
@@ -88,8 +89,7 @@ const COLLECTION_WRITE = [
 const MARKET_READ = ["function credits(address account) view returns(uint256)", "function withdraw()"];
 
 function errorMessage(error: unknown, fallback: string): string {
-  const code = (error as { code?: number }).code;
-  if (code === 4001) return "Transaction cancelled in wallet.";
+  if (classifyTxError(error).kind === "rejected") return "Transaction cancelled in wallet. Nothing was sent.";
   return error instanceof Error ? error.message : fallback;
 }
 
@@ -107,6 +107,8 @@ export function CreatorStudio() {
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
+  const busyRef = useRef(false);
+  const withdrawAmount = useRef<bigint | null>(null);
   const [notice, setNotice] = useState("");
   const [txHash, setTxHash] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -239,6 +241,10 @@ export function CreatorStudio() {
     if (!provider || !account) throw new Error("Connect the wallet that owns this collection.");
     await switchChain(BASE_MAINNET);
     const wallet = new BrowserProvider(provider as never);
+    const network = await wallet.getNetwork();
+    if (Number(network.chainId) !== BASE_MAINNET) {
+      throw new Error("Your wallet is not on Base mainnet (chain 8453). Nothing was sent.");
+    }
     const signer = await wallet.getSigner();
     if ((await signer.getAddress()).toLowerCase() !== account.toLowerCase()) {
       throw new Error("The wallet account changed. Reconnect the wallet that owns this collection.");
@@ -246,21 +252,34 @@ export function CreatorStudio() {
     return new Contract(address, abi, signer);
   }
 
-  async function runTx(label: string, action: () => Promise<{ hash: string; wait: () => Promise<{ status: number } | null> }>, done: string) {
+  async function runTx(label: string, action: () => Promise<{ hash: string; wait: () => Promise<{ status: number } | null> }>, done: string | (() => string)) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(label);
     setNotice("");
     setTxHash("");
+    let submittedHash = "";
     try {
       const tx = await action();
+      submittedHash = tx.hash;
       setTxHash(tx.hash);
       setNotice("Transaction submitted. Waiting for Base confirmation…");
       const receipt = await waitForReceipt(tx);
-      if (!receipt || receipt.status !== 1) throw new Error("Transaction did not confirm.");
-      setNotice(done);
+      if (!receipt) {
+        setNotice("Transaction submitted (" + tx.hash + ") but no receipt arrived, so its state is unknown. Check it on BaseScan before retrying — retrying could duplicate it.");
+        return;
+      }
+      if (receipt.status !== 1) throw new Error("Transaction reverted onchain.");
+      setNotice(typeof done === "function" ? done() : done);
       await refresh(true);
     } catch (error) {
-      setNotice(errorMessage(error, "Transaction failed."));
+      // A failure after submission (receipt polling/timeout) is
+      // submitted-but-unknown, never a plain failure to retry blindly.
+      setNotice(submittedHash && classifyTxError(error).kind !== "rejected"
+        ? "Transaction submitted (" + submittedHash + ") but confirmation could not be verified: " + errorMessage(error, "unknown error") + " Check it on BaseScan before retrying."
+        : errorMessage(error, "Transaction failed."));
     } finally {
+      busyRef.current = false;
       setBusy("");
     }
   }
@@ -293,6 +312,8 @@ export function CreatorStudio() {
       setNotice("Add the collection artwork (1:1) — the square icon shown on Base, OpenSea and wallets, separate from each token's artwork.");
       return;
     }
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy("profile-" + row.address);
     setNotice("");
     setTxHash("");
@@ -339,6 +360,7 @@ export function CreatorStudio() {
     } catch (error) {
       setNotice(errorMessage(error, "Could not update the collection profile."));
     } finally {
+      busyRef.current = false;
       setBusy("");
     }
   }
@@ -368,6 +390,25 @@ export function CreatorStudio() {
     await runTx(
       "royalty-" + row.address,
       async () => {
+        // Fresh owner + royalty read: the row may be stale (ownership or
+        // receiver changed since load), and a confirmation ticked
+        // against a stale receiver must not approve a different change.
+        const read = new Contract(row.address, COLLECTION_READ, getBaseProvider());
+        const [freshOwner, freshRoyalty] = await Promise.all([
+          read.owner().then((v: string) => String(v)).catch(() => ""),
+          read.royaltyInfo(0, BigInt(10_000)).catch(() => null),
+        ]);
+        if (!freshOwner || !account || freshOwner.toLowerCase() !== account.toLowerCase()) {
+          void refresh(true);
+          throw new Error("Collection owner is now " + (freshOwner || "unreadable") + ", not this wallet. Nothing was sent — reconnect the owner wallet.");
+        }
+        const freshReceiver = freshRoyalty ? String((freshRoyalty as [string, bigint])[0]) : null;
+        if (freshReceiver && row.royaltyReceiver &&
+            freshReceiver.toLowerCase() !== row.royaltyReceiver.toLowerCase() &&
+            royaltyReceiver.trim().toLowerCase() !== freshReceiver.toLowerCase()) {
+          void refresh(true);
+          throw new Error("Royalty receiver changed onchain to " + freshReceiver + " since this page loaded. Review the refreshed value and confirm again — nothing was sent.");
+        }
         const collection = await signerContract(row.address, COLLECTION_WRITE);
         const bps = BigInt(Math.round(percent * 100));
         await collection.setDefaultRoyalty.staticCall(royaltyReceiver.trim(), bps);
@@ -384,6 +425,8 @@ export function CreatorStudio() {
       setNotice("Enter a valid collection contract address to register.");
       return;
     }
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy("import");
     setNotice("");
     setTxHash("");
@@ -458,6 +501,7 @@ export function CreatorStudio() {
     } catch (error) {
       setNotice(errorMessage(error, "Could not register that collection. It must be an ERC-721 contract; if it exposes owner(), only its owner can register it."));
     } finally {
+      busyRef.current = false;
       setBusy("");
     }
   }
@@ -663,12 +707,14 @@ export function CreatorStudio() {
                       const config = await loadChainConfig();
                       const target = row.address ?? config.marketplace;
                       const market = await signerContract(target, MARKET_READ);
-                      const amount = (await market.credits(account)) as bigint;
+                      // Fresh balance at send time, not the loaded row.
+                      const amount = BigInt(await market.credits(account));
                       if (amount <= BigInt(0)) throw new Error("There are no " + row.label.toLowerCase() + " to withdraw.");
+                      withdrawAmount.current = amount;
                       await market.withdraw.staticCall();
                       return market.withdraw();
                     },
-                    row.label + " withdrawn to your connected wallet."
+                    () => row.label + " withdrawn to your connected wallet: exactly " + formatEthExact(withdrawAmount.current) + " ETH."
                   )
                 }
                 className="btn disabled:opacity-40"
@@ -899,11 +945,23 @@ export function CreatorStudio() {
                           void runTx(
                             "collection-withdraw-" + row.address,
                             async () => {
+                              // Fresh balance + owner at send time.
+                              const read = getBaseProvider();
+                              const [freshBalance, freshOwner] = await Promise.all([
+                                read.getBalance(row.address),
+                                new Contract(row.address, COLLECTION_READ, read).owner().then((v: string) => String(v)).catch(() => ""),
+                              ]);
+                              if (!account || freshOwner.toLowerCase() !== account.toLowerCase()) {
+                                void refresh(true);
+                                throw new Error("Collection owner is now " + (freshOwner || "unreadable") + ", not this wallet. Nothing was sent.");
+                              }
+                              if (freshBalance <= BigInt(0)) throw new Error("This collection contract holds no ETH to withdraw right now.");
+                              withdrawAmount.current = freshBalance;
                               const collection = await signerContract(row.address, COLLECTION_WRITE);
                               await collection.withdraw.staticCall(account);
                               return collection.withdraw(account);
                             },
-                            "Primary mint proceeds withdrawn from " + row.name + " to your connected wallet."
+                            () => "Primary mint proceeds withdrawn from " + row.name + " to your connected wallet: exactly " + formatEthExact(withdrawAmount.current) + " ETH."
                           )
                         }
                         className="btn-secondary disabled:opacity-40"

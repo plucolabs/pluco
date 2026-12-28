@@ -5,6 +5,7 @@ import { loadChainConfig } from "@/lib/chain-config";
 import { getBaseProvider, withTimeout } from "@/lib/rpc";
 import { ActivityEvent } from "./types";
 import { ACTIVITY_WINDOW_BLOCKS } from "./collection-stats";
+import { marketplaceCacheKey } from "./indexer-core";
 
 const ABI = [
   "event Listed(uint256 indexed listingId,address indexed collection,uint256 indexed tokenId,address seller,uint256 price)",
@@ -30,10 +31,66 @@ export type MarketActivityPage = {
   toBlock: number;
   deploymentBlock: number;
   latestBlock: number;
+  /**
+   * Marketplace logs in the scanned range that failed to decode or whose
+   * listing/offer read failed. Non-zero means the retained events are not
+   * the complete history of the range; the lifetime indexer persists the
+   * count so totals downgrade to found-so-far instead of claiming lifetime.
+   */
+  decodeFailures: number;
+  /** Identity of the marketplace contract set scanned (indexer-core key). */
+  marketplaceKey: string;
 };
 
+// Shared in-flight + short-TTL cache: the activity page, alerts poll
+// and stats hooks all read the same recent window, so concurrent
+// callers share one log scan instead of each firing their own.
+const ACTIVITY_CACHE_MS = 20_000;
+let activityCache: { key: string; at: number; page: MarketActivityPage } | null = null;
+let activityInFlight: { key: string; promise: Promise<MarketActivityPage> } | null = null;
+
 export async function readMarketActivity(toBlock?: number): Promise<MarketActivityPage> {
-  return withTimeout(readMarketActivityInner(undefined, toBlock), 25_000, "Reading marketplace activity timed out. Retry in a moment.");
+  const key = String(toBlock ?? "latest");
+  if (activityCache?.key === key && Date.now() - activityCache.at < ACTIVITY_CACHE_MS) {
+    return activityCache.page;
+  }
+  if (activityInFlight?.key === key) return activityInFlight.promise;
+  const promise = withTimeout(readMarketActivityInner(undefined, toBlock), 25_000, "Reading marketplace activity timed out. Retry in a moment.")
+    .then((page) => {
+      activityCache = { key, at: Date.now(), page };
+      return page;
+    })
+    .finally(() => {
+      if (activityInFlight?.promise === promise) activityInFlight = null;
+    });
+  activityInFlight = { key, promise };
+  return promise;
+}
+
+// Deployment receipts are immutable: verify once per tx, reuse forever.
+const deploymentBlockCache = new Map<string, Promise<number>>();
+function deploymentBlock(tx: string, address: string): Promise<number> {
+  const key = tx.toLowerCase() + ":" + address.toLowerCase();
+  const cached = deploymentBlockCache.get(key);
+  if (cached) return cached;
+  const pending = getBaseProvider().getTransactionReceipt(tx).then((receipt) => {
+    if (!receipt || receipt.status !== 1 || receipt.contractAddress?.toLowerCase() !== address.toLowerCase()) {
+      throw new Error("A configured marketplace deployment transaction could not be verified against its contract address.");
+    }
+    return receipt.blockNumber;
+  });
+  deploymentBlockCache.set(key, pending);
+  pending.catch(() => deploymentBlockCache.delete(key));
+  return pending;
+}
+
+// Block timestamps and collection names are immutable per block/address;
+// share them across scans (bounded so a long session cannot grow forever).
+const blockTimeCache = new Map<number, Promise<number>>();
+const collectionNameCache = new Map<string, Promise<string>>();
+function boundedSet<K, V>(cache: Map<K, V>, key: K, value: V, cap = 500) {
+  if (cache.size >= cap) cache.delete(cache.keys().next().value as K);
+  cache.set(key, value);
 }
 
 /**
@@ -45,34 +102,41 @@ export async function readMarketActivityRange(fromBlock: number, toBlock: number
   return withTimeout(readMarketActivityInner(fromBlock, toBlock), 60_000, "Reading marketplace activity range timed out.");
 }
 
-/** Latest block + earliest marketplace deployment block, no log scan. */
-export async function readMarketHead(): Promise<{ latestBlock: number; deploymentBlock: number }> {
+type MarketplaceDeployment = { address: string; tx: string };
+
+/** The marketplace contract set actually scanned: configured + verifiable. */
+async function marketplaceDeployments(): Promise<MarketplaceDeployment[]> {
   const config = await loadChainConfig();
-  const deployments = [
+  return [
     { address: config.marketplace, tx: config.marketplaceDeploymentTx },
     { address: config.legacyMarketplace, tx: config.legacyMarketplaceDeploymentTx },
-  ].filter((item): item is { address: string; tx: string } => Boolean(item.address && item.tx));
+  ].filter((item): item is MarketplaceDeployment => Boolean(item.address && item.tx));
+}
+
+/**
+ * Addresses of the marketplace set activity reads scan, so the lifetime
+ * indexer can key its cache to exactly this set before reading it.
+ */
+export async function marketplaceAddresses(): Promise<string[]> {
+  const deployments = await marketplaceDeployments();
+  if (!deployments.length) throw new Error("Marketplace deployment details are not configured.");
+  return deployments.map((d) => d.address);
+}
+
+/** Latest block + earliest marketplace deployment block, no log scan. */
+export async function readMarketHead(): Promise<{ latestBlock: number; deploymentBlock: number }> {
+  const deployments = await marketplaceDeployments();
   if (!deployments.length) throw new Error("Marketplace deployment details are not configured.");
   const provider = getBaseProvider();
-  const [latestBlock, receipts] = await Promise.all([
+  const [latestBlock, blocks] = await Promise.all([
     provider.getBlockNumber(),
-    Promise.all(deployments.map((d) => provider.getTransactionReceipt(d.tx))),
+    Promise.all(deployments.map((d) => deploymentBlock(d.tx, d.address))),
   ]);
-  const blocks = receipts.map((r, i) => {
-    if (!r || r.status !== 1 || r.contractAddress?.toLowerCase() !== deployments[i].address.toLowerCase()) {
-      throw new Error("A configured marketplace deployment transaction could not be verified against its contract address.");
-    }
-    return r.blockNumber;
-  });
   return { latestBlock, deploymentBlock: Math.min(...blocks) };
 }
 
 async function readMarketActivityInner(rangeFrom: number | undefined, toBlock?: number): Promise<MarketActivityPage> {
-  const config = await loadChainConfig();
-  const deployments = [
-    { address: config.marketplace, tx: config.marketplaceDeploymentTx },
-    { address: config.legacyMarketplace, tx: config.legacyMarketplaceDeploymentTx },
-  ].filter((item): item is { address: string; tx: string } => Boolean(item.address && item.tx));
+  const deployments = await marketplaceDeployments();
   if (!deployments.length) {
     throw new Error("Marketplace deployment details are not configured. No activity is inferred from current listings.");
   }
@@ -80,36 +144,30 @@ async function readMarketActivityInner(rangeFrom: number | undefined, toBlock?: 
   const provider = getBaseProvider();
   const latestBlock = await provider.getBlockNumber();
   const end = Math.min(toBlock ?? latestBlock, latestBlock);
-  const blockCache = new Map<number, Promise<number>>();
-  const nameCache = new Map<string, Promise<string>>();
-
   function collectionName(address: string): Promise<string> {
     const key = address.toLowerCase();
-    const cached = nameCache.get(key);
+    const cached = collectionNameCache.get(key);
     if (cached) return cached;
     const pending = new Contract(address, ["function name() view returns (string)"], provider).name()
       .then((name: string) => name || address.slice(0, 10) + "…")
       .catch(() => address.slice(0, 10) + "…");
-    nameCache.set(key, pending);
+    boundedSet(collectionNameCache, key, pending);
     return pending;
   }
 
   function blockTime(number: number): Promise<number> {
-    const cached = blockCache.get(number);
+    const cached = blockTimeCache.get(number);
     if (cached) return cached;
     const pending = provider.getBlock(number).then((block) => block?.timestamp ?? 0).catch(() => 0);
-    blockCache.set(number, pending);
+    boundedSet(blockTimeCache, number, pending);
     return pending;
   }
 
   const pages = await Promise.all(deployments.map(async (deployment) => {
-    const receipt = await provider.getTransactionReceipt(deployment.tx);
-    if (!receipt || receipt.status !== 1 || receipt.contractAddress?.toLowerCase() !== deployment.address.toLowerCase()) {
-      throw new Error("A configured marketplace deployment transaction could not be verified against its contract address.");
-    }
-    const fromBlock = Math.max(receipt.blockNumber, rangeFrom ?? end - WINDOW_SIZE + 1);
+    const deployedAt = await deploymentBlock(deployment.tx, deployment.address);
+    const fromBlock = Math.max(deployedAt, rangeFrom ?? end - WINDOW_SIZE + 1);
     if (fromBlock > end) {
-      return { events: [] as { blockNumber: number; logIndex: number; event: ActivityEvent }[], fromBlock, deploymentBlock: receipt.blockNumber };
+      return { events: [] as { blockNumber: number; logIndex: number; event: ActivityEvent }[], fromBlock, deploymentBlock: deployedAt, decodeFailures: 0 };
     }
 
     const logs = await provider.getLogs({
@@ -135,10 +193,11 @@ async function readMarketActivityInner(rangeFrom: number | undefined, toBlock?: 
       return pending;
     }
 
+    let decodeFailures = 0;
     const events = await Promise.all(logs.map(async (log): Promise<{ blockNumber: number; logIndex: number; event: ActivityEvent } | null> => {
      try {
       const parsed = iface.parseLog({ topics: [...log.topics], data: log.data });
-      if (!parsed) return null;
+      if (!parsed) { decodeFailures += 1; return null; }
       const name = parsed.name;
       let listingId: string;
       let collection: string;
@@ -196,6 +255,7 @@ async function readMarketActivityInner(rangeFrom: number | undefined, toBlock?: 
           fee = BigInt(parsed.args[4]);
           kind = "sale";
         } else {
+          decodeFailures += 1;
           return null;
         }
       }
@@ -223,7 +283,9 @@ async function readMarketActivityInner(rangeFrom: number | undefined, toBlock?: 
         },
       };
      } catch {
-      // One undecodable/unreadable event must not sink the whole feed.
+      // One undecodable/unreadable event must not sink the whole feed,
+      // but it is counted: the retained set is not complete.
+      decodeFailures += 1;
       return null;
      }
     }));
@@ -231,7 +293,8 @@ async function readMarketActivityInner(rangeFrom: number | undefined, toBlock?: 
     return {
       events: events.filter((row): row is { blockNumber: number; logIndex: number; event: ActivityEvent } => row !== null),
       fromBlock,
-      deploymentBlock: receipt.blockNumber,
+      deploymentBlock: deployedAt,
+      decodeFailures,
     };
   }));
 
@@ -246,5 +309,7 @@ async function readMarketActivityInner(rangeFrom: number | undefined, toBlock?: 
     toBlock: end,
     deploymentBlock: Math.min(...pages.map((page) => page.deploymentBlock)),
     latestBlock,
+    decodeFailures: pages.reduce((sum, page) => sum + page.decodeFailures, 0),
+    marketplaceKey: marketplaceCacheKey(deployments.map((d) => d.address)),
   };
 }

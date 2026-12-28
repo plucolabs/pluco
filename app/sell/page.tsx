@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BrowserProvider, Contract, Interface, formatEther, parseEther } from "ethers";
 import { ExternalLink, Loader2, Store, Tag, TriangleAlert } from "lucide-react";
@@ -12,6 +12,7 @@ import { BASE_MAINNET, isTokenId, loadChainConfig, short } from "@/lib/chain-con
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
 import { v1SaleBreakdown } from "@/lib/market/sale-math";
 import { invalidateCatalog } from "@/lib/market/use-catalog";
+import { assertBaseAndAccount, classifyTxError } from "@/lib/tx-errors";
 
 const ERC721 = [
   "function ownerOf(uint256 tokenId) view returns(address)",
@@ -70,6 +71,8 @@ export default function SellPage() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [listedItem, setListedItem] = useState<{ collection: string; tokenId: string; listingId: string } | null>(null);
   const [previewNonce, setPreviewNonce] = useState(0);
+  const inFlight = useRef(false);
+  const [unknownOutcome, setUnknownOutcome] = useState<string | null>(null);
 
   // Prefill from profile "Sell" links: /sell?collection=0x…&tokenId=1
   useEffect(() => {
@@ -206,8 +209,20 @@ export default function SellPage() {
   const netWei = saleMath ? saleMath.sellerWei : null;
   const royaltyBlocksSale = saleMath?.wouldRevert ?? false;
   const blockedReason = !currentPreview || currentPreview.state !== "ready"
-    ? null
-    : currentPreview.isErc721 === false
+    ? "Wait for the onchain preview to finish reading this token from Base before listing."
+    : currentPreview.isErc721 === null
+      ? "Whether this contract is ERC-721 could not be read from Base (unknown), so listing is blocked until that check succeeds. Re-check below."
+      : currentPreview.feeBps === null
+        ? "The marketplace fee could not be read from Base (unknown), so your exact net cannot be shown. Listing is blocked — re-check below."
+        : currentPreview.supportsRoyalty === null
+          ? "Whether this collection supports EIP-2981 royalties could not be read (unknown), so your exact net cannot be shown. Listing is blocked — re-check below."
+          : priceWei !== null && priceWei > BigInt(0) && currentPreview.supportsRoyalty && currentPreview.royaltyWei === null
+            ? "The creator royalty at this price could not be read from Base (unknown), so your exact net cannot be shown. Listing is blocked — re-check below."
+            : currentPreview.approved === null
+              ? "The current marketplace approval could not be read from Base (unknown). Listing is blocked — re-check below."
+              : currentPreview.registry === "unknown"
+                ? "Registry status could not be read from Base (unknown), so listing is blocked until that check succeeds. Re-check below."
+                : currentPreview.isErc721 === false
       ? "This contract does not report the ERC-721 interface (supportsInterface 0x80ac58cd), so it cannot be listed here."
       : currentPreview.owner === null && currentPreview.ownerUnknown
         ? "The token owner could not be read from Base right now — that is unknown, not proof the token does not exist. Retry in a moment before listing."
@@ -232,26 +247,33 @@ export default function SellPage() {
                 : null;
 
   async function list() {
+    if (inFlight.current) return;
+    if (unknownOutcome !== null) { setStatus("A previous transaction was submitted, outcome unknown — check BaseScan and unlock below before listing again."); return; }
     setTxHash("");
     setListedItem(null);
     if (!account || !provider) { setStatus("Connect a wallet first."); return; }
     if (!collectionValid) { setStatus("Enter a valid collection contract address."); return; }
     if (!tokenValid) { setStatus("Enter a valid token ID."); return; }
     if (priceWei === null || priceWei <= BigInt(0)) { setStatus("Enter a valid ETH price greater than zero."); return; }
+    if (!currentPreview || currentPreview.state !== "ready") { setStatus("Wait for the onchain preview to finish before listing."); return; }
     if (blockedReason) { setStatus(blockedReason); return; }
+    inFlight.current = true;
     setBusy(true);
     setStatus("");
     let approvalConfirmed = false;
     let alreadyApproved = false;
+    let sentHash = "";
     try {
       const config = await loadChainConfig();
       if (!config.marketplace || config.chainId !== BASE_MAINNET) throw new Error("Marketplace is not correctly configured for Base.");
       await switchChain(BASE_MAINNET);
       const browser = new BrowserProvider(provider as never);
       const signer = await browser.getSigner();
-      if ((await signer.getAddress()).toLowerCase() !== account.toLowerCase()) {
-        throw new Error("The wallet account changed. Reconnect the wallet that owns this token.");
-      }
+      const assertNow = async () => {
+        const [network, address] = await Promise.all([browser.getNetwork(), signer.getAddress()]);
+        assertBaseAndAccount(network.chainId, address, account);
+      };
+      await assertNow();
       const nft = new Contract(collection.trim(), ERC721, signer);
       const market = new Contract(config.marketplace, MARKET, signer);
       const id = BigInt(tokenId.trim());
@@ -264,8 +286,10 @@ export default function SellPage() {
           : Promise.resolve(null),
         market.activeListing(collection.trim(), id).catch(() => null),
       ]);
+      if (isErc721 === null) throw new Error("Whether this contract is ERC-721 could not be read from Base (unknown), so listing is blocked. Retry in a moment.");
       if (isErc721 === false) throw new Error("This contract does not report the ERC-721 interface, so it cannot be listed.");
       if (String(owner).toLowerCase() !== account.toLowerCase()) throw new Error("This wallet does not own that token.");
+      if (config.registry && active === null) throw new Error("Registry status could not be read from Base (unknown), so listing is blocked until that check succeeds. Retry in a moment.");
       if (active === false) throw new Error("This collection is not active in the PLUCO registry (unregistered or delisted), so the marketplace would reject the listing. Register or relist it in Creator Studio first.");
       if (existing === null) {
         throw new Error("Whether this token already has an active listing could not be read from Base, so listing is blocked until that check succeeds. Retry in a moment.");
@@ -280,22 +304,34 @@ export default function SellPage() {
         market.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
         nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
       ]);
-      if (feeNow !== null && supportsRoyaltyNow !== false) {
+      if (feeNow === null) throw new Error("The marketplace fee could not be re-read from Base (unknown), so the exact net cannot be verified. Listing blocked — retry in a moment.");
+      if (supportsRoyaltyNow === null) throw new Error("Whether this collection supports EIP-2981 royalties could not be re-read (unknown). Listing blocked — retry in a moment.");
+      if (supportsRoyaltyNow) {
         const royaltyNow = await nft.royaltyInfo(id, priceWei).catch(() => null);
-        if (royaltyNow && String(royaltyNow[0]).toLowerCase() !== ZERO) {
+        if (!royaltyNow) throw new Error("The creator royalty could not be re-read from Base (unknown). Listing blocked — retry in a moment.");
+        if (String(royaltyNow[0]).toLowerCase() !== ZERO) {
           const math = v1SaleBreakdown(priceWei, feeNow, BigInt(royaltyNow[1]));
           if (math.wouldRevert) {
             throw new Error("This listing could never settle: the creator royalty at this price exceeds the price minus the marketplace fee, so a purchase would revert. Raise the price or lower the royalty first.");
           }
         }
       }
-      alreadyApproved = currentPreview?.approved === true;
+      const [approvedToNow, approvedAllNow] = await Promise.all([
+        nft.getApproved(id).then(String).catch(() => null),
+        nft.isApprovedForAll(account, config.marketplace).then(Boolean).catch(() => null),
+      ]);
+      if (approvedToNow === null || approvedAllNow === null) {
+        throw new Error("The current marketplace approval could not be read from Base (unknown), so listing is blocked. Retry in a moment.");
+      }
+      alreadyApproved = approvedAllNow || approvedToNow.toLowerCase() === config.marketplace.toLowerCase();
       approvalConfirmed = alreadyApproved;
       if (!alreadyApproved) {
         setStatus("Simulating approval…");
         await nft.approve.staticCall(config.marketplace, id);
+        await assertNow();
         setStatus("Approve the marketplace in your wallet. This approval is for this token only and stays in place until the token moves or you revoke it — including after a cancelled listing.");
         const approval = await nft.approve(config.marketplace, id);
+        sentHash = approval.hash;
         setTxHash(approval.hash);
         setStatus("Approval submitted. Waiting for Base confirmation…");
         const approvalReceipt = await waitForReceipt(approval, "Approval");
@@ -306,8 +342,10 @@ export default function SellPage() {
       }
       setStatus("Simulating listing…");
       await market.list.staticCall(collection.trim(), id, priceWei);
-      setStatus("Confirm listing in your wallet…");
+      await assertNow();
+      setStatus("Confirm listing in your wallet for exactly " + formatEther(priceWei) + " ETH…");
       const tx = await market.list(collection.trim(), id, priceWei);
+      sentHash = tx.hash;
       setTxHash(tx.hash);
       setStatus("Listing transaction submitted. Waiting for Base confirmation…");
       const listingReceipt = await waitForReceipt(tx, "Listing");
@@ -326,15 +364,16 @@ export default function SellPage() {
       setListedItem({ collection: collection.trim(), tokenId: tokenId.trim(), listingId });
       setStatus("Listing confirmed on Base" + (listingId ? " (listing #" + listingId + ")" : "") + ".");
     } catch (err) {
-      const code = (err as { code?: number }).code;
-      const base = code === 4001 ? "Transaction cancelled in wallet." : err instanceof Error ? err.message : "Listing failed.";
+      const classified = classifyTxError(err, "Listing failed. Check BaseScan before retrying.");
+      if (classified.kind === "receipt-timeout") setUnknownOutcome(classified.txHash ?? sentHash);
+      const base = classified.message;
       // Refresh the approval preview so it reflects whatever did confirm,
       // and remind that a confirmed approval persists without a listing.
       setPreviewNonce((value) => value + 1);
       setStatus(base + (approvalConfirmed && !alreadyApproved
         ? " Note: the marketplace approval for this token did confirm and remains in place even though the listing did not complete — retrying will not need a new approval, and you can revoke it from the item page after cancelling or if you decide not to list."
         : ""));
-    } finally { setBusy(false); }
+    } finally { inFlight.current = false; setBusy(false); }
   }
 
   const inputClass = "focus-ring mt-2 w-full border border-line bg-transparent p-3 font-mono text-sm text-paper disabled:opacity-50";
@@ -417,8 +456,8 @@ export default function SellPage() {
                         <TriangleAlert size={13} aria-hidden="true" className="mt-1 shrink-0" />{blockedReason}
                       </p>
                     ) : null}
-                    {currentPreview.registry === "unknown" ? (
-                      <p className="mt-2 text-faint">Registry status could not be read; it will be re-checked before signing.</p>
+                    {blockedReason ? (
+                      <button type="button" disabled={busy} onClick={() => setPreviewNonce((value) => value + 1)} className="mt-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper disabled:opacity-50">Re-check on Base</button>
                     ) : null}
                     {priceWei !== null && priceWei > BigInt(0) ? (
                       <dl className="mt-3 space-y-1 border-t border-line pt-3">
@@ -449,12 +488,20 @@ export default function SellPage() {
               </div>
             ) : null}
 
-            <button type="submit" disabled={busy || !account || Boolean(blockedReason)} className="btn mt-6 w-full disabled:opacity-50">
+            <button type="submit" disabled={busy || !account || Boolean(blockedReason) || unknownOutcome !== null || !currentPreview || currentPreview.state !== "ready"} className="btn mt-6 w-full disabled:opacity-50">
               {busy
                 ? <><Loader2 size={14} className="animate-spin" aria-hidden="true" /> Processing…</>
                 : <><Store size={14} aria-hidden="true" /> Approve and list</>}
             </button>
             {!account ? <p className="mt-2 text-xs text-faint">Connect a wallet above before listing.</p> : null}
+            {collectionValid && tokenValid && (!currentPreview || currentPreview.state !== "ready") ? <p className="mt-2 text-xs text-faint">Listing unlocks when the onchain preview finishes reading.</p> : null}
+            {unknownOutcome !== null ? (
+              <p role="alert" className="mt-2 break-all text-xs leading-5 text-gold">
+                Transaction submitted, outcome unknown — check BaseScan before retrying. Listing stays locked until you confirm you checked.
+                {unknownOutcome ? <a href={"https://basescan.org/tx/" + unknownOutcome} target="_blank" rel="noreferrer" className="ml-1 underline">View transaction</a> : null}
+                <button type="button" onClick={() => setUnknownOutcome(null)} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button>
+              </p>
+            ) : null}
           </form>
           {status ? (
             <p role="status" className="mt-4 break-all text-sm text-mute">

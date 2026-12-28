@@ -4,7 +4,8 @@ import { Suspense, cache } from "react";
 import { ItemDetail } from "@/components/market/item-detail";
 import { loadItemById } from "@/lib/market/catalog";
 import type { MarketItem } from "@/lib/market/types";
-import { absoluteUrl, guardedRead, serializeJsonLd, socialImage } from "@/lib/seo";
+import { notFound } from "next/navigation";
+import { absoluteUrl, canonicalItemId, guardedRead, serializeJsonLd, socialImage, truncateMetadataText } from "@/lib/seo";
 
 /**
  * The token's own metadata for the title, social card and JSON-LD. The read
@@ -17,14 +18,17 @@ const loadItemSeo = cache(async (id: string): Promise<MarketItem | null> =>
 );
 
 function itemTitleDescription(id: string, item: MarketItem | null) {
-  const name = item?.name?.trim() || null;
-  const collectionName = item?.collectionName?.trim() || null;
-  const tokenMatch = /^(0x[a-fA-F0-9]{40}):(\d+)$/.exec(id.trim());
-  const title =
-    name ?? (tokenMatch ? `Token #${tokenMatch[2]} on Base` : "Artwork on Base");
-  const description = name
-    ? `${name}${collectionName && collectionName !== name ? ` from ${collectionName}` : ""} — collectible artwork on Base, traded on PLUCO.`
-    : "Collectible artwork on Base, minted and traded on PLUCO.";
+  // Creator-controlled names are capped before titles/descriptions/JSON-LD.
+  const name = item?.name?.trim() ? truncateMetadataText(item.name, 80) : null;
+  const collectionName = item?.collectionName?.trim() ? truncateMetadataText(item.collectionName, 80) : null;
+  const tokenId = id.split(":")[1];
+  const title = name ?? (tokenId ? `Token #${tokenId} on Base` : "Artwork on Base");
+  const description = truncateMetadataText(
+    name
+      ? `${name}${collectionName && collectionName !== name ? ` from ${collectionName}` : ""} — collectible artwork on Base, traded on PLUCO.`
+      : "Collectible artwork on Base, minted and traded on PLUCO.",
+    200
+  );
   return { title, description };
 }
 
@@ -34,14 +38,20 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
-  const decoded = decodeURIComponent(id);
-  const canonical = `/items/${encodeURIComponent(decoded)}/`;
-  const item = await loadItemSeo(decoded);
-  const { title, description } = itemTitleDescription(decoded, item);
+  const canonicalId = canonicalItemId(id);
+  if (!canonicalId) {
+    return { title: "Item not found", robots: { index: false, follow: false } };
+  }
+  const canonical = `/items/${encodeURIComponent(canonicalId)}/`;
+  const item = await loadItemSeo(canonicalId);
+  const { title, description } = itemTitleDescription(canonicalId, item);
   const image = socialImage(item?.image, `${title} artwork`);
   return {
     title,
     description,
+    // A token that could not be read (nonexistent or RPC failure) is not
+    // indexable; the canonical form still points at the clean URL.
+    ...(item ? {} : { robots: { index: false, follow: true } }),
     alternates: { canonical },
     openGraph: {
       type: "website",
@@ -62,14 +72,16 @@ export async function generateMetadata({
 
 export default async function ItemPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const decoded = decodeURIComponent(id);
-  const canonical = `/items/${encodeURIComponent(decoded)}/`;
-  const item = await loadItemSeo(decoded);
-  const { title, description } = itemTitleDescription(decoded, item);
+  const canonicalId = canonicalItemId(id);
+  if (!canonicalId) notFound();
+  const canonical = `/items/${encodeURIComponent(canonicalId)}/`;
+  const item = await loadItemSeo(canonicalId);
+  const { title, description } = itemTitleDescription(canonicalId, item);
   // Product JSON-LD only when the token itself was read, and only with
-  // fields that read actually returned: an offer appears only for a real
-  // listing price (priceEth set), priced in ETH. An unlisted or unread
-  // token claims no price and no availability.
+  // fields that read actually returned. No Offer is emitted: schema.org
+  // priceCurrency must be an ISO 4217 code and ETH is not one, so a real
+  // listing price is noted as a plain property in ETH instead of a
+  // machine-readable offer with an invalid currency.
   const jsonLd = item
     ? {
         "@context": "https://schema.org",
@@ -81,12 +93,10 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
         ...(item.image?.startsWith("https://") ? { image: item.image } : {}),
         ...(item.priceEth !== null && Number.isFinite(item.priceEth)
           ? {
-              offers: {
-                "@type": "Offer",
-                url: absoluteUrl(canonical),
-                price: item.priceEth,
-                priceCurrency: "ETH",
-                availability: "https://schema.org/InStock",
+              additionalProperty: {
+                "@type": "PropertyValue",
+                name: "Listing price",
+                value: `${item.priceEth} ETH`,
               },
             }
           : {}),
@@ -103,7 +113,7 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
       <section className="px-5 py-8 sm:px-6">
         <div className="mx-auto max-w-[1180px]">
           <Suspense fallback={<p className="flex items-center gap-2 text-[13px] text-faint" role="status"><Loader2 size={13} className="animate-spin" aria-hidden="true" /> Loading item…</p>}>
-            <ItemDetail id={decoded} />
+            <ItemDetail id={canonicalId} />
           </Suspense>
         </div>
       </section>

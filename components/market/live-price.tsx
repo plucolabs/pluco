@@ -58,10 +58,22 @@ export function Change24h({ price }: { price: TokenPrice | undefined }) {
 /**
  * "Live · updated 4s ago" pulse indicator. When the feed is stale it
  * says so with the age of the last known prices instead of claiming
- * to be live. `now` ticks from the caller's clock.
+ * to be live. It owns a 5s tick (paused while hidden) so callers never
+ * re-render a whole page every second just for this label; `now` may
+ * still be passed by legacy callers. No role="status": the age text
+ * changes constantly and must not spam screen readers.
  */
-export function LiveIndicator({ feed, now }: { feed: TokenPricesState; now: number }) {
-  const age = priceAgeLabel(feed.updatedAt, now);
+export function LiveIndicator({ feed, now }: { feed: TokenPricesState; now?: number }) {
+  const [ownNow, setOwnNow] = useState(0);
+  useEffect(() => {
+    if (now !== undefined) return;
+    const tick = () => { if (document.visibilityState === "visible") setOwnNow(Date.now()); };
+    tick();
+    const timer = window.setInterval(tick, 5_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, [now]);
+  const age = priceAgeLabel(feed.updatedAt, now ?? (ownNow || feed.updatedAt));
   if (feed.loading && !age) {
     return <span className="inline-flex items-center gap-1.5 text-[10px] text-mute">Loading live prices…</span>;
   }
@@ -69,7 +81,7 @@ export function LiveIndicator({ feed, now }: { feed: TokenPricesState; now: numb
     return <span className="inline-flex items-center gap-1.5 text-[10px] text-gold">Live prices unavailable right now</span>;
   }
   return (
-    <span className="inline-flex items-center gap-1.5 text-[10px] text-mute" role="status">
+    <span className="inline-flex items-center gap-1.5 text-[10px] text-mute">
       <span
         aria-hidden="true"
         className={`h-1.5 w-1.5 rounded-full ${feed.stale ? "bg-gold" : "live-indicator bg-emerald-400"}`}

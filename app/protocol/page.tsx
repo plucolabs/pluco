@@ -14,6 +14,7 @@ import { loadChainConfig } from "@/lib/chain-config";
 // addresses render immediately, then config.json values replace them.
 const FALLBACK_REGISTRY = "0x9218b355bb2e69a0f53e072c697e74e1ad63f9ff";
 const FALLBACK_MARKETPLACE = "0x0bbdc74bd7144a32f29196753fd7727995df8e3c";
+const FALLBACK_ORIGINALS = "0x1f49c091da217f73493a5b517f490865dbabe15d";
 const EXPLORER = "https://basescan.org";
 const NETWORK = "Base";
 
@@ -21,7 +22,7 @@ const layers = [
   {
     k: "01",
     t: "Registry",
-    d: "The open index. Any ERC-721 on Base can register: artist address, category and metadata. The registry holds no art and takes no fee. Delisting is the artist's choice, not a gatekeeper's.",
+    d: "The open index. An ERC-721 on Base can register with artist address, category and metadata; the registry holds no art and takes no fee. If the collection contract has an owner, only that owner can register it; if it has no owner, anyone can — so registration records the registrant, not proven authorship. The artist can delist, and the registry owner can also force-delist (forceDelist) or set a collection inactive (setActive).",
   },
   {
     k: "02",
@@ -36,7 +37,7 @@ const layers = [
   {
     k: "04",
     t: "Treasury",
-    d: "A 2.5% protocol fee on secondary sales, hard-capped at 5% in the contract. It is deducted from the sale proceeds and credited to the treasury in native ETH on Base, to be withdrawn — the buyer pays the listed price, not price plus fee.",
+    d: "Currently 2.5% on secondary sales, hard-capped at 5% in the contract and read live in the app above. The marketplace owner can change the rate within the cap, change the treasury address, and point the marketplace at a different registry. The fee is deducted from sale proceeds and credited to the treasury in native ETH on Base, to be withdrawn — the buyer pays the listed price, not price plus fee.",
   },
 ];
 
@@ -47,19 +48,38 @@ const steps = [
 ];
 
 export default function ProtocolPage() {
-  const [registry, setRegistry] = useState(FALLBACK_REGISTRY);
-  const [marketplace, setMarketplace] = useState(FALLBACK_MARKETPLACE);
+  const [contracts, setContracts] = useState<{ name: string; addr: string }[]>([
+    { name: "Collection registry", addr: FALLBACK_REGISTRY },
+    { name: "Marketplace", addr: FALLBACK_MARKETPLACE },
+    { name: "Reference collection (PLUCO Originals)", addr: FALLBACK_ORIGINALS },
+  ]);
+  // Until live config loads (or if it cannot), the addresses below are the
+  // built-in fallbacks and are labelled as such.
+  const [source, setSource] = useState<"fallback" | "config">("fallback");
 
   useEffect(() => {
     let live = true;
     loadChainConfig()
       .then((config) => {
         if (!live) return;
-        if (config.registry) setRegistry(config.registry);
-        if (config.marketplace) setMarketplace(config.marketplace);
+        const rows = [
+          { name: "Collection registry", addr: config.registry },
+          { name: "Marketplace", addr: config.marketplace },
+          ...(config.legacyMarketplace
+            ? [{ name: "Legacy marketplace (existing listings)", addr: config.legacyMarketplace }]
+            : []),
+          { name: "Reference collection (PLUCO Originals)", addr: config.originals },
+          ...(config.creatorAttestation
+            ? [{ name: "Creator attestation", addr: config.creatorAttestation }]
+            : []),
+        ].filter((row) => Boolean(row.addr));
+        if (rows.length) {
+          setContracts(rows);
+          setSource("config");
+        }
       })
       .catch(() => {
-        // Keep the fallback addresses; they match chain-config's defaults.
+        // Keep the fallback addresses, labelled as fallbacks below.
       });
     return () => {
       live = false;
@@ -77,7 +97,7 @@ export default function ProtocolPage() {
       <section className="wrap py-14">
         <ProtocolStats />
         <p className="mt-4 text-[11px] uppercase tracking-[.16em] text-faint">
-          Live from {NETWORK}
+          Read from {NETWORK} — a dash means that figure could not be read, not zero
         </p>
         <div className="mt-14">
           <ProtocolEarningsSection />
@@ -129,10 +149,7 @@ export default function ProtocolPage() {
           <p className="eyebrow">Deployed addresses</p>
           <h2 className="mt-4 text-[28px] leading-[1.12] sm:text-[36px]">Verify, don&apos;t trust.</h2>
           <div className="mt-10 border-t border-line">
-            {[
-              { name: "Collection registry", addr: registry },
-              { name: "Marketplace", addr: marketplace },
-            ].map((c) => (
+            {contracts.map((c) => (
               <div
                 key={c.name}
                 className="grid gap-2 border-b border-line py-5 sm:grid-cols-[220px_1fr] sm:items-center"
@@ -154,7 +171,9 @@ export default function ProtocolPage() {
             ))}
           </div>
           <p className="mt-8 max-w-[620px] text-[13px] leading-6 text-mute">
-            PLUCO is available on Base. Collections and ownership can be verified directly onchain.
+            {source === "config"
+              ? "Addresses above are the live site configuration. Collections and ownership can be verified directly onchain."
+              : "Addresses above are the built-in fallback addresses, shown until the live site configuration loads (or if it cannot be read). Verify them on Basescan before trusting them."}
           </p>
           <div className="mt-8">
             <Button href="/mint">See the reference collection</Button>

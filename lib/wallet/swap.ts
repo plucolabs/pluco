@@ -3,14 +3,22 @@
  *
  * Quote first, then swap with the quoted minimum out. Works for any ERC-20 pair that has a
  * pool; ETH is wrapped as WETH for the router.
+ *
+ * Money-safety: quotes carry a timestamp and expire after 30s, slippage is
+ * fixed at 0.5% (50 bps) with an explicit minimum-out, balances are checked
+ * before approval/signing, an RPC failure is distinguished from "no pool",
+ * the swap is simulated before signing, and the receipt is awaited.
  */
 
-import { Contract, type HDNodeWallet, type JsonRpcProvider } from "ethers";
-import { baseProvider } from "./assets";
+import { Contract, formatUnits, getAddress, type HDNodeWallet, type JsonRpcProvider } from "ethers";
+import { assertSignerOnBase, minOutForSlippage, quoteExpired } from "../tx-errors.ts";
+import { awaitReceipt, baseProvider, checkedContract } from "./assets.ts";
 
 export const WETH_BASE = "0x4200000000000000000000000000000000000006";
 export const SWAP_ROUTER_02_BASE = "0x2626664c2603336E57B271c5C0b26F421741e481";
 export const QUOTER_V2_BASE = "0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a";
+export const LEGACY_SLIPPAGE_BPS = 50; // 0.5%
+export const QUOTE_TTL_MS = 30_000;
 
 /** Fee tiers Uniswap V3 pools use on Base, in hundredths of a bip. */
 export const FEE_TIERS = [100, 500, 3000, 10000] as const;
@@ -29,66 +37,159 @@ export type Quote = {
   fee: number;
   amountIn: bigint;
   amountOut: bigint;
+  /** Minimum received at the fixed 0.5% slippage tolerance. */
+  amountOutMin: bigint;
+  slippageBps: number;
+  /** Epoch ms when the quote was read; swaps refuse quotes older than 30s. */
+  quotedAt: number;
 };
 
-/** Best quote across the fee tiers for one exact-in trade. */
+function isNetworkFailure(cause: unknown): boolean {
+  const code = (cause as { code?: unknown } | null)?.code;
+  if (code === "NETWORK_ERROR" || code === "SERVER_ERROR" || code === "TIMEOUT" || code === -32011) return true;
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return /failed to fetch|network|rate.?limit|too many requests|timed?\s?out|could not coalesce/i.test(message);
+}
+
+/**
+ * Best quote across the fee tiers for one exact-in trade.
+ * Returns null only when the quoter answered and no pool exists; an RPC
+ * failure throws, so "no pool" is never claimed on a dead endpoint.
+ */
 export async function quoteBest(tokenIn: string, tokenOut: string, amountIn: bigint, provider: JsonRpcProvider = baseProvider()): Promise<Quote | null> {
+  const checkedIn = checkedContract(tokenIn, "input token contract");
+  const checkedOut = checkedContract(tokenOut, "output token contract");
+  if (checkedIn.toLowerCase() === checkedOut.toLowerCase()) {
+    throw new Error("Choose two different tokens — swapping a token for itself is not a trade.");
+  }
+  if (amountIn <= 0n) throw new Error("Enter an amount greater than zero.");
   const quoter = new Contract(QUOTER_V2_BASE, QUOTER_ABI, provider);
   let best: Quote | null = null;
+  let networkFailures = 0;
+  let answered = 0;
 
   for (const fee of FEE_TIERS) {
     try {
       const result = await quoter.quoteExactInputSingle.staticCall({
-        tokenIn,
-        tokenOut,
+        tokenIn: checkedIn,
+        tokenOut: checkedOut,
         amountIn,
         fee,
         sqrtPriceLimitX96: 0n,
       });
+      answered += 1;
       const amountOut = BigInt(result[0]);
-      if (!best || amountOut > best.amountOut) best = { tokenIn, tokenOut, fee, amountIn, amountOut };
-    } catch {
-      // No pool at this fee tier.
+      if (amountOut > 0n && (!best || amountOut > best.amountOut)) {
+        best = {
+          tokenIn: checkedIn,
+          tokenOut: checkedOut,
+          fee,
+          amountIn,
+          amountOut,
+          amountOutMin: minOutForSlippage(amountOut, LEGACY_SLIPPAGE_BPS),
+          slippageBps: LEGACY_SLIPPAGE_BPS,
+          quotedAt: Date.now(),
+        };
+      }
+    } catch (cause) {
+      if (isNetworkFailure(cause)) networkFailures += 1;
+      else answered += 1; // quoter reverted: no pool at this fee tier
     }
+  }
+  if (!best && networkFailures > 0 && answered === 0) {
+    throw new Error("Could not read a quote from Base (RPC/network failure) — that does not mean no pool exists. Try again in a moment.");
+  }
+  if (!best && networkFailures > 0) {
+    throw new Error("Quote reads partially failed on Base (RPC/network), so the best pool may have been missed. Try again in a moment.");
   }
   return best;
 }
 
 const ERC20_SPEND_ABI = [
+  "function balanceOf(address owner) view returns (uint256)",
+  "function decimals() view returns (uint8)",
   "function allowance(address owner, address spender) view returns (uint256)",
   "function approve(address spender, uint256 amount) returns (bool)",
 ];
 
-/** Execute the swap at the quoted fee tier, with slippage in basis points. */
-export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = 50) {
+/**
+ * Execute the swap at the quoted fee tier. Slippage is fixed at 0.5%;
+ * `slippageBps` may only tighten it, never widen past the quoted minimum.
+ * Awaits approval and swap receipts; a receipt timeout throws with the hash.
+ */
+export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = LEGACY_SLIPPAGE_BPS) {
   if (quote.amountIn <= BigInt(0) || quote.amountOut <= BigInt(0)) {
     throw new Error("Get a fresh quote before swapping.");
   }
-  const minOut = (quote.amountOut * BigInt(10_000 - slippageBps)) / 10_000n;
+  if (quoteExpired(quote.quotedAt, Date.now(), QUOTE_TTL_MS)) {
+    throw new Error("This quote has expired (quotes are valid for 30 seconds). Get a fresh quote before swapping — nothing was sent.");
+  }
+  if (slippageBps > LEGACY_SLIPPAGE_BPS) {
+    throw new Error("Slippage above 0.5% is not allowed in this wallet.");
+  }
+  const minOut = minOutForSlippage(quote.amountOut, slippageBps);
   // A decrypted device wallet has no provider; ethers cannot send without one.
   const signer = wallet.provider ? wallet : wallet.connect(baseProvider());
-  const router = new Contract(SWAP_ROUTER_02_BASE, ROUTER_ABI, signer);
   const owner = await wallet.getAddress();
+  await assertSignerOnBase(signer, owner);
+  const router = new Contract(SWAP_ROUTER_02_BASE, ROUTER_ABI, signer);
   const params = {
-    tokenIn: quote.tokenIn,
-    tokenOut: quote.tokenOut,
+    tokenIn: getAddress(quote.tokenIn),
+    tokenOut: getAddress(quote.tokenOut),
     fee: quote.fee,
     recipient: owner,
     amountIn: quote.amountIn,
     amountOutMinimum: minOut,
     sqrtPriceLimitX96: 0n,
   };
+  const provider = signer.provider;
+  if (!provider) throw new Error("Wallet provider is unavailable. Nothing was sent.");
+
   if (quote.tokenIn.toLowerCase() === WETH_BASE.toLowerCase()) {
     // SwapRouter02 wraps the ETH sent with the call; without the value the
     // router would try to pull WETH the wallet may not hold.
-    return router.exactInputSingle(params, { value: quote.amountIn });
+    const [balance, gas, feeData] = await Promise.all([
+      provider.getBalance(owner),
+      router.exactInputSingle.estimateGas(params, { value: quote.amountIn }),
+      provider.getFeeData(),
+    ]);
+    const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
+    if (balance < quote.amountIn + (gasPrice ? gas * gasPrice : 0n)) {
+      throw new Error("ETH amount plus Base gas exceeds your balance (" + formatUnits(balance, 18) + " ETH). Nothing was sent.");
+    }
+    await router.exactInputSingle.staticCall(params, { value: quote.amountIn });
+    if (quoteExpired(quote.quotedAt, Date.now(), QUOTE_TTL_MS)) {
+      throw new Error("The quote expired before signing. Get a fresh quote — nothing was sent.");
+    }
+    await assertSignerOnBase(signer, owner);
+    const tx = await router.exactInputSingle(params, { value: quote.amountIn });
+    return awaitReceipt(tx, "Swap");
   }
-  const token = new Contract(quote.tokenIn, ERC20_SPEND_ABI, signer);
-  const allowance = (await token.allowance(owner, SWAP_ROUTER_02_BASE)) as bigint;
-  if (allowance < quote.amountIn) {
+
+  const token = new Contract(getAddress(quote.tokenIn), ERC20_SPEND_ABI, signer);
+  const [balance, allowance] = await Promise.all([
+    token.balanceOf(owner) as Promise<bigint>,
+    token.allowance(owner, SWAP_ROUTER_02_BASE) as Promise<bigint>,
+  ]);
+  if (BigInt(balance) < quote.amountIn) {
+    throw new Error("Swap amount exceeds your token balance. Nothing was sent.");
+  }
+  if (BigInt(allowance) < quote.amountIn) {
+    const simulated = await token.approve.staticCall(SWAP_ROUTER_02_BASE, quote.amountIn);
+    if (simulated === false) throw new Error("The token contract refused the approval (returned false). Nothing was sent.");
+    await assertSignerOnBase(signer, owner);
     const approval = await token.approve(SWAP_ROUTER_02_BASE, quote.amountIn);
-    const receipt = await approval.wait();
-    if (!receipt || receipt.status !== 1) throw new Error("The token approval was not confirmed.");
+    await awaitReceipt(approval, "Token approval");
+    // Approval can outlive the quote; never execute a stale quote after it.
+    if (quoteExpired(quote.quotedAt, Date.now(), QUOTE_TTL_MS)) {
+      throw new Error("Token approval confirmed, but the quote expired while waiting. Get a fresh quote before swapping — no swap was sent. The exact-amount router allowance remains until used or revoked.");
+    }
   }
-  return router.exactInputSingle(params);
+  await router.exactInputSingle.staticCall(params);
+  if (quoteExpired(quote.quotedAt, Date.now(), QUOTE_TTL_MS)) {
+    throw new Error("The quote expired before signing. Get a fresh quote — nothing was sent.");
+  }
+  await assertSignerOnBase(signer, owner);
+  const tx = await router.exactInputSingle(params);
+  return awaitReceipt(tx, "Swap");
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { Check, Gem, Info, Plus, Tag, TagX } from "lucide-react";
 import { ethLabel, formatEth } from "@/lib/market/format";
@@ -26,6 +27,7 @@ function accentFor(item: MarketItem): string {
 export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selected?: boolean; onSelect?: (id: string) => void }) {
   const href = "/items/" + encodeURIComponent(item.id) + "/";
   const { rate } = useEthUsd();
+  const [imageFailed, setImageFailed] = useState(false);
   const usdLabel = formatUsd(item.priceEth, rate);
 
   return (
@@ -60,11 +62,12 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
 
       <Link href={href} className="block rounded-2xl outline-none focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-paper">
         <div className="relative aspect-square overflow-hidden bg-surface-2">
-          {item.image ? (
+          {item.image && !imageFailed ? (
             // Marketplace art is arbitrary user content from any gateway, so a
             // plain image element is used rather than a configured loader.
+            // alt="" — the item name is the adjacent link text below.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={item.image} alt={item.name} loading="lazy" decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-105" />
+            <img src={item.image} alt="" loading="lazy" decoding="async" onError={() => setImageFailed(true)} className="h-full w-full object-cover transition duration-500 group-hover:scale-105" />
           ) : (
             <div className="h-full w-full">
               <ArtworkUnavailable label={item.name} />
@@ -85,8 +88,8 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
         </div>
 
         <div className="p-2.5 sm:p-3">
-          <p title={item.collectionName} className="truncate text-[12px] text-mute">{item.collectionName}</p>
-          <p title={item.name} className="mt-0.5 truncate text-[14px] font-semibold text-paper">{item.name}</p>
+          <p title={item.collectionName} className="break-words text-[12px] text-mute">{item.collectionName}</p>
+          <p title={item.name} className="mt-0.5 break-words text-[14px] font-semibold text-paper">{item.name}</p>
 
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-line px-0 pt-2">
             <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint">

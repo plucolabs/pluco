@@ -219,15 +219,17 @@ export function ProfileView() {
       <p className="mt-3 text-[11px] leading-5 text-faint">Listed and Created counts come from the catalog scan. {CATALOG_SCAN_NOTE}</p>
       <section className="mt-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1 rounded-full border border-line bg-surface p-1" role="tablist" aria-label="Portfolio sections">
+          {/* Toggle-button view switcher (aria-pressed), consistent with
+              wallet/collection; not a tablist, so no tabpanel wiring owed. */}
+          <div className="flex items-center gap-1 rounded-full border border-line bg-surface p-1" role="group" aria-label="Portfolio sections">
             {([
               ["collected", "Collected", Grid2X2],
               ["listed", "Listed", Tag],
               ["created", "Created", Palette],
               ["activity", "Activity", Activity],
             ] as const).map(([value, label, Icon]) => (
-              <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => setTab(value)}
-                className={"inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[11.5px] transition " + (tab === value ? "bg-paper text-ink" : "text-mute hover:text-paper")}>
+              <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)}
+                className={"focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-2 text-[11.5px] transition " + (tab === value ? "bg-paper text-ink" : "text-mute hover:text-paper")}>
                 <Icon size={14} aria-hidden="true" /> {label}
               </button>
             ))}

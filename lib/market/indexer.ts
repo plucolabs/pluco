@@ -18,36 +18,46 @@
  */
 
 import { useEffect, useState } from "react";
-import { readMarketActivityRange, readMarketHead } from "./activity";
+import { marketplaceAddresses, readMarketActivityRange, readMarketHead } from "./activity";
 import {
   aggregateLifetime,
   coveragePercent,
   emptyIndex,
+  indexStorageKey,
   isComplete,
-  mergeEvents,
+  marketplaceCacheKey,
+  mergeEventsWithDropped,
   nextChunk,
   parseIndexCache,
   INITIAL_CHUNK_BLOCKS,
   MAX_CHUNKS_PER_SESSION,
   MIN_CHUNK_BLOCKS,
-  INDEX_STORAGE_KEY,
   type IndexCache,
   type LifetimeStats,
 } from "./indexer-core";
 
 export * from "./indexer-core";
 
-function readCache(): IndexCache {
+/**
+ * Cache is keyed to the marketplace contract set it was scanned from:
+ * a different set (cutover, config change) reads as empty and rescans,
+ * never as this marketplace's history. Legacy unkeyed caches are ignored
+ * the same way rather than trusted.
+ */
+function readCache(addresses: string[]): IndexCache {
   try {
-    return parseIndexCache(window.localStorage.getItem(INDEX_STORAGE_KEY));
+    return parseIndexCache(
+      window.localStorage.getItem(indexStorageKey(addresses)),
+      marketplaceCacheKey(addresses)
+    );
   } catch {
     return emptyIndex();
   }
 }
 
-function writeCache(cache: IndexCache) {
+function writeCache(cache: IndexCache, addresses: string[]) {
   try {
-    window.localStorage.setItem(INDEX_STORAGE_KEY, JSON.stringify(cache));
+    window.localStorage.setItem(indexStorageKey(addresses), JSON.stringify(cache));
   } catch {
     // Storage full/blocked: in-memory state still applies this session.
   }
@@ -83,11 +93,16 @@ function publish(cache: IndexCache, scanning: boolean, error: string | null) {
 function startScan() {
   if (sharedScan || typeof window === "undefined") return;
   sharedScan = (async () => {
-    let cache = readCache();
-    publish(cache, true, null);
     let chunkBlocks = INITIAL_CHUNK_BLOCKS;
     let failures = 0;
+    let cache = current?.cache ?? emptyIndex();
     try {
+      // Resolve the marketplace set first so the cache read is keyed to
+      // it; nothing unkeyed is ever published as current history.
+      const addresses = await marketplaceAddresses();
+      const key = marketplaceCacheKey(addresses);
+      cache = readCache(addresses);
+      publish(cache, true, null);
       const head = await readMarketHead();
       cache = { ...cache, deploymentBlock: head.deploymentBlock };
       for (let i = 0; i < MAX_CHUNKS_PER_SESSION; i += 1) {
@@ -95,15 +110,28 @@ function startScan() {
         if (!chunk) break;
         try {
           const page = await readMarketActivityRange(chunk.fromBlock, chunk.toBlock);
+          if (page.marketplaceKey !== key) {
+            // Config changed under the scan: never merge another
+            // marketplace set's events into this cache.
+            publish(cache, false, "Lifetime scan paused: marketplace configuration changed.");
+            return;
+          }
+          const merged = mergeEventsWithDropped(cache.events, page.events, cache.droppedEvents ?? 0);
           cache = {
             version: 1,
             scannedFrom: cache.scannedTo < cache.scannedFrom ? chunk.fromBlock : Math.min(cache.scannedFrom, chunk.fromBlock),
             scannedTo: Math.max(cache.scannedTo, chunk.toBlock),
             deploymentBlock: head.deploymentBlock,
-            events: mergeEvents(cache.events, page.events),
+            events: merged.events,
             updatedAt: Date.now(),
+            // Persisted so completeness downgrades honestly: dropped at
+            // the storage cap or failed to decode = found-so-far, and
+            // isComplete/coveragePercent already refuse "lifetime".
+            droppedEvents: merged.droppedEvents,
+            decodeFailures: (cache.decodeFailures ?? 0) + page.decodeFailures,
+            marketplaceKey: key,
           };
-          writeCache(cache);
+          writeCache(cache, addresses);
           publish(cache, true, null);
           failures = 0;
           await sleep(250);
@@ -143,7 +171,9 @@ export function useLifetimeIndex(enabled = true): IndexState {
     const listener = (cache: IndexCache, scanning: boolean, error: string | null) =>
       setState({ cache, scanning, error });
     listeners.add(listener);
-    if (!current) publish(readCache(), false, null);
+    // No synchronous cache publish: the keyed cache is read inside the
+    // scan once the marketplace set is known, so an unkeyed or
+    // other-marketplace cache never paints as current history.
     startScan();
     return () => {
       listeners.delete(listener);

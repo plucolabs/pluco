@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { formatEth } from "@/lib/market/format";
+import { formatEther } from "ethers";
 import { MarketItem } from "@/lib/market/types";
 import { ShoppingCart, Tag, X } from "lucide-react";
 
@@ -18,7 +18,7 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
   const priced = items.filter((item) => item.priceWei !== null);
   const totalWei = priced.reduce((sum, item) => sum + BigInt(item.priceWei as string), 0n);
   const averageWei = priced.length ? totalWei / BigInt(priced.length) : 0n;
-  const eth = (wei: bigint) => formatEth(Number(wei) / 1e18);
+  const eth = (wei: bigint) => formatEther(wei);
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
@@ -30,7 +30,7 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
             </p>
             <p className="num flex flex-wrap items-center gap-x-1.5 text-[13px] text-paper">
               <Tag size={14} aria-hidden="true" className="text-faint" />
-              {priced.length ? <>{eth(totalWei)} ETH total<span className="ml-2 text-faint">· avg ≈{eth(averageWei)} ETH (approximate, integer-divided)</span></> : "No priced listings selected"}
+              {priced.length ? <>{eth(totalWei)} ETH total<span className="ml-2 text-faint">· avg {eth(averageWei)} ETH (integer-divided, may truncate below 1 wei per item)</span></> : "No priced listings selected"}
             </p>
             <p className="mt-0.5 text-[10.5px] leading-4 text-faint">
               Total is the exact sum of listing prices; gas excluded. One listing per transaction — buy from each item page.

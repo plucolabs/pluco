@@ -27,6 +27,9 @@ import { CURATED_TOKENS, NATIVE_ETH } from "./tokens.ts";
 export const PRICE_POLL_MS = 20_000;
 export const PRICE_BACKOFF_CAP_MS = 120_000;
 const COINGECKO_MIN_INTERVAL_MS = 60_000;
+/** Full pair lists (deep-pool selection) refresh at most once a minute;
+ *  the 20s price poll reuses the cached lists between refreshes. */
+export const PAIR_LIST_INTERVAL_MS = 60_000;
 const FETCH_TIMEOUT_MS = 10_000;
 
 export type TokenPrice = {
@@ -299,6 +302,17 @@ export function pollDelayMs(failures: number): number {
   return Math.min(PRICE_POLL_MS * 2 ** failures, PRICE_BACKOFF_CAP_MS);
 }
 
+/** Retry-After header (delta-seconds or HTTP date) as ms, capped. */
+export function parseRetryAfterMs(value: string | null | undefined, now = Date.now()): number | null {
+  if (!value) return null;
+  const seconds = Number(value);
+  const ms = Number.isFinite(seconds) && seconds >= 0
+    ? seconds * 1000
+    : Date.parse(value) - now;
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  return Math.min(ms, PRICE_BACKOFF_CAP_MS);
+}
+
 /** "3s ago" / "2m ago" age label, or null when never updated. */
 export function priceAgeLabel(updatedAt: number, now: number): string | null {
   if (!updatedAt) return null;
@@ -339,6 +353,11 @@ let inFlight: Promise<void> | null = null;
 let timer: number | null = null;
 let consumers = 0;
 let lastCoinGeckoAt = 0;
+let pairListsCache: unknown[] = [];
+let pairListsAt = 0;
+let pairFailures = 0;
+let pairNextAllowedAt = 0;
+let retryAfterMs = 0;
 const listeners = new Set<() => void>();
 
 function setState(next: TokenPricesState) {
@@ -352,23 +371,48 @@ async function fetchJson(url: string): Promise<unknown> {
     cache: "no-store",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  if (!response.ok) throw new Error(url.split("/")[2] + " responded " + response.status);
+  if (!response.ok) {
+    const error = new Error(url.split("/")[2] + " responded " + response.status) as Error & { retryAfterMs?: number | null };
+    error.retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+    throw error;
+  }
   return response.json();
 }
 
 async function poll(): Promise<void> {
   try {
-    const batches = await Promise.all(DEXSCREENER_ENDPOINTS.map((url) => fetchJson(url)));
-    // Full pair lists for the anchor tokens, best-effort: selection
-    // needs the deep pools tokens/v1 doesn't return. A failure here
-    // degrades to batch-only selection, never to no prices.
-    const pairLists = await Promise.allSettled(
-      DEXSCREENER_PAIR_ENDPOINTS.map((url) => fetchJson(url))
-    );
+    // Batches and (when due) pair lists run in parallel, not in series.
+    // Pair lists refresh at most every 60s; a pair-list failure backs
+    // off (honouring Retry-After) and the cached lists keep serving
+    // deep-pool selection meanwhile.
+    const pairDue = Date.now() - pairListsAt >= PAIR_LIST_INTERVAL_MS && Date.now() >= pairNextAllowedAt;
+    const [batches, pairResults] = await Promise.all([
+      Promise.all(DEXSCREENER_ENDPOINTS.map((url) => fetchJson(url))),
+      pairDue
+        ? Promise.allSettled(DEXSCREENER_PAIR_ENDPOINTS.map((url) => fetchJson(url)))
+        : Promise.resolve(null),
+    ]);
+    if (pairResults) {
+      const fulfilled = pairResults.filter(
+        (r): r is PromiseFulfilledResult<unknown> => r.status === "fulfilled" && Array.isArray(r.value)
+      );
+      if (fulfilled.length) {
+        pairListsCache = fulfilled.flatMap((r) => r.value as unknown[]);
+        pairListsAt = Date.now();
+      }
+      if (fulfilled.length < pairResults.length) {
+        pairFailures += 1;
+        const retryAfter = Math.max(0, ...pairResults.map((r) =>
+          r.status === "rejected" ? ((r.reason as { retryAfterMs?: number | null })?.retryAfterMs ?? 0) : 0));
+        pairNextAllowedAt = Date.now() + Math.max(retryAfter, pollDelayMs(pairFailures));
+      } else {
+        pairFailures = 0;
+        pairNextAllowedAt = 0;
+      }
+    }
     const primary = parseDexScreenerPrices([
       ...batches.flatMap((b) => (Array.isArray(b) ? b : [])),
-      ...pairLists.flatMap((r) =>
-        r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []),
+      ...pairListsCache,
     ]);
     if (!Object.keys(primary).length) throw new Error("DexScreener returned no curated prices");
     let prices = primary;
@@ -381,9 +425,11 @@ async function poll(): Promise<void> {
       }
     }
     failures = 0;
+    retryAfterMs = 0;
     setState({ prices, updatedAt: Date.now(), stale: false, loading: false });
-  } catch {
+  } catch (error) {
     failures += 1;
+    retryAfterMs = (error as { retryAfterMs?: number | null })?.retryAfterMs ?? 0;
     // Keep last-known prices, marked stale with their original age.
     setState({ ...state, stale: state.updatedAt > 0, loading: false });
   } finally {
@@ -402,7 +448,7 @@ function schedule() {
       return;
     }
     if (!inFlight) inFlight = poll();
-  }, pollDelayMs(failures));
+  }, Math.max(pollDelayMs(failures), retryAfterMs));
 }
 
 function ensurePolling() {

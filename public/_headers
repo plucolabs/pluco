@@ -1,0 +1,22 @@
+# Static-asset response headers (Cloudflare Workers Static Assets).
+# OpenNext copies public/ into .open-next/assets, and the assets binding
+# applies this file to asset responses only; Worker-rendered routes get
+# the equivalent headers from next.config.ts headers(). Keep both in sync.
+# No CORP/COOP here: /og/* images are fetched cross-origin by social
+# crawlers and embedders, and these are public files by design.
+
+/_next/static/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/og/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/config.json
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cache-Control: no-store

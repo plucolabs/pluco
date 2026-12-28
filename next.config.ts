@@ -49,6 +49,12 @@ const nextConfig: NextConfig = {
       "base-uri 'self'",
       "form-action 'self' https://auth.privy.io",
       "frame-ancestors 'self'",
+      // Reports go to the in-app sink (app/api/csp-report), which logs
+      // only directive + disposition. report-to is the Reporting API
+      // path; report-uri covers browsers without it. Trailing slash
+      // matches trailingSlash routing so reports are not redirected.
+      "report-to csp",
+      "report-uri /api/csp-report/",
     ].join("; ");
     return [
       {
@@ -57,12 +63,13 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=()" },
           { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
           // allow-popups (not plain same-origin) so Privy/Google sign-in and
           // wallet popups keep their opener link and can post back.
           { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
           { key: "Content-Security-Policy-Report-Only", value: cspReportOnly },
+          { key: "Reporting-Endpoints", value: 'csp="/api/csp-report/"' },
         ],
       },
     ];

@@ -4,7 +4,6 @@ import "./globals.css";
 import "./glass.css";
 import { Navbar } from "@/components/layout/navbar";
 import { SiteFooter } from "@/components/layout/site-footer";
-import { MotionProvider } from "@/components/ui/motion-provider";
 import { WalletProvider } from "@/components/account/wallet-provider";
 import { AccountGate } from "@/components/account/account-gate";
 import { asset } from "@/lib/asset";
@@ -83,13 +82,11 @@ export default function RootLayout({
       <body className="flex min-h-screen flex-col">
         <a href="#main-content" className="skip-link">Skip to content</a>
         <WalletProvider>
-          <MotionProvider>
-            <AccountGate>
-              <Navbar />
-              <div id="main-content" tabIndex={-1} className="flex w-full flex-1 flex-col outline-none">{children}</div>
-              <SiteFooter />
-            </AccountGate>
-          </MotionProvider>
+          <AccountGate>
+            <Navbar />
+            <div id="main-content" tabIndex={-1} className="flex w-full flex-1 flex-col outline-none">{children}</div>
+            <SiteFooter />
+          </AccountGate>
         </WalletProvider>
       </body>
     </html>

@@ -471,20 +471,20 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <h1 className="mt-1.5 flex flex-wrap items-center gap-2 text-[32px] font-semibold leading-tight tracking-[-0.02em] sm:text-[40px]">
             {name}
             {data.active ? (
-              <VerifiedBadge size={18} label="Registered in the PLUCO registry" className="text-accent-2" />
+              <VerifiedBadge size={18} label="Active in the PLUCO registry — registration is not identity or authenticity verification" className="text-accent-2" />
             ) : null}
           </h1>
           <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13.5px] text-body">
             <User size={14} aria-hidden="true" className="text-faint" />
-            Created by{" "}
+            Registered by{" "}
             <Link href={"/profile/view/?address=" + data.artist} className="inline-flex min-h-11 items-center font-mono text-[13px] text-paper hover:underline">
               {shortAddress(data.artist)}
             </Link>
             <span aria-hidden="true">·</span>
             {data.active ? (
-              <span className="inline-flex items-center gap-1"><VerifiedBadge size={14} label="Listed in the registry" />Listed in the registry</span>
+              <span className="inline-flex items-center gap-1"><VerifiedBadge size={14} label="Active in the registry — not identity-verified" />Active in the registry</span>
             ) : (
-              <span className="inline-flex items-center gap-1"><Ban size={14} aria-hidden="true" />Delisted by the artist</span>
+              <span className="inline-flex items-center gap-1"><Ban size={14} aria-hidden="true" />Not active in the registry (delisted by the registrant or the registry owner)</span>
             )}
             <span aria-hidden="true">·</span>
             <span className="inline-flex items-center gap-1"><Clock size={14} aria-hidden="true" className="text-faint" />Registered <span title={new Date(data.registeredAt * 1000).toLocaleString()}>{new Date(data.registeredAt * 1000).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</span></span>
@@ -493,8 +493,10 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
             <p className="mt-3 max-w-[720px] text-[14px] leading-6 text-body">{meta.description}</p>
           ) : null}
           <p className="mt-3 max-w-[720px] text-[12px] leading-5 text-faint">
-            Registry listing confirms this contract is registered, not that artist identity, ownership,
-            artwork authenticity or provenance has been independently verified.
+            Registry listing confirms only that this contract was registered by the address above —
+            for a contract with no owner, anyone can register it. Artist identity, ownership,
+            artwork authenticity and provenance have not been independently verified; check the
+            contract address before buying.
           </p>
         </div>
 
@@ -518,14 +520,14 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <Stat
             label="Recent volume"
             icon={STAT_ICONS.volume}
-            hint={saleStats ? compact(saleStats.sales) + " sales in window" : events ? "0 sales in window" : activityError ? "activity unavailable" : "indexed window"}
+            hint={activityError ? "unknown — activity unavailable" : saleStats ? compact(saleStats.sales) + " sales in window" : events ? "0 sales in window" : "indexed window"}
           >
-            {saleStats === null ? (events ? <><EthIcon size={12} className="text-accent-2" />0 ETH</> : "—") : <><EthIcon size={12} className="text-accent-2" />{formatEth(saleStats.volumeEth)} ETH</>}
+            {activityError ? "—" : saleStats === null ? (events ? <><EthIcon size={12} className="text-accent-2" />0 ETH</> : "—") : <><EthIcon size={12} className="text-accent-2" />{formatEth(saleStats.volumeEth)} ETH</>}
           </Stat>
           <Stat
             label={lifetime.complete ? "Lifetime volume" : "Volume found so far"}
             icon={STAT_ICONS.volume}
-            hint={lifetimeStats ? compact(lifetimeStats.sales) + (lifetime.complete ? " lifetime sales" : " sales in scanned history") : lifetime.complete ? "no sales since deployment" : "history still scanning"}
+            hint={lifetimeStats ? compact(lifetimeStats.sales) + (lifetime.complete ? " lifetime sales" : ` sales found through block ${lifetime.cache.scannedTo.toLocaleString()}`) : lifetime.complete ? "no sales since deployment" : "history still scanning"}
           >
             {lifetimeStats === null ? (lifetime.complete ? <><EthIcon size={12} className="text-accent-2" />0 ETH</> : "—") : <><EthIcon size={12} className="text-accent-2" />{formatEth(lifetimeStats.volumeEth)} ETH</>}
           </Stat>
@@ -580,7 +582,9 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
         </div>
 
         {/* Tabs */}
-        <div className="mt-8 flex gap-1 border-b border-line" role="tablist" aria-label="Collection sections">
+        {/* Toggle-button view switcher (aria-pressed), consistent with
+            wallet/profile; not a tablist, so no tabpanel wiring owed. */}
+        <div className="mt-8 flex gap-1 border-b border-line" role="group" aria-label="Collection sections">
           {([
             ["items", "Items", items.length, Grid2X2],
             ["activity", "Activity", events?.length ?? null, Activity],
@@ -589,8 +593,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
             <button
               key={value}
               type="button"
-              role="tab"
-              aria-selected={tab === value}
+              aria-pressed={tab === value}
               onClick={() => setTab(value)}
               className={cn(
                 "focus-ring -mb-px inline-flex min-h-11 items-center gap-1.5 border-b-2 px-4 py-2.5 text-[13.5px] font-medium transition",

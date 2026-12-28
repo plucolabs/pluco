@@ -6,14 +6,16 @@
  * stored only in this browser — is kept below, clearly labelled as such.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Interface, formatUnits } from "ethers";
 import { AlertTriangle, Check, Copy, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { WalletPanel } from "@/components/account/wallet-panel";
 import { EmbeddedWalletSetup } from "@/components/account/embedded-wallet-setup";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth } from "@/lib/chain-config";
-import { baseProvider, readEthBalance, readToken } from "@/lib/wallet/assets";
+import { getBaseProvider, withTimeout } from "@/lib/rpc";
+import { multicall } from "@/lib/onchain";
 import { CURATED_TOKENS, NATIVE_ETH, tokenPagePath } from "@/lib/tokens";
 import { TokenIcon } from "@/components/ui/token-icon";
 import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
@@ -47,46 +49,60 @@ export default function AppWallet() {
     setSort(next.sort);
     try { window.localStorage.setItem(PORTFOLIO_PREFS_KEY, JSON.stringify(next)); } catch { /* session only */ }
   };
-  const [clock, setClock] = useState(0);
-  useEffect(() => {
-    queueMicrotask(() => setClock(Date.now()));
-    const timer = window.setInterval(() => setClock(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
+  // One Multicall3 eth_call for every curated balanceOf (decimals and
+  // symbol are known locally from the verified curated list), through
+  // the fallback provider with a timeout — not ~50 tokens x 4 reads
+  // against a single RPC endpoint.
+  const loadTokenBalances = useCallback(async (owner: string) => {
+    const tokens = CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH);
+    const iface = new Interface(["function balanceOf(address) view returns (uint256)"]);
+    try {
+      const rows = await withTimeout(
+        multicall(tokens.map((token) => ({ target: token.address, iface, fragment: "balanceOf", args: [owner] }))),
+        20_000,
+        "Token balance read timed out."
+      );
+      return Object.fromEntries(tokens.map((token, i) => {
+        const raw = rows[i]?.[0];
+        return [token.address.toLowerCase(), raw === undefined || raw === null ? "—" : formatUnits(BigInt(raw as bigint), token.decimals)];
+      }));
+    } catch {
+      return Object.fromEntries(tokens.map((token) => [token.address.toLowerCase(), "—"]));
+    }
   }, []);
 
   useEffect(() => {
     if (!account) { queueMicrotask(() => setTokenBalances({})); return; }
     let live = true;
-    const rpc = baseProvider();
-    void Promise.all(CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH).map(async (token) => {
-      try {
-        const balance = await readToken(token.address, account, rpc);
-        return [token.address.toLowerCase(), balance.formatted] as const;
-      } catch { return [token.address.toLowerCase(), "—"] as const; }
-    })).then((rows) => { if (live) setTokenBalances(Object.fromEntries(rows)); });
+    void loadTokenBalances(account).then((rows) => { if (live) setTokenBalances(rows); });
     return () => { live = false; };
-  }, [account]);
+  }, [account, loadTokenBalances]);
 
+  const refreshing = useRef(false);
   const refreshBalance = useCallback(async () => {
     if (!account) {
       setBalance(null);
       setBalanceError(null);
       return;
     }
+    if (refreshing.current) return;
+    refreshing.current = true;
     setLoadingBalance(true);
     setBalanceError(null);
     try {
-      // Public Base RPC read (readEthBalance defaults to mainnet.base.org);
-      // formatEth keeps full precision, trimming only trailing zeros.
-      const wei = await readEthBalance(account);
+      // Fallback-provider read with a timeout; formatEth keeps full
+      // precision, trimming only trailing zeros.
+      const wei = await withTimeout(getBaseProvider().getBalance(account), 15_000, "Balance read timed out.");
       setBalance(formatEth(wei));
     } catch {
       setBalance(null);
       setBalanceError("Could not read your Base balance. Check your connection and retry.");
     } finally {
+      refreshing.current = false;
       setLoadingBalance(false);
     }
-  }, [account]);
+    if (account) void loadTokenBalances(account).then(setTokenBalances);
+  }, [account, loadTokenBalances]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -195,7 +211,7 @@ export default function AppWallet() {
                 <Link href="/trade" className="inline-flex min-h-11 items-center text-[11px] text-mute underline underline-offset-4 hover:text-paper">Trade tokens</Link>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-                <LiveIndicator feed={priceFeed} now={clock} />
+                <LiveIndicator feed={priceFeed} />
                 <p className="num text-[12px] text-body">
                   {(() => {
                     let total = usdValue(Number(balance), priceFor(priceFeed, NATIVE_ETH)) ?? 0;
@@ -208,7 +224,7 @@ export default function AppWallet() {
                       else if (value === null && Number(raw.replace(/,/g, "")) > 0) complete = false;
                       else if (value !== null) total += value;
                     }
-                    return balance === null && Object.keys(tokenBalances).length === 0 ? "Total ≈ —" : "Total ≈ " + formatTokenPrice(total) + (complete ? "" : " (partial)");
+                    return balance === null && Object.keys(tokenBalances).length === 0 ? "Total (ETH + curated tokens) ≈ —" : "Total (ETH + curated tokens) ≈ " + formatTokenPrice(total) + (complete ? "" : " (partial)");
                   })()}
                 </p>
               </div>
@@ -258,7 +274,7 @@ export default function AppWallet() {
                   <li key={token.address} className="flex items-center justify-between gap-3 py-2.5">
                     <Link href={tokenPagePath(token)} className="flex min-h-[44px] min-w-0 items-center gap-2.5 text-[13px] text-paper" aria-label={token.symbol + " price and data"}>
                       <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
-                      <span className="shrink-0">{token.symbol}</span> <span title={token.name} className="min-w-0 truncate text-[11px] text-mute">{token.name}</span>
+                      <span className="shrink-0">{token.symbol}</span> <span title={token.name} className="min-w-0 break-words text-[11px] text-mute">{token.name}</span>
                     </Link>
                     <span className="shrink-0 text-right">
                       <span className="num block text-[13px] text-body">{(() => { const raw = tokenBalances[token.address.toLowerCase()]; const parsed = parseBalance(raw); return raw === "—" ? "—" : parsed === null ? "…" : parsed.toLocaleString(undefined, { maximumFractionDigits: 6 }); })()} {token.symbol}</span>

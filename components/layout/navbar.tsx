@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -29,8 +30,14 @@ import {
   X, ArrowRightLeft } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { WalletButton } from "../account/wallet-button";
-import { AlertsButton } from "./alerts-button";
-import { SearchResults } from "./search-results";
+// Alerts (activity polling) and search results (catalog reads) are
+// split out of the header bundle: search loads on first focus/query,
+// alerts as its own chunk behind a same-size placeholder.
+const AlertsButton = dynamic(() => import("./alerts-button").then((m) => m.AlertsButton), {
+  ssr: false,
+  loading: () => <span aria-hidden="true" className="inline-flex h-11 w-10 sm:w-11" />,
+});
+const SearchResults = dynamic(() => import("./search-results").then((m) => m.SearchResults), { ssr: false });
 import { WalletAvatar } from "../account/wallet-avatar";
 import { useWallet } from "../account/wallet-provider";
 import { supabaseBrowser } from "@/lib/supabase";
@@ -67,6 +74,9 @@ export function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
+  const [activeOption, setActiveOption] = useState(-1);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const { account, activeName, onBase, chainId, error: walletError, switchToBase, disconnect } = useWallet();
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -89,6 +99,32 @@ export function Navbar() {
     router.push(value ? "/explore/?q=" + encodeURIComponent(value) : "/explore/");
   }
 
+  /** Combobox keys for both search inputs: arrows move the highlighted
+   *  option, Enter opens it, Escape closes the list (focus stays). */
+  function searchKeyDown(listId: string) {
+    return (event: React.KeyboardEvent<HTMLInputElement>) => {
+      const options = Array.from(document.querySelectorAll<HTMLElement>("#" + listId + ' [role="option"]'));
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (!options.length) return;
+        event.preventDefault();
+        setSearchFocused(true);
+        setActiveOption((current) => {
+          const next = event.key === "ArrowDown"
+            ? Math.min(options.length - 1, current + 1)
+            : Math.max(-1, current - 1);
+          options[next]?.scrollIntoView({ block: "nearest" });
+          return next;
+        });
+      } else if (event.key === "Enter" && activeOption >= 0 && options[activeOption]) {
+        event.preventDefault();
+        options[activeOption].click();
+      } else if (event.key === "Escape") {
+        setSearchFocused(false);
+        setActiveOption(-1);
+      }
+    };
+  }
+
   useEffect(() => {
     if (!open) return;
     drawerOpenerRef.current = document.activeElement as HTMLElement | null;
@@ -100,7 +136,7 @@ export function Navbar() {
       if (event.key === "Escape") setOpen(false);
       if (event.key === "Tab" && drawer) {
         const focusable = Array.from(
-          drawer.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled])"),
+          drawer.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"),
         ).filter((el) => el.offsetParent !== null);
         if (focusable.length === 0) return;
         const first = focusable[0];
@@ -124,8 +160,14 @@ export function Navbar() {
 
       useEffect(() => {
         if (!menuOpen) return;
+        // Move focus into the menu (container, so no keyboard pops up
+        // on mobile) and return it to the menu button on Escape.
+        menuRef.current?.focus();
         function onKeyDown(event: KeyboardEvent) {
-          if (event.key === "Escape") setMenuOpen(false);
+          if (event.key === "Escape") {
+            setMenuOpen(false);
+            menuButtonRef.current?.focus();
+          }
         }
         document.addEventListener("keydown", onKeyDown);
         return () => document.removeEventListener("keydown", onKeyDown);
@@ -179,21 +221,36 @@ export function Navbar() {
               wallet panel inside it) above hero z-10 wrappers; the account
               drawer below sits higher still at z-[110]. */}
           <header className="fixed inset-x-0 top-0 z-[90] border-b border-line bg-ink/95 backdrop-blur-xl">
-        <div className="wrap relative flex h-[64px] items-center gap-3 sm:gap-5">
+        <div className="wrap relative flex h-[64px] items-center gap-2 px-[12px] min-[400px]:px-[18px] sm:gap-5 sm:px-6">
           <div className="flex min-w-0 items-center">
             <Logo small />
           </div>
 
-          <form onSubmit={search} className="glass relative hidden min-w-[220px] flex-1 items-center rounded-xl border border-line md:flex" role="search">
+          <form
+            onSubmit={search}
+            onBlur={(event) => {
+              // Focus-within: keep results open while focus is anywhere
+              // inside the form (input, clear button, an option).
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setSearchFocused(false);
+                setActiveOption(-1);
+              }
+            }}
+            className="glass relative hidden min-w-[220px] flex-1 items-center rounded-xl border border-line md:flex" role="search">
             <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
             <input
               data-bare
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => { setQuery(event.target.value); setActiveOption(-1); }}
               onFocus={() => setSearchFocused(true)}
-              onBlur={() => window.setTimeout(() => setSearchFocused(false), 150)}
+              onKeyDown={searchKeyDown("navbar-search-results")}
               placeholder="Search tokens, collections and items"
               aria-label="Search tokens, collections and items"
+              role="combobox"
+              aria-expanded={searchFocused && query.trim().length >= 2}
+              aria-controls="navbar-search-results"
+              aria-activedescendant={activeOption >= 0 ? "navbar-search-results-option-" + activeOption : undefined}
+              aria-autocomplete="list"
               className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-faint"
             />
             {query ? (
@@ -206,8 +263,8 @@ export function Navbar() {
                 <X size={14} aria-hidden="true" />
               </button>
             ) : null}
-            {searchFocused ? (
-              <SearchResults query={query} onNavigate={() => { setSearchFocused(false); setQuery(""); }} />
+            {searchFocused && query.trim().length >= 2 ? (
+              <SearchResults id="navbar-search-results" activeIndex={activeOption} query={query} onNavigate={() => { setSearchFocused(false); setActiveOption(-1); setQuery(""); }} />
             ) : null}
           </form>
 
@@ -228,10 +285,13 @@ export function Navbar() {
             })}
           </nav>
 
-          <div className="ml-auto flex min-w-0 items-center justify-end gap-2">
+          <div className="ml-auto flex min-w-0 items-center justify-end gap-1 sm:gap-2">
                 <button
+                  ref={menuButtonRef}
                   type="button"
                   aria-label={menuOpen ? "Close menu" : "Open menu"}
+                  aria-haspopup="true"
+                  aria-controls="navbar-mobile-menu"
                   aria-expanded={menuOpen}
                   onClick={() => { setOpen(false); setMenuOpen((value) => !value); }}
                   className="touch-target glass focus-ring inline-flex h-9 w-9 items-center justify-center rounded-full text-paper xl:hidden"
@@ -251,20 +311,22 @@ export function Navbar() {
                 <WalletAvatar address={address} size={36} />
               </button>
             ) : (
-              <WalletButton className="px-3 text-[12px]" />
+              <WalletButton className="px-2.5 text-[11.5px] min-[400px]:px-3 min-[400px]:text-[12px]" />
             )}
           </div>
         </div>
       </header>
 
           {menuOpen && (
-            <div className="fixed inset-x-0 top-[52px] z-[80] max-h-[calc(100dvh-52px)] overflow-y-auto overscroll-contain border-b border-line bg-ink/95 px-[18px] pb-5 pt-2 backdrop-blur-xl sm:top-[64px] sm:max-h-[calc(100dvh-64px)] sm:px-6 xl:hidden">
+            <div ref={menuRef} id="navbar-mobile-menu" tabIndex={-1} aria-label="Menu" className="fixed inset-x-0 top-[52px] z-[80] outline-none max-h-[calc(100dvh-52px)] overflow-y-auto overscroll-contain border-b border-line bg-ink/95 px-[18px] pb-5 pt-2 backdrop-blur-xl sm:top-[64px] sm:max-h-[calc(100dvh-64px)] sm:px-6 xl:hidden">
               <form onSubmit={search} className="glass relative mb-3 flex items-center rounded-xl border border-line md:hidden" role="search">
                 <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
-                <input data-bare value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-faint" />
+                <input data-bare value={query} onChange={(e) => { setQuery(e.target.value); setActiveOption(-1); }} onKeyDown={searchKeyDown("navbar-mobile-search-results")} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" role="combobox" aria-expanded={query.trim().length >= 2} aria-controls="navbar-mobile-search-results" aria-activedescendant={activeOption >= 0 ? "navbar-mobile-search-results-option-" + activeOption : undefined} aria-autocomplete="list" className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-faint" />
                 {query ? <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="touch-target focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint hover:text-paper"><X size={14} aria-hidden="true" /></button> : null}
               </form>
-              <SearchResults query={query} variant="inline" onNavigate={() => { setMenuOpen(false); setQuery(""); }} />
+              {query.trim().length >= 2 ? (
+                <SearchResults id="navbar-mobile-search-results" activeIndex={activeOption} query={query} variant="inline" onNavigate={() => { setMenuOpen(false); setActiveOption(-1); setQuery(""); }} />
+              ) : null}
               <nav className="grid gap-0.5" aria-label="Menu">
                 {primary.map(({ label, href, icon: Icon }) => (
                   <Link
@@ -323,7 +385,7 @@ export function Navbar() {
               <div className="flex items-center gap-3">
                 <WalletAvatar address={address ?? ""} size={40} />
                 <div className="min-w-0">
-                  <p className="truncate text-[15px] font-semibold text-paper">{activeName || "Wallet"}</p>
+                  <p className="break-words text-[15px] font-semibold text-paper">{activeName || "Wallet"}</p>
                   <p className="mt-0.5 truncate font-mono text-[11px] text-mute" title={address ?? undefined}>
                     {address ? address.slice(0, 6) + "…" + address.slice(-4) : "No wallet yet"}
                   </p>
@@ -412,7 +474,7 @@ export function Navbar() {
               ) : null}
               {accountEmail ? (
                 <div className="mt-1 border-t border-line pt-3">
-                  <p className="truncate px-2 text-[11px] text-mute" title={accountEmail}>
+                  <p className="break-all px-2 text-[11px] text-mute" title={accountEmail}>
                     PLUCO account · {accountEmail}
                   </p>
                   {signOutError ? (

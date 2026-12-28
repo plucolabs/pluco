@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { BrowserProvider, Contract, formatEther, parseEther } from "ethers";
 import { Ban, ExternalLink, Loader2, Pencil, RefreshCw, ShieldOff, Tag } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { waitForReceipt } from "@/lib/rpc";
 import { invalidateCatalog } from "@/lib/market/use-catalog";
+import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace } from "@/lib/tx-errors";
 
 const ABI = [
   "function updatePrice(uint256 listingId,uint256 price)",
@@ -34,6 +35,8 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
   const [txHash, setTxHash] = useState("");
   const [cancelled, setCancelled] = useState(false);
   const [revoked, setRevoked] = useState(false);
+  const inFlight = useRef(false);
+  const [unknownOutcome, setUnknownOutcome] = useState<string | null>(null);
 
   if (!account || account.toLowerCase() !== seller.toLowerCase()) return null;
 
@@ -41,16 +44,32 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
     if (!provider || !account) throw new Error("Reconnect the wallet that created this listing.");
     const config = await loadChainConfig();
     if (!marketplaceAddress || config.chainId !== BASE_MAINNET) throw new Error("The Base marketplace is not configured.");
+    if (!isAllowedMarketplace(marketplaceAddress, config)) {
+      throw new Error("This listing's marketplace (" + marketplaceAddress + ") is not the configured PLUCO marketplace. Nothing was sent.");
+    }
     await switchChain(BASE_MAINNET);
     const wallet = new BrowserProvider(provider as never);
     const signer = await wallet.getSigner();
-    if ((await signer.getAddress()).toLowerCase() !== account.toLowerCase()) {
-      throw new Error("The wallet account changed. Reconnect the wallet that created this listing.");
+    const assertNow = async () => {
+      const [network, address] = await Promise.all([wallet.getNetwork(), signer.getAddress()]);
+      assertBaseAndAccount(network.chainId, address, account);
+    };
+    await assertNow();
+    return { signer, assertNow };
+  }
+  function begin(): boolean {
+    if (inFlight.current) return false;
+    if (unknownOutcome !== null) {
+      setNotice("A previous transaction was submitted, outcome unknown — check BaseScan and unlock below before sending another.");
+      return false;
     }
-    return signer;
+    inFlight.current = true;
+    return true;
   }
 
   async function submit(action: "price" | "cancel") {
+    if (!begin()) return;
+    let sentHash = "";
     setBusy(action);
     setNotice("");
     setTxHash("");
@@ -64,13 +83,17 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
         }
         if (nextPrice <= BigInt(0)) throw new Error("Enter a price greater than zero.");
       }
-      const market = new Contract(marketplaceAddress, ABI, await signer());
+      const { signer: walletSigner, assertNow } = await signer();
+      const market = new Contract(marketplaceAddress, ABI, walletSigner);
       const fresh = await market.listings(listingId);
       if (!Boolean(fresh[4])) throw new Error("This listing is no longer active on Base, so it cannot be updated or cancelled again. Refresh the page.");
       if (String(fresh[0]).toLowerCase() !== seller.toLowerCase()) throw new Error("This listing's seller changed since the page loaded. Refresh before acting.");
       if (action === "price") {
         await market.updatePrice.staticCall(listingId, nextPrice);
+        await assertNow();
+        setNotice("Confirm updating the listing price to exactly " + formatEther(nextPrice) + " ETH in your wallet…");
         const tx = await market.updatePrice(listingId, nextPrice);
+        sentHash = tx.hash;
         setTxHash(tx.hash);
         setNotice("Price update submitted. Waiting for Base confirmation…");
         const receipt = await waitForReceipt(tx);
@@ -79,7 +102,9 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
         setNotice("Listing price updated on Base. The catalog will re-read on the next view.");
       } else {
         await market.cancel.staticCall(listingId);
+        await assertNow();
         const tx = await market.cancel(listingId);
+        sentHash = tx.hash;
         setTxHash(tx.hash);
         setNotice("Delisting submitted. Waiting for Base confirmation…");
         const receipt = await waitForReceipt(tx);
@@ -89,20 +114,24 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
         setNotice("Listing cancelled on Base. The marketplace approval for this token is still in place — revoke it below if you do not plan to relist.");
       }
     } catch (error) {
-      const code = (error as { code?: number }).code;
-      setNotice(code === 4001 ? "Transaction cancelled in wallet." : error instanceof Error ? error.message : "Listing update failed.");
+      const classified = classifyTxError(error, "Listing update failed. Check BaseScan before retrying.");
+      if (classified.kind === "receipt-timeout") setUnknownOutcome(classified.txHash ?? sentHash);
+      setNotice(classified.message);
     } finally {
+      inFlight.current = false;
       setBusy("");
     }
   }
 
   /** Revoke the persistent per-token (or for-all) marketplace approval. */
   async function revokeApproval() {
+    if (!begin()) return;
+    let sentHash = "";
     setBusy("revoke");
     setNotice("");
     setTxHash("");
     try {
-      const walletSigner = await signer();
+      const { signer: walletSigner, assertNow } = await signer();
       const market = new Contract(marketplaceAddress, ABI, walletSigner);
       const row = await market.listings(listingId);
       const collection = String(row[1]);
@@ -126,7 +155,9 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
       // leave the marketplace able to transfer the token.
       if (perToken) {
         await nft.approve.staticCall(ZERO, tokenId);
+        await assertNow();
         const tx = await nft.approve(ZERO, tokenId);
+        sentHash = tx.hash;
         setTxHash(tx.hash);
         setNotice("Per-token approval revoke submitted. Waiting for Base confirmation…" + (approvedAll ? " A second transaction will revoke the approval-for-all." : ""));
         const receipt = await waitForReceipt(tx);
@@ -134,7 +165,9 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
       }
       if (approvedAll) {
         await nft.setApprovalForAll.staticCall(marketplaceAddress, false);
+        await assertNow();
         const tx = await nft.setApprovalForAll(marketplaceAddress, false);
+        sentHash = tx.hash;
         setTxHash(tx.hash);
         setNotice("Approval-for-all revoke submitted. Waiting for Base confirmation…");
         const receipt = await waitForReceipt(tx);
@@ -156,9 +189,11 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
       setRevoked(true);
       setNotice("Marketplace approval revoked (per-token and approval-for-all checked). The marketplace can no longer transfer this token; relisting will ask for a fresh approval.");
     } catch (error) {
-      const code = (error as { code?: number }).code;
-      setNotice(code === 4001 ? "Transaction cancelled in wallet." : error instanceof Error ? error.message : "Approval revoke failed.");
+      const classified = classifyTxError(error, "Approval revoke failed. Check BaseScan before retrying.");
+      if (classified.kind === "receipt-timeout") setUnknownOutcome(classified.txHash ?? sentHash);
+      setNotice(classified.message);
     } finally {
+      inFlight.current = false;
       setBusy("");
     }
   }
@@ -170,17 +205,18 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
         <>
           <label className="mt-3 flex items-center gap-1.5 text-[11px] text-mute" htmlFor="pluco-listing-price"><Tag size={14} aria-hidden="true" />Price in ETH</label>
           <div className="mt-1 flex gap-2">
-            <input id="pluco-listing-price" inputMode="decimal" value={price} disabled={busy !== ""}
+            <input id="pluco-listing-price" inputMode="decimal" value={price} disabled={busy !== "" || unknownOutcome !== null}
               onChange={(event) => setPrice(event.target.value)}
               className="min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper outline-none focus:border-paper/40 disabled:opacity-50" />
-            <button type="button" onClick={() => void submit("price")} disabled={busy !== ""} className="btn-secondary disabled:opacity-50">
+            <button type="button" onClick={() => void submit("price")} disabled={busy !== "" || unknownOutcome !== null} className="btn-secondary disabled:opacity-50">
               {busy === "price" ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Pencil size={14} aria-hidden="true" />} Update
             </button>
           </div>
-          <button type="button" onClick={() => void submit("cancel")} disabled={busy !== ""}
+          <button type="button" onClick={() => void submit("cancel")} disabled={busy !== "" || unknownOutcome !== null}
             className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-mute transition hover:text-paper disabled:opacity-50">
             {busy === "cancel" ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Ban size={14} aria-hidden="true" />} Cancel listing
           </button>
+          <p className="num mt-2 break-all text-[11px] leading-5 text-faint">Current listing price: exactly {formatEther(BigInt(priceWei))} ETH.</p>
           <p className="mt-2 text-[11px] leading-5 text-faint">
             Cancelling removes the listing but not the marketplace approval for this token — that approval
             persists until the token moves or you revoke it. You will be offered a revoke right after cancelling.
@@ -192,7 +228,7 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
             This listing is cancelled. The marketplace approval for this token remains until revoked.
           </p>
           {!revoked ? (
-            <button type="button" onClick={() => void revokeApproval()} disabled={busy !== ""} className="btn-secondary mt-3 disabled:opacity-50">
+            <button type="button" onClick={() => void revokeApproval()} disabled={busy !== "" || unknownOutcome !== null} className="btn-secondary mt-3 disabled:opacity-50">
               {busy === "revoke" ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <ShieldOff size={14} aria-hidden="true" />}
               {busy === "revoke" ? "Revoking…" : "Revoke marketplace approval"}
             </button>
@@ -202,6 +238,13 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
           </button>
         </div>
       )}
+      {unknownOutcome !== null ? (
+        <p role="alert" className="mt-3 break-all text-[11px] leading-5 text-gold">
+          Transaction submitted, outcome unknown — check BaseScan before retrying. Listing actions stay locked until you confirm you checked.
+          {unknownOutcome ? <a href={"https://basescan.org/tx/" + unknownOutcome} target="_blank" rel="noreferrer" className="ml-1 underline">View transaction</a> : null}
+          <button type="button" onClick={() => setUnknownOutcome(null)} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button>
+        </p>
+      ) : null}
       {notice ? <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">{notice}{txHash ? <a className="ml-1 inline-flex items-center gap-1 underline text-paper" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}</p> : null}
     </section>
   );

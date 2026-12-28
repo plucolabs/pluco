@@ -9,6 +9,53 @@ export function formatEth(value: number | null | undefined, maxDigits = 4): stri
   return Number(value.toFixed(digits)).toLocaleString("en-US", { maximumFractionDigits: digits });
 }
 
+/**
+ * Exact ETH amount from wei, for decision points (mint price, withdraw
+ * amount, fee split) where the rounded display format must never hide
+ * dust: full precision, only trailing zeros trimmed. Accepts bigint wei.
+ */
+export function formatEthExact(wei: bigint | null | undefined): string {
+  if (wei === null || wei === undefined) return "—";
+  const negative = wei < 0n;
+  const abs = negative ? -wei : wei;
+  const whole = abs / 1_000_000_000_000_000_000n;
+  const frac = (abs % 1_000_000_000_000_000_000n).toString().padStart(18, "0").replace(/0+$/, "");
+  return (negative ? "-" : "") + whole.toString() + (frac ? "." + frac : "");
+}
+
+/**
+ * Dust-aware display: a non-zero amount below display precision reads
+ * "<0.0001" (never "0"), and large amounts keep grouping. Exact values
+ * belong in formatEthExact at decision points.
+ */
+export function formatEthDust(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  if (value !== 0 && Math.abs(value) < 0.0001) return (value < 0 ? "-<" : "<") + "0.0001";
+  return formatEth(value);
+}
+
+/** True when the user rejected/cancelled in the wallet (EIP-1193 4001,
+ *  ethers ACTION_REJECTED, or a nested provider error saying so). */
+export function isWalletRejection(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const record = current as Record<string, unknown>;
+    if (record.code === 4001 || record.code === "ACTION_REJECTED") return true;
+    const message = typeof record.message === "string" ? record.message : "";
+    if (/user (rejected|denied|cancelled|canceled)|rejected the request|request rejected|action_rejected/i.test(message)) return true;
+    current = (record.info as Record<string, unknown> | undefined)?.error ?? record.cause ?? record.error;
+  }
+  return false;
+}
+
+/** Wallet error copy: rejection is a cancellation, never a failure. */
+export function walletErrorMessage(error: unknown, fallback: string, rejected = "Request rejected in the wallet. Nothing was sent."): string {
+  if (isWalletRejection(error)) return rejected;
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
 export function ethLabel(value: number | null | undefined): string {
   return value === null || value === undefined ? "—" : formatEth(value) + " ETH";
 }
@@ -55,4 +102,26 @@ export function listedPercentLabel(value: number | null | undefined): string | n
   if (value < 1) return "<1%";
   if (value > 99) return ">99%";
   return value.toFixed(1).replace(/\.0$/, "") + "%";
+}
+
+/** Network / rate-limit failures: retrying as N individual calls would
+ *  only deepen the limit, so callers get nulls (unknown) instead. */
+export function isTransientRpcError(error: unknown): boolean {
+  const record = error as { code?: unknown; message?: unknown } | null;
+  const text = [record?.code, record?.message, error instanceof Error ? error.message : ""]
+    .filter((v) => typeof v === "string" || typeof v === "number").join(" ");
+  return /429|rate.?limit|too many|request limit|-32011|network|failed to fetch|timeout|timed out|could not coalesce|missing response|server_error|bad_data/i.test(text);
+}
+
+/** Map with bounded concurrency, preserving order. */
+export async function mapBounded<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      out[index] = await fn(items[index], index);
+    }
+  }));
+  return out;
 }

@@ -88,7 +88,7 @@ img { display: block; }
 @media (min-width: 640px) { .market-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; } }
 @media (min-width: 1024px) { .market-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; } }
 @media (min-width: 1440px) { .market-grid { grid-template-columns: repeat(5,minmax(0,1fr)); } }
-@media (prefers-reduced-motion: reduce) { .market-enter, .live-indicator { animation: none !important; } *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
+@media (prefers-reduced-motion: reduce) { .market-enter, .live-indicator, .animate-spin, .animate-pulse, .animate-ping, .animate-bounce { animation: none !important; } *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
 @media (max-width: 640px) { .wrap { padding-inline: 18px; } }
 .eyebrow { font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--mute); }
 /* Straight trace tick before section eyebrows: a short line ending in a

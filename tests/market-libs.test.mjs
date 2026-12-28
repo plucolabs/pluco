@@ -199,25 +199,42 @@ test("listed percent label never rounds a real share to 0% or 100%", () => {
   assert.equal(listedPercentLabel(100), "100%");
 });
 
-test("metadata URIs resolve only for http(s), ipfs and inline JSON", () => {
+test("metadata URIs resolve only for public https, ipfs and inline JSON", () => {
   assert.equal(resolveUri(""), "");
   assert.equal(resolveUri("ipfs://QmHash"), IPFS_GATEWAY + "QmHash");
   assert.equal(resolveUri("ipfs://ipfs/QmHash"), IPFS_GATEWAY + "QmHash");
   assert.equal(resolveUri("https://example.com/meta.json"), "https://example.com/meta.json");
-  assert.equal(resolveUri("http://example.com/meta.json"), "http://example.com/meta.json");
   assert.equal(resolveUri("data:application/json,{\"name\":\"x\"}"), "data:application/json,{\"name\":\"x\"}");
   assert.equal(resolveUri("data:application/json;base64,e30="), "data:application/json;base64,e30=");
-  for (const value of ["javascript:alert(1)", "data:text/html,<script></script>", "ftp://example.com/x", "data:application/jsonp,x", "file:///etc/passwd", "ipfs:QmHash"]) {
+  for (const value of ["javascript:alert(1)", "data:text/html,<script></script>", "ftp://example.com/x", "data:application/jsonp,x", "file:///etc/passwd", "ipfs:QmHash", "http://example.com/meta.json", "https://127.0.0.1/meta.json", "https://localhost/meta.json"]) {
     assert.equal(resolveUri(value), "", value);
   }
 });
 
-test("image URIs pass only safe http(s), ipfs and inline image data schemes", () => {
+test("image URIs pass only public https, ipfs and inline raster image data", () => {
   assert.equal(safeImageUri("ipfs://QmImage.png"), IPFS_GATEWAY + "QmImage.png");
   assert.equal(safeImageUri("https://cdn.example/a.png"), "https://cdn.example/a.png");
   assert.equal(safeImageUri("data:image/png;base64,iVBOR"), "data:image/png;base64,iVBOR");
-  assert.equal(safeImageUri("data:image/svg+xml;base64,PHN2Zz4="), "data:image/svg+xml;base64,PHN2Zz4=");
-  for (const value of ["", "javascript:alert(1)", "data:text/html,<b>x</b>", "data:application/json,{}", "file:///etc/passwd", "data:image/gif", "vbscript:msgbox"]) {
+  for (const value of ["", "javascript:alert(1)", "data:text/html,<b>x</b>", "data:application/json,{}", "file:///etc/passwd", "data:image/gif", "vbscript:msgbox", "http://cdn.example/a.png", "https://10.0.0.1/a.png", "data:image/svg+xml;base64,PHN2Zz4="]) {
     assert.equal(safeImageUri(value), "", value);
   }
+});
+
+test("exact ETH, dust and wallet-rejection helpers", async () => {
+  const { formatEthExact, formatEthDust, isWalletRejection, walletErrorMessage } = await import("../lib/market/format.ts");
+  assert.equal(formatEthExact(0n), "0");
+  assert.equal(formatEthExact(1n), "0.000000000000000001");
+  assert.equal(formatEthExact(1234567890000000000n), "1.23456789");
+  assert.equal(formatEthExact(-500000000000000000n), "-0.5");
+  assert.equal(formatEthExact(null), "—");
+  assert.equal(formatEthDust(0.000001), "<0.0001");
+  assert.equal(formatEthDust(0), "0");
+  assert.equal(formatEthDust(1234.56), "1,235");
+  assert.equal(isWalletRejection({ code: 4001 }), true);
+  assert.equal(isWalletRejection({ code: "ACTION_REJECTED" }), true);
+  assert.equal(isWalletRejection({ info: { error: { code: 4001 } } }), true);
+  assert.equal(isWalletRejection(new Error("User rejected the request")), true);
+  assert.equal(isWalletRejection(new Error("execution reverted")), false);
+  assert.equal(walletErrorMessage({ code: "ACTION_REJECTED" }, "failed"), "Request rejected in the wallet. Nothing was sent.");
+  assert.equal(walletErrorMessage(new Error("boom"), "failed"), "boom");
 });

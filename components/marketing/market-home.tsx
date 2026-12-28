@@ -31,6 +31,22 @@ function CatalogError({ error, reload, className = "mt-6" }: { error: string; re
   );
 }
 
+
+/**
+ * "Live" pill bound to the catalog's actual freshness: it only claims
+ * live when a catalog was read inside the freshness window; a stale
+ * catalog says how old it is, and no catalog says so instead.
+ */
+function liveLabel(state: { loading: boolean; catalog: unknown; error: string | null; stale: boolean; catalogAgeSeconds: number | null }, freshText: string): string {
+  if (!state.catalog) return state.loading ? "Reading Base…" : "Base data unavailable";
+  if (state.stale) {
+    const age = state.catalogAgeSeconds;
+    const ageText = age === null ? "stale" : age < 120 ? `${age}s old` : `${Math.round(age / 60)}m old`;
+    return `Data ${ageText} — revalidating`;
+  }
+  return freshText;
+}
+
 function collectionHref(c: CollectionSummary) {
   return c.address ? "/collections/" + c.address + "/" : "/explore/?q=" + encodeURIComponent(c.name);
 }
@@ -44,7 +60,7 @@ function FeaturedCard({ item, large }: { item: MarketItem; large?: boolean }) {
       <div className={large ? "aspect-[4/3] sm:aspect-auto sm:h-full sm:min-h-[420px]" : "aspect-[4/3]"}>
         {item.image ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={item.image} alt={item.name} loading={large ? "eager" : "lazy"} decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
+          <img src={item.image} alt={item.name} loading={large ? "eager" : "lazy"} fetchPriority={large ? "high" : "auto"} decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
         ) : (
           <ArtworkUnavailable label={item.name} />
         )}
@@ -67,7 +83,7 @@ function FeaturedCard({ item, large }: { item: MarketItem; large?: boolean }) {
 }
 
 export function FeaturedHero() {
-  const { loading, catalog, error, reload } = useCatalog();
+  const { loading, catalog, error, reload, stale, catalogAgeSeconds } = useCatalog();
   const items = useMemo(
     () => (catalog?.items ?? []).filter((i) => i.priceEth !== null).slice(0, 5),
     [catalog]
@@ -79,7 +95,7 @@ export function FeaturedHero() {
       <div className="wrap relative z-10 py-10 sm:py-14">
         <div className="max-w-[720px]">
           <p className="rise glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium text-body">
-            <span className="live-dot" aria-hidden="true" /> Live on Base mainnet
+            <span className="live-dot" aria-hidden="true" /> {liveLabel({ loading, catalog, error, stale, catalogAgeSeconds }, "Live on Base mainnet")}
           </p>
           <h1 className="rise rise-1 mt-5 text-balance text-[38px] font-semibold leading-[1.02] tracking-[-0.04em] sm:text-[56px]">
             Discover, collect and sell <span className="text-shine">art on Base</span>.
@@ -87,7 +103,7 @@ export function FeaturedHero() {
           <p className="rise rise-2 mt-4 max-w-[560px] text-[15px] leading-7 text-body">
             Your art deserves a market that treats it seriously. Independent creators launch
             collections with a supply of up to 100,000 pieces and earn royalties on resales
-            through the PLUCO marketplace — onchain, without asking anyone for permission.
+            through the PLUCO marketplace — onchain, with fees and registry rules disclosed up front.
           </p>
           <div className="rise rise-3 mt-7 flex flex-wrap gap-3">
             <Link href="/explore" className="btn btn-light h-11 px-5 text-[13.5px]">
@@ -133,7 +149,7 @@ export function FeaturedHero() {
 }
 
 export function TrendingTable() {
-  const { loading, catalog, error, reload } = useCatalog();
+  const { loading, catalog, error, reload, stale, catalogAgeSeconds } = useCatalog();
   const activityStats = useActivityStats();
   const rows = useMemo(
     () =>
@@ -161,7 +177,7 @@ export function TrendingTable() {
           <p className="mt-1 max-w-[560px] text-[12px] leading-5 text-faint">Ranked by sale volume in the recent activity window, then by listed count. {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}</p>
         </div>
         <div className="flex gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-paper px-3.5 py-1.5 text-[12px] font-semibold text-ink"><span className="live-dot" aria-hidden="true" />Live</span>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-paper px-3.5 py-1.5 text-[12px] font-semibold text-ink"><span className="live-dot" aria-hidden="true" />{liveLabel({ loading, catalog, error, stale, catalogAgeSeconds }, "Live")}</span>
           <Link href="/rankings" className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-[12px] font-medium text-body transition hover:border-line-strong hover:text-paper">
             <Trophy size={14} aria-hidden="true" /> All rankings
           </Link>

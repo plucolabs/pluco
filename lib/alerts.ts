@@ -63,6 +63,8 @@ export function useAlerts(account: string | null): AlertsState {
     if (!active) return;
     let live = true;
     async function poll() {
+      // Hidden tabs do no RPC work; visibilitychange polls on return.
+      if (document.visibilityState === "hidden") return;
       try {
         const page = await readMarketActivity();
         if (!live) return;
@@ -94,9 +96,12 @@ export function useAlerts(account: string | null): AlertsState {
     }
     void poll();
     const timer = window.setInterval(() => void poll(), ALERT_POLL_MS);
+    const onVisible = () => { if (document.visibilityState === "visible") void poll(); };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       live = false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [active, idsKey, account]);
 

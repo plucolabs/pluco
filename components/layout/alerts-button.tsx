@@ -16,11 +16,17 @@ export function AlertsButton({ account }: { account: string | null }) {
   const { alerts, unseenCount, markAllSeen, notifyPermission, requestNotifications } = useAlerts(account);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    closeRef.current?.focus();
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
     }
     function onClick(event: MouseEvent) {
       if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
@@ -36,14 +42,17 @@ export function AlertsButton({ account }: { account: string | null }) {
   return (
     <div ref={ref} className="relative">
       <button
+        ref={buttonRef}
         type="button"
         aria-label={unseenCount > 0 ? `Alerts, ${unseenCount} unseen` : "Alerts"}
+        aria-haspopup="dialog"
+        aria-controls="navbar-alerts-panel"
         aria-expanded={open}
         onClick={() => {
           if (open) markAllSeen();
           setOpen((value) => !value);
         }}
-        className="focus-ring relative inline-flex h-11 w-11 items-center justify-center rounded-full text-body transition hover:bg-paper/[.06] hover:text-paper"
+        className="focus-ring relative inline-flex h-11 w-10 items-center justify-center rounded-full sm:w-11 text-body transition hover:bg-paper/[.06] hover:text-paper"
       >
         <Bell size={18} aria-hidden="true" />
         {unseenCount > 0 ? (
@@ -54,14 +63,14 @@ export function AlertsButton({ account }: { account: string | null }) {
       </button>
 
       {open ? (
-        <div className="fixed inset-x-3 top-[60px] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-[calc(100%+8px)] sm:w-[340px]" role="dialog" aria-label="Alerts">
+        <div id="navbar-alerts-panel" className="fixed inset-x-3 top-[60px] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-[calc(100%+8px)] sm:w-[340px]" role="dialog" aria-label="Alerts">
           <div className="flex items-center justify-between gap-3">
             <p className="text-[14px] font-semibold text-paper">Alerts</p>
             <span className="flex items-center gap-1">
             <Link href="/watchlist/" onClick={() => { markAllSeen(); setOpen(false); }} className="focus-ring inline-flex h-11 items-center gap-1.5 text-[12px] font-medium text-mute hover:text-paper">
               <Heart size={14} aria-hidden="true" /> Watchlist
             </Link>
-            <button type="button" aria-label="Close alerts" onClick={() => { markAllSeen(); setOpen(false); }} className="focus-ring grid h-11 w-11 place-items-center rounded-full text-mute hover:text-paper"><X size={16} aria-hidden="true" /></button>
+            <button ref={closeRef} type="button" aria-label="Close alerts" onClick={() => { markAllSeen(); setOpen(false); buttonRef.current?.focus(); }} className="focus-ring grid h-11 w-11 place-items-center rounded-full text-mute hover:text-paper"><X size={16} aria-hidden="true" /></button>
             </span>
           </div>
           {alerts.length === 0 ? (
@@ -78,7 +87,7 @@ export function AlertsButton({ account }: { account: string | null }) {
                     onClick={() => setOpen(false)}
                     className="focus-ring flex min-h-11 items-center justify-between gap-3 py-2 text-[12.5px] leading-5 text-body hover:text-paper"
                   >
-                    <span>
+                    <span className="min-w-0 break-words">
                       {alert.text}
                       <span className="ml-1.5 text-[10px] uppercase tracking-[.12em] text-faint">
                         {alert.floorDrop ? "Floor drop" : alert.reason === "yours" ? "Yours" : alert.reason === "collection" ? "Collection" : "Watched"}

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { cache } from "react";
-import { absoluteUrl, guardedRead, serializeJsonLd, socialImage } from "@/lib/seo";
+import { notFound } from "next/navigation";
+import { absoluteUrl, canonicalCollectionAddress, guardedRead, serializeJsonLd, socialImage, truncateMetadataText } from "@/lib/seo";
 import { CollectionDetail } from "@/components/market/collection-detail";
 import { readCollection } from "@/lib/onchain";
 import { readCollectionMetadata, readContractURI } from "@/lib/collection-metadata";
@@ -52,10 +53,17 @@ const loadCollectionSeo = cache(async (address: string): Promise<CollectionSeo> 
 });
 
 function collectionTitleDescription(address: string, seo: CollectionSeo) {
-  const title = seo.name ?? `Collection ${short(address)}`;
-  const description = seo.name
-    ? `${seo.name}${seo.category ? ` (${seo.category})` : ""} — artwork collection on Base, minted and traded on PLUCO.`
-    : `Artwork collection ${address} on Base, minted and traded on PLUCO.`;
+  // Creator-controlled registry text is capped before it reaches titles,
+  // descriptions or JSON-LD.
+  const name = seo.name ? truncateMetadataText(seo.name, 80) : null;
+  const category = seo.category ? truncateMetadataText(seo.category, 40) : null;
+  const title = name ?? `Collection ${short(address)}`;
+  const description = truncateMetadataText(
+    name
+      ? `${name}${category ? ` (${category})` : ""} — artwork collection on Base, minted and traded on PLUCO.`
+      : `Artwork collection ${address} on Base, minted and traded on PLUCO.`,
+    200
+  );
   return { title, description };
 }
 
@@ -65,10 +73,14 @@ export async function generateMetadata({
   params: Promise<{ address: string }>;
 }): Promise<Metadata> {
   const { address } = await params;
-  const decoded = decodeURIComponent(address);
-  const canonical = `/collections/${encodeURIComponent(decoded)}/`;
-  const seo = await loadCollectionSeo(decoded);
-  const { title, description } = collectionTitleDescription(decoded, seo);
+  const canonicalAddress = canonicalCollectionAddress(address);
+  if (!canonicalAddress) {
+    // Not an address: never indexable, and the page itself 404s.
+    return { title: "Collection not found", robots: { index: false, follow: false } };
+  }
+  const canonical = `/collections/${canonicalAddress}/`;
+  const seo = await loadCollectionSeo(canonicalAddress);
+  const { title, description } = collectionTitleDescription(canonicalAddress, seo);
   const image = socialImage(seo.coverImage, `${title} collection artwork`);
   return {
     title,
@@ -97,10 +109,11 @@ export default async function CollectionPage({
   params: Promise<{ address: string }>;
 }) {
   const { address } = await params;
-  const decoded = decodeURIComponent(address);
-  const canonical = `/collections/${encodeURIComponent(decoded)}/`;
-  const seo = await loadCollectionSeo(decoded);
-  const { title, description } = collectionTitleDescription(decoded, seo);
+  const canonicalAddress = canonicalCollectionAddress(address);
+  if (!canonicalAddress) notFound();
+  const canonical = `/collections/${canonicalAddress}/`;
+  const seo = await loadCollectionSeo(canonicalAddress);
+  const { title, description } = collectionTitleDescription(canonicalAddress, seo);
   // Only fields actually read: no item list or counts are read server-side,
   // so none are claimed. The image is the collection's own artwork when it
   // was read; the shared PLUCO card is not passed off as collection art.
@@ -119,7 +132,7 @@ export default async function CollectionPage({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
-      <CollectionDetail address={decoded} />
+      <CollectionDetail address={canonicalAddress} />
     </>
   );
 }

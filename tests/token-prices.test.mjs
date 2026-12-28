@@ -178,3 +178,14 @@ test("merge: >20% deviation from CoinGecko replaces price and drops pool stats",
   assert.equal(kept[USDC].liquidityUsd, 72_018_130);
   assert.equal(kept[USDC].change24h, 0.01);
 });
+
+test("Retry-After parsing honours seconds, dates and the cap", async () => {
+  const { parseRetryAfterMs, PAIR_LIST_INTERVAL_MS } = await import("../lib/token-prices.ts");
+  assert.equal(PAIR_LIST_INTERVAL_MS, 60_000);
+  assert.equal(parseRetryAfterMs("30"), 30_000);
+  assert.equal(parseRetryAfterMs("9999"), 120_000);
+  assert.equal(parseRetryAfterMs(null), null);
+  assert.equal(parseRetryAfterMs("junk"), null);
+  const now = Date.parse("2026-12-27T00:00:00Z");
+  assert.equal(parseRetryAfterMs("Sun, 27 Dec 2026 00:00:45 GMT", now), 45_000);
+});

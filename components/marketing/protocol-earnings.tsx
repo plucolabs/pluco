@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Coins, Percent, ShoppingBag, TrendingUp } from "lucide-react";
-import { readMarketActivity } from "@/lib/market/activity";
+import { readMarketActivity, readMarketHead } from "@/lib/market/activity";
+import { lifetimeFreshness } from "@/lib/market/indexer-core";
 import {
   ACTIVITY_WINDOW_LABEL,
   PROTOCOL_EARNINGS_NOTE,
@@ -27,7 +28,26 @@ type EarningsState =
  */
 export function ProtocolEarningsSection() {
   const [state, setState] = useState<EarningsState>({ status: "loading" });
+  const [latestBlock, setLatestBlock] = useState<number | null>(null);
   const lifetime = useLifetimeIndex();
+
+  useEffect(() => {
+    let live = true;
+    void readMarketHead()
+      .then((head) => { if (live) setLatestBlock(head.latestBlock); })
+      .catch(() => { if (live) setLatestBlock(null); });
+    return () => { live = false; };
+  }, []);
+
+  // "Lifetime" only when coverage is complete, nothing was dropped or
+  // failed to decode, the scan is fresh, and scannedTo has reached the
+  // known chain head. Otherwise figures are through scannedTo / found
+  // so far, and the coverage line below says exactly that.
+  const freshness = lifetimeFreshness(lifetime.cache, latestBlock);
+  const showLifetime = lifetime.complete && (freshness.behindBlocks === null || freshness.behindBlocks === 0);
+  const droppedNote = freshness.droppedEvents > 0 || freshness.decodeFailures > 0
+    ? ` ${freshness.droppedEvents} event${freshness.droppedEvents === 1 ? "" : "s"} dropped at the storage cap and ${freshness.decodeFailures} log${freshness.decodeFailures === 1 ? "" : "s"} failed to decode, so totals are found-so-far, not complete.`
+    : "";
 
   useEffect(() => {
     let live = true;
@@ -108,13 +128,13 @@ export function ProtocolEarningsSection() {
       </p>
 
       <div className="mt-10 border-t border-line pt-8">
-        <p className="eyebrow">{lifetime.complete ? "Lifetime totals" : "Lifetime totals (building)"}</p>
+        <p className="eyebrow">{showLifetime ? "Lifetime totals" : freshness.completeThroughScannedTo ? `Lifetime through block ${lifetime.cache.scannedTo.toLocaleString()}` : "Lifetime totals (building)"}</p>
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { value: lifetime.cache.events.length ? lifetime.stats.sales.toLocaleString() : "—", label: lifetime.complete ? "Lifetime sales" : "Sales found so far", icon: ShoppingBag },
-            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.volumeEth) + " ETH" : "—", label: lifetime.complete ? "Lifetime volume" : "Volume found so far", icon: TrendingUp },
-            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.feesEth) + " ETH" : "—", label: "Marketplace fees credited", icon: Percent },
-            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.royaltiesEth) + " ETH" : "—", label: "Royalties credited to creators", icon: Coins },
+            { value: lifetime.cache.events.length ? lifetime.stats.sales.toLocaleString() : "—", label: showLifetime ? "Lifetime sales" : "Sales found so far", icon: ShoppingBag },
+            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.volumeEth) + " ETH" : "—", label: showLifetime ? "Lifetime volume" : "Volume found so far", icon: TrendingUp },
+            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.feesEth) + " ETH" : "—", label: showLifetime ? "Marketplace fees credited" : "Marketplace fees credited (found so far)", icon: Percent },
+            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.royaltiesEth) + " ETH" : "—", label: showLifetime ? "Royalties credited to creators" : "Royalties credited to creators (found so far)", icon: Coins },
           ].map((item) => (
             <div key={item.label} className="lift card px-6 py-6 text-left sm:text-center">
               <p className="num text-[28px] font-semibold leading-none tracking-[-0.04em] sm:text-[34px]">{item.value}</p>
@@ -126,13 +146,15 @@ export function ProtocolEarningsSection() {
           ))}
         </div>
         <p className="mt-4 max-w-[720px] text-[12px] leading-6 text-faint" role="status">
-          {lifetime.complete
-            ? `Complete: every marketplace sale event from deployment block ${lifetime.cache.deploymentBlock?.toLocaleString()} to block ${lifetime.cache.scannedTo.toLocaleString()} has been read in this browser.`
-            : lifetime.cache.scannedTo >= lifetime.cache.scannedFrom
-              ? `Partial coverage: blocks ${lifetime.cache.scannedFrom.toLocaleString()}–${lifetime.cache.scannedTo.toLocaleString()} read${lifetime.coverage !== null ? ` (${lifetime.coverage.toFixed(1)}% of the way back to deployment)` : ""}. Free RPC log limits mean the rest fills in over visits; figures above are found-so-far, not lifetime totals.${lifetime.scanning ? " Scanning now…" : ""}`
-              : lifetime.error
-                ? lifetime.error
-                : "Reading sale history from Base in chunks; recent-window figures above paint first."}
+          {showLifetime
+            ? `Complete and current: every marketplace sale event from deployment block ${lifetime.cache.deploymentBlock?.toLocaleString()} to block ${lifetime.cache.scannedTo.toLocaleString()} has been read in this browser.${droppedNote}`
+            : freshness.completeThroughScannedTo
+              ? `Complete through block ${lifetime.cache.scannedTo.toLocaleString()}${freshness.behindBlocks ? `, which is ${freshness.behindBlocks.toLocaleString()} blocks behind the current head` : ""}${freshness.ageMs !== null && freshness.ageMs > 60_000 ? `; last scan update ${Math.round(freshness.ageMs / 60_000)}m ago` : ""}. Figures are lifetime through that block, not current lifetime totals.${lifetime.scanning ? " Scanning now…" : ""}${droppedNote}`
+              : lifetime.cache.scannedTo >= lifetime.cache.scannedFrom
+                ? `Partial coverage: blocks ${lifetime.cache.scannedFrom.toLocaleString()}–${lifetime.cache.scannedTo.toLocaleString()} read${lifetime.coverage !== null ? ` (${lifetime.coverage.toFixed(1)}% of the way back to deployment)` : ""}. Free RPC log limits mean the rest fills in over visits; figures above are found-so-far, not lifetime totals.${lifetime.scanning ? " Scanning now…" : ""}${droppedNote}`
+                : lifetime.error
+                  ? lifetime.error
+                  : "Reading sale history from Base in chunks; recent-window figures above paint first."}
           {lifetime.error && lifetime.cache.scannedTo >= lifetime.cache.scannedFrom ? " " + lifetime.error : ""}
         </p>
       </div>

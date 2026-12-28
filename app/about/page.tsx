@@ -14,7 +14,7 @@ export const metadata: Metadata = pageMetadata({
 const principles = [
   {
     t: "Open by default",
-    d: "Anyone can browse without an account, and there is no application or allowlist. Launching, minting, selling and Creator Studio need a signed-in PLUCO account (email or a connected wallet). The registry has no owner gate on who may enter.",
+    d: "Anyone can browse without an account, and there is no application or allowlist to register a collection you own. Launching, minting, selling and Creator Studio need both a wallet and a separate signed-in PLUCO account (email and password) for uploads. Registration is open, but it is not identity verification: the registry owner can force-delist, and a collection with no contract owner can be registered by anyone, so check contract addresses.",
   },
   {
     t: "Ownership is explicit",
@@ -30,7 +30,7 @@ const facts = [
   ["Chain", "Base mainnet"],
   ["Settlement", "Native ETH"],
   ["Contracts", "Deployed on Base mainnet"],
-  ["Protocol fee", "2.5%, capped at 5%"],
+  ["Marketplace fee", "Currently 2.5%, capped at 5%, read live in app"],
 ];
 
 export default function AboutPage() {
