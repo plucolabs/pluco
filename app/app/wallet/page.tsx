@@ -19,6 +19,7 @@ import { TokenIcon } from "@/components/ui/token-icon";
 import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
 import { LiveIndicator, LivePrice } from "@/components/market/live-price";
 import Link from "next/link";
+import { filterSortPortfolio, parseBalance, parsePortfolioPrefs, PORTFOLIO_PREFS_KEY, type PortfolioSort } from "@/lib/portfolio-core";
 
 export default function AppWallet() {
   const { account, activeName, onBase, chainId, error: walletError, switchToBase } = useWallet();
@@ -30,6 +31,22 @@ export default function AppWallet() {
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [tokenBalances, setTokenBalances] = useState<Record<string, string>>({});
   const priceFeed = useTokenPrices();
+  const [heldOnly, setHeldOnly] = useState(true);
+  const [sort, setSort] = useState<PortfolioSort>("value");
+  useEffect(() => {
+    queueMicrotask(() => {
+      try {
+        const prefs = parsePortfolioPrefs(window.localStorage.getItem(PORTFOLIO_PREFS_KEY));
+        setHeldOnly(prefs.heldOnly);
+        setSort(prefs.sort);
+      } catch { /* defaults stand */ }
+    });
+  }, []);
+  const savePrefs = (next: { heldOnly: boolean; sort: PortfolioSort }) => {
+    setHeldOnly(next.heldOnly);
+    setSort(next.sort);
+    try { window.localStorage.setItem(PORTFOLIO_PREFS_KEY, JSON.stringify(next)); } catch { /* session only */ }
+  };
   const [clock, setClock] = useState(0);
   useEffect(() => {
     queueMicrotask(() => setClock(Date.now()));
@@ -194,8 +211,48 @@ export default function AppWallet() {
                   })()}
                 </p>
               </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  aria-pressed={heldOnly}
+                  onClick={() => savePrefs({ heldOnly: !heldOnly, sort })}
+                  className={"focus-ring inline-flex min-h-11 items-center rounded-full border px-4 text-[12.5px] font-medium transition " + (heldOnly ? "border-paper bg-paper text-ink" : "border-line bg-surface text-body hover:border-line-strong hover:text-paper")}
+                >
+                  {heldOnly ? "Held only" : "Show all tokens"}
+                </button>
+                <label className="flex items-center gap-2 text-[12.5px] text-mute">
+                  Sort
+                  <select
+                    value={sort}
+                    onChange={(event) => savePrefs({ heldOnly, sort: event.target.value as PortfolioSort })}
+                    aria-label="Sort tokens"
+                    className="h-11 rounded-full border border-line bg-surface px-4 text-[13px] text-paper outline-none focus:border-line-strong"
+                  >
+                    <option value="value">USD value</option>
+                    <option value="balance">Balance</option>
+                    <option value="name">Name</option>
+                  </select>
+                </label>
+              </div>
+              {(() => {
+                const rows = CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH).map((token) => {
+                  const raw = tokenBalances[token.address.toLowerCase()];
+                  const balance = parseBalance(raw);
+                  return { token, symbol: token.symbol, name: token.name, balance, usd: balance === null ? null : usdValue(balance, priceFor(priceFeed, token.address)) };
+                });
+                const visible = filterSortPortfolio(rows, { heldOnly, sort });
+                if (!visible.length) {
+                  return (
+                    <p className="mt-3 rounded-2xl border border-dashed border-line-strong px-5 py-8 text-center text-[13px] leading-6 text-mute">
+                      No token balances yet on Base.{" "}
+                      <Link href="/trade/" className="text-paper underline underline-offset-4">Trade tokens</Link>{" "}
+                      or tap “Show all tokens” to browse the full list.
+                    </p>
+                  );
+                }
+                return (
               <ul className="mt-3 divide-y divide-line">
-                {CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH).map((token) => (
+                {visible.map(({ token }) => (
                   <li key={token.address} className="flex items-center justify-between gap-3 py-2.5">
                     <Link href={tokenPagePath(token)} className="flex min-h-[44px] items-center gap-2.5 text-[13px] text-paper" aria-label={token.symbol + " price and data"}>
                       <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
@@ -211,6 +268,8 @@ export default function AppWallet() {
                   </li>
                 ))}
               </ul>
+                );
+              })()}
             </div>
             {copyFailed ? (
               <p role="alert" className="mt-2 text-[11px] leading-5 text-gold">

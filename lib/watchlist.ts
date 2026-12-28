@@ -53,6 +53,19 @@ export function toggleWatch(list: readonly string[], id: string): string[] {
   return list.includes(clean) ? list.filter((entry) => entry !== clean) : [...list, clean];
 }
 
+/** Watchlist id for a whole collection: "collection:<address>". */
+export function collectionWatchId(address: string): string {
+  return "collection:" + address.trim().toLowerCase();
+}
+
+export function isCollectionWatchId(id: string): boolean {
+  return /^collection:0x[a-fA-F0-9]{40}$/.test(id.trim());
+}
+
+export function collectionAddressFromWatchId(id: string): string | null {
+  return isCollectionWatchId(id) ? id.trim().slice("collection:".length).toLowerCase() : null;
+}
+
 export function isWatched(list: readonly string[], id: string): boolean {
   const clean = typeof id === "string" ? id.trim() : "";
   return clean !== "" && list.includes(clean);

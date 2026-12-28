@@ -30,6 +30,7 @@ import {
 import { Logo } from "@/components/layout/logo";
 import { WalletButton } from "../account/wallet-button";
 import { AlertsButton } from "./alerts-button";
+import { SearchResults } from "./search-results";
 import { WalletAvatar } from "../account/wallet-avatar";
 import { useWallet } from "../account/wallet-provider";
 import { supabaseBrowser } from "@/lib/supabase";
@@ -65,6 +66,7 @@ export function Navbar() {
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
   const { account, activeName, onBase, chainId, error: walletError, switchToBase, disconnect } = useWallet();
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -187,8 +189,10 @@ export function Navbar() {
               data-bare
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search collections, items and creators"
-              aria-label="Search collections, items and creators"
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => window.setTimeout(() => setSearchFocused(false), 150)}
+              placeholder="Search tokens, collections and items"
+              aria-label="Search tokens, collections and items"
               className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-11 text-[13.5px] text-paper outline-none transition placeholder:text-faint hover:border-line-strong focus:border-line-strong"
             />
             {query ? (
@@ -200,6 +204,9 @@ export function Navbar() {
               >
                 <X size={14} aria-hidden="true" />
               </button>
+            ) : null}
+            {searchFocused ? (
+              <SearchResults query={query} onNavigate={() => { setSearchFocused(false); setQuery(""); }} />
             ) : null}
           </form>
 
@@ -253,8 +260,9 @@ export function Navbar() {
             <div className="fixed inset-x-0 top-[52px] z-[80] max-h-[calc(100dvh-52px)] overflow-y-auto overscroll-contain border-b border-line bg-ink/95 px-6 pb-5 pt-2 backdrop-blur-xl sm:top-[64px] sm:max-h-[calc(100dvh-64px)] lg:hidden">
               <form onSubmit={search} className="relative mb-3 md:hidden" role="search">
                 <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
-                <input data-bare value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search collections, items and creators" aria-label="Search collections, items and creators" className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-faint" />
+                <input data-bare value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" className="h-11 w-full rounded-xl border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-faint" />
               </form>
+              <SearchResults query={query} variant="inline" onNavigate={() => { setMenuOpen(false); setQuery(""); }} />
               <nav className="grid gap-0.5" aria-label="Menu">
                 {primary.map(({ label, href, icon: Icon }) => (
                   <Link

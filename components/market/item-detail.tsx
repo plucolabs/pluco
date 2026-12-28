@@ -8,7 +8,7 @@ import { Activity, ArrowLeft, ArrowUpRight, ChartLine, Check, CheckCheck, Chevro
 import { EmptyState } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { loadItemById } from "@/lib/market/catalog";
-import { ethLabel, formatEth, shortAddress } from "@/lib/market/format";
+import { ethLabel, formatEth, shortAddress, timeAgo } from "@/lib/market/format";
 import { traitShare } from "@/lib/market/rarity";
 import { ActivityEvent, MarketItem } from "@/lib/market/types";
 import { readMarketActivity } from "@/lib/market/activity";
@@ -27,6 +27,9 @@ import { ListingManager } from "@/components/market/listing-manager";
 import { OfferPanel } from "@/components/market/offer-panel";
 import { WatchButton } from "@/components/market/watch-button";
 import { formatUsd, useEthUsd } from "@/lib/eth-price";
+import { ItemGrid } from "@/components/market/item-card";
+import { XIcon } from "@/components/ui/brand-icons";
+import { SITE_ORIGIN } from "@/lib/seo";
 
 const marketInterface = new Interface(["function buy(uint256 listingId)"]);
 
@@ -402,7 +405,21 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : isOwnListing ? <><Wallet size={14} aria-hidden="true" />You listed this item</> : saleWouldRevert ? <><TriangleAlert size={14} aria-hidden="true" />Sale would revert — see breakdown</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now</>}
                 </button>
               )}
+              {collection?.address ? (
+                <a href="#make-offer" className="btn-secondary flex min-h-11 items-center justify-center gap-1.5 text-[12.5px]">
+                  <Tag size={14} aria-hidden="true" /> Make an offer
+                </a>
+              ) : null}
               <div className="flex gap-2">
+                <a
+                  href={"https://twitter.com/intent/tweet?text=" + encodeURIComponent(item.name + " on PLUCO — collect art on Base") + "&url=" + encodeURIComponent(SITE_ORIGIN + "/items/" + encodeURIComponent(item.id) + "/")}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Share this item on X"
+                  className="btn-secondary flex min-h-11 flex-1 items-center justify-center gap-1.5 text-[11.5px]"
+                >
+                  <XIcon size={14} aria-hidden="true" /> Share on X
+                </a>
                 <button
                   type="button"
                   onClick={() => {
@@ -502,6 +519,48 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
           </div>
         </div>
       </div>
+
+      {(() => {
+        const traitKeys = new Set(item.traits.map((t) => t.type + "=" + t.value));
+        const similar = siblings
+          .filter((row) => row.id !== item.id && row.priceEth !== null)
+          .map((row) => ({ row, shared: row.traits.filter((t) => traitKeys.has(t.type + "=" + t.value)).length }))
+          .sort((a, b) => b.shared - a.shared || (a.row.priceEth ?? Infinity) - (b.row.priceEth ?? Infinity))
+          .slice(0, 8)
+          .map((entry) => entry.row);
+        const recentSales = lifetime.cache.events
+          .filter((event) => event.kind === "sale" && event.itemId.startsWith(item.collectionKey.toLowerCase() + ":"))
+          .slice(0, 8);
+        if (!similar.length && !recentSales.length) return null;
+        return (
+          <>
+            {recentSales.length ? (
+              <section aria-label="Recently sold in this collection" className="mt-10">
+                <h2 className="flex items-center gap-2 text-[15px] font-medium"><Activity size={16} aria-hidden="true" className="text-mute" />Recently sold in {item.collectionName}</h2>
+                <ul className="mt-3 flex gap-2 overflow-x-auto pb-1">
+                  {recentSales.map((event) => (
+                    <li key={event.id} className="shrink-0">
+                      <Link href={"/items/" + encodeURIComponent(event.itemId) + "/"} className="focus-ring flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-[12.5px] text-body transition hover:border-line-strong hover:text-paper">
+                        <span className="num">#{event.tokenId}</span>
+                        <span className="num font-semibold text-paper">{event.priceEth !== null ? formatEth(event.priceEth) + " ETH" : "—"}</span>
+                        <span className="text-faint">{timeAgo(event.at)}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-[11px] text-faint">{lifetime.complete ? "From the full indexed sale history." : "From the sale history indexed in this browser so far; older sales fill in over visits."}</p>
+              </section>
+            ) : null}
+            {similar.length ? (
+              <section aria-label="Similar listed items" className="mt-10">
+                <h2 className="flex items-center gap-2 text-[15px] font-medium"><Layers size={16} aria-hidden="true" className="text-mute" />More from {item.collectionName}</h2>
+                <p className="mt-1 text-[11px] text-faint">Listed items sharing the most traits with this piece, cheapest first.</p>
+                <div className="mt-4"><ItemGrid items={similar} /></div>
+              </section>
+            ) : null}
+          </>
+        );
+      })()}
     </article>
   );
 }

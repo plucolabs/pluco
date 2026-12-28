@@ -263,7 +263,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
 
   if (enabled === null) {
     return (
-      <section className="mt-4 rounded-2xl border border-line bg-surface p-4" aria-label="Onchain offers">
+      <section id="make-offer" className="mt-4 scroll-mt-24 rounded-2xl border border-line bg-surface p-4" aria-label="Onchain offers">
         <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.14em] text-faint"><HandCoins size={14} aria-hidden="true" />Onchain offers</p>
         {loadError ? loadErrorBlock : (
           <p role="status" className="mt-3 flex items-center gap-2 text-[12px] text-mute">
@@ -277,7 +277,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
   }
 
   if (!enabled) return (
-    <section className="mt-4 rounded-2xl border border-line bg-surface p-4">
+    <section id="make-offer" className="mt-4 scroll-mt-24 rounded-2xl border border-line bg-surface p-4">
       <p className="flex items-center gap-1.5 text-[11px] text-faint"><HandCoins size={14} aria-hidden="true" />Offers</p>
       <p className="mt-2 flex items-start gap-2 text-[12px] leading-5 text-mute"><Clock size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>Onchain offers are not enabled for this deployment yet. No browser-local offers are represented as bids.</span></p>
       {loadErrorBlock}
@@ -291,7 +291,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
   const expiryDate = new Date((clock || 0) + 7 * 24 * 60 * 60 * 1000);
 
   return (
-    <section className="mt-4 rounded-2xl border border-line bg-surface p-4" aria-label="Onchain offers">
+    <section id="make-offer" className="mt-4 scroll-mt-24 rounded-2xl border border-line bg-surface p-4" aria-label="Onchain offers">
       <div className="flex items-center justify-between gap-3">
         <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.14em] text-faint"><HandCoins size={14} aria-hidden="true" />Onchain offers</p>
         <button type="button" onClick={() => void refresh()} disabled={busy || loading} className="inline-flex items-center gap-1.5 text-[11px] text-mute underline disabled:opacity-50">

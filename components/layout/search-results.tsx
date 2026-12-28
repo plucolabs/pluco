@@ -1,0 +1,110 @@
+"use client";
+
+/**
+ * Navbar search results: curated Base tokens (official icons, linking
+ * their data pages) and catalog collections ranked by match, then real
+ * indexed volume. The catalog is only read once the visitor types at
+ * least two characters, so plain page views pay no extra RPC load.
+ */
+
+import Link from "next/link";
+import { ArrowRightLeft, LayoutGrid } from "lucide-react";
+import { CURATED_TOKENS, tokenPagePath } from "@/lib/tokens";
+import { rankCollections, rankTokens } from "@/lib/search-core";
+import { useCatalog } from "@/lib/market/use-catalog";
+import { formatEth } from "@/lib/market/format";
+import { TokenIcon } from "@/components/ui/token-icon";
+
+export function SearchResults({
+  query,
+  onNavigate,
+  variant = "dropdown",
+}: {
+  query: string;
+  onNavigate: () => void;
+  variant?: "dropdown" | "inline";
+}) {
+  const q = query.trim();
+  const { catalog, loading } = useCatalog(220, q.length >= 2);
+  if (q.length < 2) return null;
+
+  const tokens = rankTokens(q, CURATED_TOKENS);
+  const collections = rankCollections(q, catalog?.collections ?? []);
+  if (!tokens.length && !collections.length && !loading) {
+    return (
+      <div className={variant === "dropdown" ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)]" : "mb-3 border border-line bg-surface p-4"}>
+        <p className="text-[12.5px] leading-6 text-mute">
+          No token or collection matches “{q}”. Press Enter to search items.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      role="listbox"
+      aria-label="Search results"
+      className={
+        variant === "dropdown"
+          ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] max-h-[70dvh] overflow-y-auto border border-line bg-ink p-2 shadow-[0_24px_60px_rgba(0,0,0,.5)]"
+          : "mb-3 max-h-[50dvh] overflow-y-auto border border-line bg-surface p-2"
+      }
+    >
+      {tokens.length ? (
+        <>
+          <p className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[10px] uppercase tracking-[.16em] text-faint">
+            <ArrowRightLeft size={14} aria-hidden="true" /> Tokens
+          </p>
+          <ul>
+            {tokens.map((token) => (
+              <li key={token.address}>
+                <Link
+                  href={tokenPagePath(token)}
+                  onClick={onNavigate}
+                  className="focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05]"
+                >
+                  <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13.5px] font-medium text-paper">{token.symbol}</span>
+                    <span className="block truncate text-[11.5px] text-faint">{token.name} · price &amp; chart</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {collections.length || loading ? (
+        <>
+          <p className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[10px] uppercase tracking-[.16em] text-faint">
+            <LayoutGrid size={14} aria-hidden="true" /> Collections
+          </p>
+          {loading && !collections.length ? (
+            <p role="status" className="px-3 py-2 text-[12.5px] text-mute">Reading collections from Base…</p>
+          ) : (
+            <ul>
+              {collections.map((collection) => (
+                <li key={collection.key}>
+                  <Link
+                    href={"/collections/" + collection.address + "/"}
+                    onClick={onNavigate}
+                    className="focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05]"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13.5px] font-medium text-paper">{collection.name}</span>
+                      <span className="num block truncate text-[11.5px] text-faint">
+                        {collection.floorEth !== null ? "Floor " + formatEth(collection.floorEth) + " ETH" : "No floor in scan"}
+                        {collection.volumeEth != null ? " · Volume " + formatEth(collection.volumeEth) + " ETH" : ""}
+                        {" · " + collection.listedCount + " listed"}
+                      </span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+}

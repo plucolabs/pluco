@@ -8,7 +8,7 @@ import { timeAgo } from "@/lib/market/format";
 
 /**
  * Navbar alerts center: badge with unseen count, panel listing real
- * sale/offer/price-change/listing events for watched or owned items.
+ * sale/offer/price-change/listing events for watched items, watched collections (incl. floor drops) or owned items.
  * Browser notifications are opt-in and only fire while the site is open —
  * there is no push server, and the panel says so.
  */
@@ -63,7 +63,7 @@ export function AlertsButton({ account }: { account: string | null }) {
           </div>
           {alerts.length === 0 ? (
             <p className="mt-2 text-[12.5px] leading-6 text-mute">
-              No sales, offers or price changes on watched or owned items in
+              No sales, offers, price changes or floor drops on watched items/collections or owned items in
               the recent activity window. Heart an item to start watching it.
             </p>
           ) : (
@@ -78,7 +78,7 @@ export function AlertsButton({ account }: { account: string | null }) {
                     <span>
                       {alert.text}
                       <span className="ml-1.5 text-[10px] uppercase tracking-[.12em] text-faint">
-                        {alert.reason === "yours" ? "Yours" : "Watched"}
+                        {alert.floorDrop ? "Floor drop" : alert.reason === "yours" ? "Yours" : alert.reason === "collection" ? "Collection" : "Watched"}
                       </span>
                     </span>
                     <span className="num shrink-0 text-[11px] text-faint">{timeAgo(alert.at)}</span>

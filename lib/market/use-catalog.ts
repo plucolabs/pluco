@@ -157,7 +157,7 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-export function useCatalog(limit = 220): CatalogState {
+export function useCatalog(limit = 220, enabled = true): CatalogState {
   const [fetched, setFetched] = useState<Omit<CatalogState, "reload" | "catalogAt" | "stale" | "catalogAgeSeconds"> & { at: number | null }>({ loading: true, catalog: null, error: null, at: null });
   const [nonce, setNonce] = useState(0);
   const [now, setNow] = useState(0);
@@ -183,6 +183,7 @@ export function useCatalog(limit = 220): CatalogState {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     let live = true;
     void configIdentity().then((identity) => {
       if (!live) return;
@@ -211,12 +212,12 @@ export function useCatalog(limit = 220): CatalogState {
     return () => {
       live = false;
     };
-  }, [limit, nonce]);
+  }, [limit, nonce, enabled]);
 
   const catalog = fetched.catalog ?? snapshot?.catalog ?? null;
   const catalogAt = fetched.catalog ? fetched.at : snapshot?.at ?? null;
   return {
-    loading: catalog ? false : fetched.loading,
+    loading: enabled && !catalog ? fetched.loading : false,
     catalog,
     // A failed revalidation over a stale catalog is disclosed, not hidden.
     error: fetched.error,

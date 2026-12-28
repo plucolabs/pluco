@@ -65,6 +65,9 @@ import { useLifetimeIndex } from "@/lib/market/indexer";
 import { loadOffers } from "@/lib/market/offers";
 import type { ActivityEvent, MarketItem, Offer } from "@/lib/market/types";
 import { ItemGrid } from "@/components/market/item-card";
+import { WatchButton } from "@/components/market/watch-button";
+import { collectionWatchId } from "@/lib/watchlist";
+import { SITE_ORIGIN } from "@/lib/seo";
 import { ActivityTable } from "@/components/market/activity-table";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { EthIcon } from "@/components/ui/eth-icon";
@@ -357,8 +360,13 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
     });
   };
 
+  const recentSales = (events ?? []).filter((event) => event.kind === "sale").slice(0, 8);
+  const cheapestListed = listedItems
+    .filter((item) => item.priceEth !== null)
+    .sort((a, b) => (a.priceEth ?? Infinity) - (b.priceEth ?? Infinity))[0] ?? null;
+
   return (
-    <main className="pb-16">
+    <main className="pb-28 lg:pb-16">
       {/* Banner */}
       <div className="relative h-[180px] overflow-hidden border-b border-line bg-surface-2 sm:h-[260px]">
         {banner ? (
@@ -416,6 +424,17 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
             >
               {shared ? <Check size={16} aria-hidden="true" /> : <Share2 size={16} aria-hidden="true" />}
             </button>
+            <WatchButton id={collectionWatchId(data.address)} name={name + " collection"} variant="inline" />
+            <a
+              href={"https://twitter.com/intent/tweet?text=" + encodeURIComponent(name + " on PLUCO — collect art on Base") + "&url=" + encodeURIComponent(SITE_ORIGIN + "/collections/" + data.address + "/")}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Share this collection on X"
+              title="Share on X"
+              className="focus-ring grid size-11 place-items-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper"
+            >
+              <XIcon size={16} aria-hidden="true" />
+            </a>
             <button
               type="button"
               onClick={() => {
@@ -514,6 +533,25 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           {catalogError ? " Catalog read issue: " + catalogError : ""}
           {catalogStale && catalogAgeSeconds !== null ? " Catalog data was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating." : ""}
         </p>
+        {recentSales.length ? (
+          <section aria-label="Recently sold" className="mt-5">
+            <h2 className="text-[13px] font-medium text-paper">Recently sold</h2>
+            <ul className="mt-2 flex gap-2 overflow-x-auto pb-1">
+              {recentSales.map((event) => (
+                <li key={event.id} className="shrink-0">
+                  <Link
+                    href={"/items/" + encodeURIComponent(event.itemId) + "/"}
+                    className="focus-ring flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-[12.5px] text-body transition hover:border-line-strong hover:text-paper"
+                  >
+                    <span className="num">#{event.tokenId}</span>
+                    <span className="num font-semibold text-paper">{event.priceEth !== null ? formatEth(event.priceEth) + " ETH" : "—"}</span>
+                    <span className="text-faint">{timeAgo(event.at)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1.5 text-[12.5px] text-mute">
           <span className="inline-flex items-center gap-1.5"><STAT_ICONS.mint size={14} aria-hidden="true" className="text-faint" />Mint price <span className="num text-paper">{data.mintPriceEth ? data.mintPriceEth + " ETH" : "—"}</span></span>
           <span className="inline-flex items-center gap-1.5"><ShoppingBag size={14} aria-hidden="true" className="text-faint" />Sale <span className="text-paper">{data.saleOpen === null ? "—" : data.saleOpen ? "Open" : "Closed"}</span></span>
@@ -754,6 +792,35 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
             )}
           </section>
         )}
+      </div>
+
+      {/* Mobile sticky floor/buy bar: floor + cheapest listed item, always reachable. */}
+      <div className="fixed inset-x-3 bottom-3 z-40 lg:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
+        <div className="flex items-center gap-3 rounded-2xl border border-line-strong bg-ink/95 px-4 py-3 shadow-[0_18px_50px_rgba(0,0,0,.55)] backdrop-blur-xl">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[11px] text-faint">{name} floor</p>
+            <p className="num truncate text-[15px] font-semibold text-paper">
+              {floor === null ? "No listings in scan" : formatEth(floor) + " ETH"}
+            </p>
+          </div>
+          <WatchButton id={collectionWatchId(data.address)} name={name + " collection"} variant="inline" />
+          {cheapestListed ? (
+            <Link
+              href={"/items/" + encodeURIComponent(cheapestListed.id) + "/"}
+              className="focus-ring inline-flex min-h-11 shrink-0 items-center rounded-full bg-paper px-5 text-[13px] font-semibold text-ink"
+            >
+              Buy floor
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setTab("items")}
+              className="focus-ring inline-flex min-h-11 shrink-0 items-center rounded-full border border-line-strong px-5 text-[13px] font-semibold text-paper"
+            >
+              View items
+            </button>
+          )}
+        </div>
       </div>
     </main>
   );

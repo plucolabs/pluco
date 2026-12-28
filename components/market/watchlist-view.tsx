@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Heart, Trash2 } from "lucide-react";
-import { useWatchlist } from "@/lib/watchlist";
+import { collectionAddressFromWatchId, useWatchlist } from "@/lib/watchlist";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { formatUsd, useEthUsd } from "@/lib/eth-price";
 import { formatEth } from "@/lib/market/format";
@@ -24,9 +24,9 @@ export function WatchlistView() {
     return (
       <EmptyState icon={Heart} title="Nothing watched yet" className="py-16">
         <p className="mx-auto max-w-[420px] text-[13px] leading-6 text-mute">
-          Tap the heart on any item to watch it here. Sales, offers and price
-          changes on watched items appear in your alerts. The list is stored
-          only in this browser.
+          Tap the heart on any item or collection to watch it here. Sales,
+          offers, price changes and floor drops appear in your alerts while
+          PLUCO is open. The list is stored only in this browser.
         </p>
         <Link href="/explore/" className="focus-ring mt-5 inline-flex h-11 items-center rounded-full bg-paper px-5 text-[13px] font-semibold text-ink">
           Explore items
@@ -37,8 +37,10 @@ export function WatchlistView() {
 
   const byId = new Map((catalog?.items ?? []).map((item) => [item.id.toLowerCase(), item]));
   const floorByCollection = new Map((catalog?.collections ?? []).map((c) => [c.key.toLowerCase(), c.floorEth]));
-  const resolved = ids.map((id) => byId.get(id.toLowerCase())).filter(Boolean);
-  const unresolved = ids.filter((id) => !byId.has(id.toLowerCase()));
+  const collectionIds = ids.filter((id) => collectionAddressFromWatchId(id) !== null);
+  const itemIds = ids.filter((id) => collectionAddressFromWatchId(id) === null);
+  const resolved = itemIds.map((id) => byId.get(id.toLowerCase())).filter(Boolean);
+  const unresolved = itemIds.filter((id) => !byId.has(id.toLowerCase()));
 
   return (
     <div>
@@ -47,8 +49,47 @@ export function WatchlistView() {
           ? "Reading watched items from Base…"
           : error && !catalog
             ? "Couldn't read the catalog right now, so prices are unknown — your watched list itself is intact below."
-            : `${ids.length} watched · ${resolved.length} in the current catalog scan`}
+            : `${ids.length} watched (${collectionIds.length} collections, ${itemIds.length} items) · ${resolved.length} items in the current catalog scan`}
       </p>
+
+      {collectionIds.length > 0 ? (
+        <div className="mt-6">
+          <h2 className="text-[15px] font-medium">Watched collections</h2>
+          <p className="mt-1 text-[12px] leading-6 text-faint">
+            New listings, price changes, sales and floor drops in these collections
+            appear in your alerts while PLUCO is open.
+          </p>
+          <ul className="mt-3 divide-y divide-line border border-line">
+            {collectionIds.map((id) => {
+              const address = collectionAddressFromWatchId(id)!;
+              const summary = (catalog?.collections ?? []).find((c) => c.key.toLowerCase() === address);
+              const floor = floorByCollection.get(address);
+              return (
+                <li key={id} className="flex items-center gap-3 px-4 py-2">
+                  <Link href={"/collections/" + address + "/"} className="focus-ring min-w-0 flex-1 py-2">
+                    <span className="block truncate text-[13.5px] font-medium text-paper">{summary?.name ?? address}</span>
+                    <span className="num mt-0.5 block text-[11.5px] text-faint">
+                      {loading && !catalog
+                        ? "Reading floor from Base…"
+                        : floor !== null && floor !== undefined
+                          ? `Floor ${formatEth(floor)} ETH · ${summary?.listedCount ?? 0} listed in scan`
+                          : "No listed floor in the current catalog scan"}
+                    </span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => toggle(id)}
+                    aria-label={"Stop watching " + (summary?.name ?? address)}
+                    className="focus-ring inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-mute hover:text-paper"
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
 
       {resolved.length > 0 ? (
         <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
