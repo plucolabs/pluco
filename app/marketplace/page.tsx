@@ -31,7 +31,7 @@ export default function MarketplacePage() {
           <Link href="/trade/" className="text-paper underline underline-offset-4">
             token market
           </Link>{" "}
-          shows live routing quotes — swaps are not enabled yet.
+          lets you swap native ETH, stablecoins and major Base tokens with live quotes.
         </p>
       </section>
     </main>
