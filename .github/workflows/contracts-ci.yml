@@ -29,8 +29,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: recursive
+      - name: Check out pluco-core
+        run: |
+          git clone --depth 1 --branch ${PLUCO_CORE_REF:-feat/storefront-v2} https://github.com/plucolabs/pluco-core.git pluco-core
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -49,11 +50,16 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: stable
+      - name: Install pluco-core Foundry dependencies
+        working-directory: pluco-core
+        run: |
+          forge install foundry-rs/forge-std@v1.17.0 --no-commit
+          forge install OpenZeppelin/openzeppelin-contracts@v5.1.0 --no-commit
       - name: Verify Solidity compilation
-        working-directory: contracts
+        working-directory: pluco-core
         run: forge build
-      - name: Run registry, originals, and marketplace tests
-        working-directory: contracts
+      - name: Run contract tests
+        working-directory: pluco-core
         run: forge test --gas-report
       - name: Validate unified marketplace deployment and verification scripts
         working-directory: contracts
@@ -62,7 +68,7 @@ jobs:
           node --check deploy-usdc-marketplace.mjs
           bash -n scripts/verify-unified-marketplace.sh
       - name: Verify unified marketplace deployment when a deployment manifest exists
-        if: ${{ hashFiles('contracts/art/deployments/unified-marketplace-base.json') != '' }}
+        if: ${{ hashFiles('../pluco-core/art/deployments/unified-marketplace-base.json') != '' }}
         working-directory: contracts
         env:
           BASE_RPC_URL: https://mainnet.base.org

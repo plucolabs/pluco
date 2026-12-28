@@ -8,8 +8,8 @@
     "compile": "node compile.mjs",
     "deploy:base-sepolia": "node compile.mjs && node deploy.mjs --network base-sepolia",
     "deploy:base": "node compile.mjs && node deploy.mjs --network base",
-    "test": "forge test",
-    "test:verbose": "forge test -vvv --gas-report",
+    "test": "forge test --root ../pluco-core",
+    "test:verbose": "forge test --root ../pluco-core -vvv --gas-report",
     "deploy:unified:base": "node compile.mjs && node deploy-unified-marketplace.mjs",
     "deploy:usdc:base": "node compile.mjs && node deploy-usdc-marketplace.mjs"
   },

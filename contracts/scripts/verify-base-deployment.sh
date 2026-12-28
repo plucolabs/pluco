@@ -2,7 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-MANIFEST="$ROOT_DIR/contracts/art/deployments/base.json"
+CORE_DIR="${PLUCO_CORE_DIR:-$ROOT_DIR/pluco-core}"
+MANIFEST="$CORE_DIR/art/deployments/base.json"
 BASE_RPC_URL="${BASE_RPC_URL:-https://mainnet.base.org}"
 
 if ! command -v jq >/dev/null 2>&1; then
@@ -123,7 +124,7 @@ verify_runtime_bytecode() {
 }
 
 verify_runtime_bytecode "registry" "$registry" \
-  "$ROOT_DIR/contracts/out/VectolithRegistry.sol/VectolithRegistry.json"
+  "$CORE_DIR/out/VectolithRegistry.sol/VectolithRegistry.json"
 # Originals is the per-collection launch template and evolves for new
 # launches (e.g. contractURI). The deployed instance is immutable and
 # predates that, so pin its exact runtime hash from the manifest instead
@@ -137,7 +138,7 @@ if [[ "$originals_hash" != "$expected_originals_hash" ]]; then
 fi
 echo "Verified originals: deployed runtime matches pinned pre-contractURI template hash"
 verify_runtime_bytecode "marketplace" "$marketplace" \
-  "$ROOT_DIR/contracts/out/VectolithMarketplace.sol/VectolithMarketplace.json"
+  "$CORE_DIR/out/VectolithMarketplace.sol/VectolithMarketplace.json"
 
 registry_owner="$(cast call "$registry" "owner()(address)" --rpc-url "$BASE_RPC_URL")"
 originals_owner="$(cast call "$originals" "owner()(address)" --rpc-url "$BASE_RPC_URL")"
