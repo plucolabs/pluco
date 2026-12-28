@@ -4,17 +4,19 @@
  * Curated Base tokens with live prices: DexScreener Base-pool prices
  * polled every 20 seconds (CoinGecko fills 24h-change gaps), shared
  * with the trade page through lib/token-prices. Market cap/volume are
- * the deepest Base pool's figures. Tapping a token opens its 24h
+ * the selected Base pool's figures (deepest of the full pair list
+ * only for priority tokens). Tapping a token opens its 24h
  * CoinGecko chart where one exists.
  */
 
 import { useEffect, useState } from "react";
-import { ChartColumn, ChevronDown, Coins, Landmark, Loader2, ScrollText, TriangleAlert } from "lucide-react";
+import { ChartColumn, ChevronDown, Coins, Loader2, ScrollText, TriangleAlert } from "lucide-react";
 import { TokenIcon } from "@/components/ui/token-icon";
 import Link from "next/link";
 import { CURATED_TOKENS, NATIVE_ETH, tokenBySlug, tokenPagePath } from "@/lib/tokens";
 import { COINGECKO_ID_BY_ADDRESS, formatTokenPrice, priceFor, useTokenPrices } from "@/lib/token-prices";
 import { Change24h, LiveIndicator, LivePrice } from "@/components/market/live-price";
+import { formatUsdValue } from "@/lib/market/format";
 
 type Token = { symbol: string; name: string; id?: string; address: string };
 
@@ -26,7 +28,7 @@ const TOKENS: Token[] = CURATED_TOKENS.map((token) => ({
 }));
 
 function compact(value: number) {
-  return "$" + value.toLocaleString(undefined, { notation: "compact", maximumFractionDigits: 2 });
+  return formatUsdValue(value, { compact: true }) ?? "—";
 }
 
 export function TokenMarketList() {
@@ -142,7 +144,7 @@ export function TokenMarketList() {
                     </div>
                     <div className="flex justify-between gap-2">
                       <dt className="flex items-center gap-1.5 text-mute"><ScrollText size={14} aria-hidden="true" />Contract</dt>
-                      <dd className="truncate font-mono text-paper">{token.address === NATIVE_ETH ? "Native asset · no contract" : token.address.slice(0, 6) + "…" + token.address.slice(-4)}</dd>
+                      <dd className="break-all font-mono text-paper">{token.address === NATIVE_ETH ? "Native asset · no contract" : token.address}</dd>
                     </div>
                   </dl>
                 </div>

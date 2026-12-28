@@ -75,7 +75,7 @@ export function ProtocolEarningsSection() {
 
   const items = [
     {
-      value: ready ? ready.earnings.sales.toLocaleString() : "—",
+      value: ready ? ready.earnings.sales.toLocaleString("en-US") : "—",
       label: "Sales in window",
       icon: ShoppingBag,
     },
@@ -121,17 +121,17 @@ export function ProtocolEarningsSection() {
           : state.status === "error"
             ? `Couldn't read marketplace activity right now, so earnings for the ${ACTIVITY_WINDOW_LABEL} are unknown — shown as —, not zero.`
             : ready && ready.earnings.sales === 0
-              ? `No sales were read in the ${ACTIVITY_WINDOW_LABEL} (blocks ${ready.fromBlock.toLocaleString()}–${ready.toBlock.toLocaleString()}), so the fees and royalties credited in that window are 0 ETH. ${PROTOCOL_EARNINGS_NOTE}`
+              ? `No sales were read in the ${ACTIVITY_WINDOW_LABEL} (blocks ${ready.fromBlock.toLocaleString("en-US")}–${ready.toBlock.toLocaleString("en-US")}), so the fees and royalties credited in that window are 0 ETH. ${PROTOCOL_EARNINGS_NOTE}`
               : ready
-                ? `Covering the ${ACTIVITY_WINDOW_LABEL} (blocks ${ready.fromBlock.toLocaleString()}–${ready.toBlock.toLocaleString()}). ${PROTOCOL_EARNINGS_NOTE}`
+                ? `Covering the ${ACTIVITY_WINDOW_LABEL} (blocks ${ready.fromBlock.toLocaleString("en-US")}–${ready.toBlock.toLocaleString("en-US")}). ${PROTOCOL_EARNINGS_NOTE}`
                 : null}
       </p>
 
       <div className="mt-10 border-t border-line pt-8">
-        <p className="eyebrow">{showLifetime ? "Lifetime totals" : freshness.completeThroughScannedTo ? `Lifetime through block ${lifetime.cache.scannedTo.toLocaleString()}` : "Lifetime totals (building)"}</p>
+        <p className="eyebrow">{showLifetime ? "Lifetime totals" : freshness.completeThroughScannedTo ? `Lifetime through block ${lifetime.cache.scannedTo.toLocaleString("en-US")}` : "Lifetime totals (building)"}</p>
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { value: lifetime.cache.events.length ? lifetime.stats.sales.toLocaleString() : "—", label: showLifetime ? "Lifetime sales" : "Sales found so far", icon: ShoppingBag },
+            { value: lifetime.cache.events.length ? lifetime.stats.sales.toLocaleString("en-US") : "—", label: showLifetime ? "Lifetime sales" : "Sales found so far", icon: ShoppingBag },
             { value: lifetime.cache.events.length ? formatEth(lifetime.stats.volumeEth) + " ETH" : "—", label: showLifetime ? "Lifetime volume" : "Volume found so far", icon: TrendingUp },
             { value: lifetime.cache.events.length ? formatEth(lifetime.stats.feesEth) + " ETH" : "—", label: showLifetime ? "Marketplace fees credited" : "Marketplace fees credited (found so far)", icon: Percent },
             { value: lifetime.cache.events.length ? formatEth(lifetime.stats.royaltiesEth) + " ETH" : "—", label: showLifetime ? "Royalties credited to creators" : "Royalties credited to creators (found so far)", icon: Coins },
@@ -147,11 +147,11 @@ export function ProtocolEarningsSection() {
         </div>
         <p className="mt-4 max-w-[720px] text-[12px] leading-6 text-faint" role="status">
           {showLifetime
-            ? `Complete and current: every marketplace sale event from deployment block ${lifetime.cache.deploymentBlock?.toLocaleString()} to block ${lifetime.cache.scannedTo.toLocaleString()} has been read in this browser.${droppedNote}`
+            ? `Complete and current: every marketplace sale event from deployment block ${lifetime.cache.deploymentBlock?.toLocaleString("en-US")} to block ${lifetime.cache.scannedTo.toLocaleString("en-US")} has been read in this browser.${droppedNote}`
             : freshness.completeThroughScannedTo
-              ? `Complete through block ${lifetime.cache.scannedTo.toLocaleString()}${freshness.behindBlocks ? `, which is ${freshness.behindBlocks.toLocaleString()} blocks behind the current head` : ""}${freshness.ageMs !== null && freshness.ageMs > 60_000 ? `; last scan update ${Math.round(freshness.ageMs / 60_000)}m ago` : ""}. Figures are lifetime through that block, not current lifetime totals.${lifetime.scanning ? " Scanning now…" : ""}${droppedNote}`
+              ? `Complete through block ${lifetime.cache.scannedTo.toLocaleString("en-US")}${freshness.behindBlocks ? `, which is ${freshness.behindBlocks.toLocaleString("en-US")} blocks behind the current head` : ""}${freshness.ageMs !== null && freshness.ageMs > 60_000 ? `; last scan update ${Math.round(freshness.ageMs / 60_000)}m ago` : ""}. Figures are lifetime through that block, not current lifetime totals.${lifetime.scanning ? " Scanning now…" : ""}${droppedNote}`
               : lifetime.cache.scannedTo >= lifetime.cache.scannedFrom
-                ? `Partial coverage: blocks ${lifetime.cache.scannedFrom.toLocaleString()}–${lifetime.cache.scannedTo.toLocaleString()} read${lifetime.coverage !== null ? ` (${lifetime.coverage.toFixed(1)}% of the way back to deployment)` : ""}. Free RPC log limits mean the rest fills in over visits; figures above are found-so-far, not lifetime totals.${lifetime.scanning ? " Scanning now…" : ""}${droppedNote}`
+                ? `Partial coverage: blocks ${lifetime.cache.scannedFrom.toLocaleString("en-US")}–${lifetime.cache.scannedTo.toLocaleString("en-US")} read${lifetime.coverage !== null ? ` (${lifetime.coverage.toFixed(1)}% of the way back to deployment)` : ""}. Free RPC log limits mean the rest fills in over visits; figures above are found-so-far, not lifetime totals.${lifetime.scanning ? " Scanning now…" : ""}${droppedNote}`
                 : lifetime.error
                   ? lifetime.error
                   : "Reading sale history from Base in chunks; recent-window figures above paint first."}

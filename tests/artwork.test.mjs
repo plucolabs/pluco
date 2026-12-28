@@ -76,8 +76,8 @@ test("public token metadata requires a name and a publicly retrievable image URL
 
 test("public token URI validation supports HTTPS and IPFS gateway resolution", () => {
   assert.equal(resolvePublicTokenUrl("https://storage.example/piece.json"), "https://storage.example/piece.json");
-  assert.equal(resolvePublicTokenUrl("ipfs://bafybeigdyrzt/piece.json"), "https://gateway.lighthouse.storage/ipfs/bafybeigdyrzt/piece.json");
-  assert.equal(resolvePublicTokenUrl("ipfs://ipfs/bafybeigdyrzt/piece.json"), "https://gateway.lighthouse.storage/ipfs/bafybeigdyrzt/piece.json");
+  assert.equal(resolvePublicTokenUrl("ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/piece.json"), "https://gateway.lighthouse.storage/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/piece.json");
+  assert.equal(resolvePublicTokenUrl("ipfs://ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/piece.json"), "https://gateway.lighthouse.storage/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/piece.json");
   assert.throws(() => resolvePublicTokenUrl("http://storage.example/piece.json"), /publicly accessible HTTPS/);
   assert.throws(() => resolvePublicTokenUrl("https://localhost/piece.json"), /publicly accessible HTTPS/);
 });
@@ -89,18 +89,22 @@ test("public metadata verification fetches both the JSON document and its artwor
   globalThis.fetch = async (url, options = {}) => {
     requests.push({ url: String(url), method: options.method ?? "GET" });
     if (String(url) === "https://storage.example/piece.json") {
-      return new Response(JSON.stringify({
+      const response = new Response(JSON.stringify({
         name: "Night Study",
         description: "A study in contrast.",
         image: "https://storage.example/art.png",
         attributes: [],
       }), { status: 200, headers: { "content-type": "application/json" } });
+      Object.defineProperty(response, "url", { value: String(url) });
+      return response;
     }
     if (String(url) === "https://storage.example/art.png") {
-      return new Response(new Uint8Array([1, 2, 3]), {
+      const response = new Response(new Uint8Array([1, 2, 3]), {
         status: 200,
         headers: { "content-type": "image/png" },
       });
+      Object.defineProperty(response, "url", { value: String(url) });
+      return response;
     }
     return new Response("not found", { status: 404 });
   };

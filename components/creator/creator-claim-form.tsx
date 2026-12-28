@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BrowserProvider, Contract, isAddress, keccak256, toUtf8Bytes, ZeroHash } from "ethers";
 import { ExternalLink, Loader2, PenLine } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
@@ -53,6 +53,15 @@ export function CreatorClaimForm() {
   const [evidenceURI, setEvidenceURI] = useState("");
   const [validDays, setValidDays] = useState("0");
   const [busy, setBusy] = useState(false);
+  // null = config not read yet; false = attestation not configured.
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadChainConfig()
+      .then((config) => { if (live) setConfigured(Boolean(config.creatorAttestation)); })
+      .catch(() => { if (live) setConfigured(false); });
+    return () => { live = false; };
+  }, []);
   const [message, setMessage] = useState("");
   const [txHash, setTxHash] = useState("");
 
@@ -67,12 +76,15 @@ export function CreatorClaimForm() {
 
     setBusy(true);
     try {
-      setMessage("Verifying the public evidence document…");
-      await verifyEvidenceDocument(evidenceURI, statement, contentHash);
+      // Config first: never fetch evidence or ask for a signature when the
+      // attestation contract is not configured.
       const config = await loadChainConfig();
       if (!config.creatorAttestation) {
-        throw new Error("Creator attestation is not deployed or configured on Base. No signature or transaction was sent.");
+        setConfigured(false);
+        throw new Error("Creator attestation is not deployed or configured on Base, so claims are not available yet. No evidence was fetched and no signature or transaction was sent.");
       }
+      setMessage("Verifying the public evidence document…");
+      await verifyEvidenceDocument(evidenceURI, statement, contentHash);
       if (chainId !== BASE_MAINNET) await switchChain(BASE_MAINNET);
       const wallet = new BrowserProvider(provider as never);
       const signer = await wallet.getSigner();
@@ -128,10 +140,20 @@ export function CreatorClaimForm() {
         </div>
       ) : null}
 
+      {configured === false ? (
+        <p role="alert" className="mt-6 border border-line bg-ink/40 p-4 text-sm leading-6 text-gold">
+          Claims are not available yet: the creator-attestation contract is not deployed or
+          configured on Base. The form below is disabled — no evidence is fetched and nothing
+          can be signed or submitted until a reviewed contract address is configured.
+        </p>
+      ) : configured === null ? (
+        <p role="status" className="mt-6 text-sm text-mute">Checking whether creator attestation is configured…</p>
+      ) : null}
       <form
         className="mt-8 grid gap-5 sm:grid-cols-2"
         onSubmit={(event) => { event.preventDefault(); void submit(); }}
       >
+        <fieldset disabled={configured !== true || busy} className="contents">
         <label className="grid gap-2 text-sm sm:col-span-2">
           <span>Collection contract</span>
           <input value={collection} onChange={(event) => setCollection(event.target.value)} placeholder="0x…" spellCheck={false} className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 font-mono text-xs outline-none focus:border-line-strong" />
@@ -160,6 +182,7 @@ export function CreatorClaimForm() {
           <span>Artwork content hash <span className="text-faint">(optional SHA-256 / bytes32)</span></span>
           <input value={contentHash} onChange={(event) => setContentHash(event.target.value)} placeholder="0x followed by 64 hex characters" spellCheck={false} className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 font-mono text-xs outline-none focus:border-line-strong" />
         </label>
+        </fieldset>
       </form>
 
       <div className="mt-6 border border-line bg-[#0b0b0b] p-4 text-xs leading-5 text-mute">
@@ -167,8 +190,8 @@ export function CreatorClaimForm() {
         <br />Network: {chainId === BASE_MAINNET ? "Base mainnet" : chainId ? "Switch to Base before signing" : "Not connected"}
         <br />Claims are public and permanent transaction history. Do not put private information in the statement.
       </div>
-      <button type="button" disabled={busy || !account} onClick={() => void submit()} className="mt-6 inline-flex min-h-11 items-center gap-2 border border-paper bg-paper px-5 py-3 text-sm font-medium text-black disabled:cursor-not-allowed disabled:opacity-50">
-        {busy ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" /> Processing…</> : <><PenLine size={15} aria-hidden="true" /> Sign and submit claim</>}
+      <button type="button" disabled={busy || !account || configured !== true} onClick={() => void submit()} className="mt-6 inline-flex min-h-11 items-center gap-2 border border-paper bg-paper px-5 py-3 text-sm font-medium text-black disabled:cursor-not-allowed disabled:opacity-50">
+        {configured !== true ? "Claims not available yet" : busy ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" /> Processing…</> : <><PenLine size={15} aria-hidden="true" /> Sign and submit claim</>}
       </button>
       {!account ? <p className="mt-2 text-xs text-faint">Connect a wallet above before signing.</p> : null}
       {message ? <p role="status" className="mt-4 break-words text-sm leading-6 text-body">{message}</p> : null}

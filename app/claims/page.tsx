@@ -17,7 +17,7 @@ export default function CreatorClaimsPage() {
       <PageHero
         eyebrow="Attribution"
         title="Creator claims, with clear evidence boundaries."
-        body="The creator-attestation contract is a V2 proposal and is not deployed. This page will accept claims only after a reviewed contract address is configured. A wallet signature records authorization, not legal identity or authorship."
+        body="The creator-attestation contract is a V2 proposal and is not deployed. The claim form below stays disabled and clearly marked not available until a reviewed contract address is configured; configuration is checked before any evidence document is fetched. A wallet signature records authorization, not legal identity or authorship."
       />
       <section className="wrap py-14">
         <CreatorClaimForm />

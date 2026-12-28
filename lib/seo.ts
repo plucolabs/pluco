@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { asset } from "./asset.ts";
 import { parsePublicHttpsUrl } from "./market/uri.ts";
 
-/** Canonical origin (matches the root layout's metadataBase). */
+/** Canonical origin — the single source for every absolute PLUCO URL
+ *  (metadataBase, robots, sitemap, artwork external links, footer). */
 export const SITE_ORIGIN = "https://pluco.vectolith.workers.dev";
 
 /** Absolute URL for a canonical path (JSON-LD and sitemap entries need one). */

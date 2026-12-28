@@ -19,8 +19,10 @@ export type ArtworkMetadata = {
   attributes: ArtworkTrait[];
 };
 
-/** Canonical public origin, used for standard external_link/external_url. */
-export const SITE_ORIGIN = "https://pluco.vectolith.workers.dev";
+/** Canonical public origin (single source: lib/seo), re-exported for
+ *  standard external_link/external_url builders. */
+export { SITE_ORIGIN } from "./seo.ts";
+import { SITE_ORIGIN } from "./seo.ts";
 
 /** Public PLUCO page for a collection contract, for standard metadata links. */
 export function collectionPageUrl(address: string): string {

@@ -10,6 +10,7 @@ import { Circuitry } from "@/components/ui/circuitry";
 import { supabaseBrowser } from "@/lib/supabase";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet, shortAddress } from "@/components/account/wallet-provider";
+import { nextFromSearch, validatedNextPath } from "@/components/creator/batch-c-core";
 
 type Mode = "signin" | "signup" | "reset";
 
@@ -130,6 +131,28 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   const [recovery, setRecovery] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  // Validated return destination: explicit ?next= wins, else the gated page
+  // itself. Email confirm/reset links carry it so users land back here.
+  const [nextPath, setNextPath] = useState<string | null>(null);
+  useEffect(() => {
+    const fallback = validatedNextPath(
+      window.location.pathname + window.location.search.replace(/[?&]next=[^&]*/g, ""),
+      "/",
+    );
+    const resolved = nextFromSearch(window.location.search, fallback === "/connect/" || fallback === "/connect" ? "/" : fallback);
+    queueMicrotask(() => setNextPath(resolved));
+  }, []);
+  // Signed in while a validated ?next= points elsewhere: go there.
+  useEffect(() => {
+    if (!session || !nextPath) return;
+    const here = window.location.pathname + window.location.search;
+    if (nextPath !== here && new URLSearchParams(window.location.search).has("next")) {
+      window.location.replace((process.env.NEXT_PUBLIC_BASE_PATH || "") + nextPath);
+    }
+  }, [session, nextPath]);
+  const emailRedirect = () =>
+    window.location.origin + (process.env.NEXT_PUBLIC_BASE_PATH || "") +
+    (nextPath ?? validatedNextPath(window.location.pathname, "/"));
 
   useEffect(() => {
     const supabase = supabaseBrowser();
@@ -218,6 +241,9 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
     setNewPassword("");
     setConfirmPassword("");
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    if (nextPath && nextPath !== window.location.pathname) {
+      window.location.replace((process.env.NEXT_PUBLIC_BASE_PATH || "") + nextPath);
+    }
   }
 
   if (recovery) {
@@ -324,36 +350,34 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
     const supabase = supabaseBrowser();
     try {
       if (mode === "reset") {
-        const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
         const { error: resetError } = await supabase.auth.resetPasswordForEmail(
           email.trim(),
-          // trailingSlash is on and the site may live under a basePath:
-          // the emailed link must land on the real /connect/ route.
-          { redirectTo: window.location.origin + basePath + "/connect/" },
+          // Land back on the validated destination (this gated page), where
+          // the recovery form renders; never an unvalidated URL.
+          { redirectTo: emailRedirect() },
         );
         if (resetError) {
           setError(friendlyAuthError(resetError.message));
           return;
         }
-        setMessage("Check your email for a reset link.");
+        setMessage("Check your email for a reset link. It returns you to " + destinationLabel(pathname) + " to choose a new password.");
         return;
       }
 
       const creds = { email: email.trim(), password };
-      const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
       const result =
         mode === "signin"
           ? await supabase.auth.signInWithPassword(creds)
           : await supabase.auth.signUp({
               ...creds,
-              options: { emailRedirectTo: window.location.origin + basePath + "/connect/" },
+              options: { emailRedirectTo: emailRedirect() },
             });
       if (result.error) {
         setError(friendlyAuthError(result.error.message));
         return;
       }
       if (mode === "signup" && !result.data.session) {
-        setMessage("Check your email to confirm your account, then sign in.");
+        setMessage("Check your email to confirm your creator account — the confirmation link returns you to " + destinationLabel(pathname) + ".");
         setMode("signin");
       }
     } catch (cause) {
@@ -377,7 +401,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   const intro =
     mode === "reset"
       ? "Enter your email and we'll send you a link to choose a new password."
-      : destination + " needs two things, in order: a wallet for onchain actions, then a PLUCO account for artwork uploads.";
+      : destination + " needs two separate things, in either order: wallet sign-in for onchain actions, and a PLUCO creator account for artwork uploads. Neither replaces the other, and you can do the creator account first.";
 
   return (
     <main className="gate-shell relative grid min-h-screen place-items-center overflow-hidden bg-ink px-5 py-16 text-paper">
@@ -393,13 +417,16 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
           <p className="mt-3 text-[13px] leading-6 text-mute">{intro}</p>
 
           {mode !== "reset" ? (
-            <section aria-label="Step 1: wallet" className="mt-7">
+            <section aria-label="Wallet sign-in" className="mt-7">
               <h2 className="flex items-center gap-2 text-[13px] font-semibold text-paper">
-                <Wallet size={14} aria-hidden="true" /> Step 1 · Wallet
+                <Wallet size={14} aria-hidden="true" /> Wallet sign-in {walletAccount ? "· done" : ""}
               </h2>
               <p className="mt-1.5 text-[12px] leading-6 text-mute">
-                Continue with email, Google or a passkey and a wallet is created for you,
-                synced across devices — or connect a wallet app you already use.
+                This is wallet sign-in only — it controls funds and signing, and is
+                NOT your PLUCO creator account below. Continue with email or Google
+                and a wallet is created for you, synced across devices; a passkey
+                works only if you already added one to that wallet sign-in. Or
+                connect a wallet app you already use.
               </p>
               {walletAccount ? (
                 <p role="status" className="mt-3 flex min-w-0 items-center gap-2 border border-line-strong px-4 py-3 text-[13px] text-paper">
@@ -407,17 +434,20 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                   <span className="truncate">Wallet connected · {shortAddress(walletAccount)}</span>
                 </p>
               ) : (
-                <WalletButtons className="mt-3" />
+                <WalletButtons className="mt-3" intent={mode === "signup" ? "signup" : "login"} />
               )}
             </section>
           ) : null}
 
           {mode !== "reset" ? (
             <div className="mt-7 border-t border-line pt-6">
-              <h2 className="text-[13px] font-semibold text-paper">Step 2 · PLUCO account</h2>
+              <h2 className="text-[13px] font-semibold text-paper">PLUCO creator account</h2>
               <p className="mt-1.5 text-[12px] leading-6 text-mute">
-                A separate email-and-password account. It is needed for artwork uploads
-                and keeps your creator work tied to you.
+                A separate email-and-password account (you may use the same email as
+                wallet sign-in, but the passwords and systems are different). It is
+                needed for artwork uploads and keeps your creator work tied to you;
+                it never controls your wallet or funds. Signing in here does not
+                require connecting a wallet first.
               </p>
             </div>
           ) : null}
@@ -479,9 +509,9 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                 : mode === "signup" ? <UserPlus size={14} aria-hidden="true" />
                 : <KeyRound size={14} aria-hidden="true" />}
               {mode === "signin"
-                ? "Sign in"
+                ? "Sign in to creator account"
                 : mode === "signup"
-                  ? "Create account"
+                  ? "Create creator account"
                   : "Send reset link"}
             </button>
           </form>

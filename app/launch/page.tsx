@@ -12,6 +12,7 @@ import { collectionPageUrl } from "@/lib/artwork";
 import { getBaseProvider, withTimeout } from "@/lib/rpc";
 import { formatEthExact } from "@/lib/market/format";
 import { classifyTxError } from "@/lib/tx-errors";
+import { launchFingerprint } from "@/components/creator/batch-c-core";
 import {
   CollectionProfileFields,
   EMPTY_PROFILE_FORM,
@@ -37,6 +38,21 @@ const CONTRACT_URI_INTERFACE = new Interface([
 const PENDING_REGISTRATION_KEY = "pluco:pending-registration:v1";
 const PENDING_REGISTRATIONS_KEY = "pluco:pending-registrations:v2";
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+const LAUNCH_FORM_KEY = "pluco:launch-form:v1";
+const LAUNCHED_KEY = "pluco:launched-collections:v1";
+type LaunchedRecord = { fingerprint: string; address: string; owner: string; at: number };
+function loadLaunched(): LaunchedRecord[] {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(LAUNCHED_KEY) || "[]") as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((r): r is LaunchedRecord => Boolean(r && typeof r === "object" &&
+      typeof (r as LaunchedRecord).fingerprint === "string" &&
+      isAddress((r as LaunchedRecord).address) && isAddress((r as LaunchedRecord).owner)));
+  } catch { return []; }
+}
+function storeLaunched(rows: LaunchedRecord[]) {
+  try { window.localStorage.setItem(LAUNCHED_KEY, JSON.stringify(rows.slice(-20))); } catch { /* session guard remains */ }
+}
 
 type PendingRegistration = {
   /** Empty while the deploy transaction is still pending. */
@@ -192,6 +208,9 @@ export default function LaunchPage() {
   const [priceAck, setPriceAck] = useState("");
   const [contractAck, setContractAck] = useState("");
   const [contractWarning, setContractWarning] = useState("");
+  const [launched, setLaunched] = useState<LaunchedRecord[]>([]);
+  const formHydrated = useRef(false);
+  const autoCheckedDeploy = useRef<Set<string>>(new Set());
 
   const net = networkFor(chainId);
   const logoPreview = useMemo(
@@ -212,6 +231,28 @@ export default function LaunchPage() {
   }, [bannerPreview]);
 
   useEffect(() => {
+    queueMicrotask(() => setLaunched(loadLaunched()));
+    try {
+      const raw = window.localStorage.getItem(LAUNCH_FORM_KEY);
+      if (raw) {
+        const f = JSON.parse(raw) as Record<string, unknown>;
+        const text = (k: string, max: number) => typeof f[k] === "string" ? (f[k] as string).slice(0, max) : null;
+        queueMicrotask(() => {
+          const v = (k: string, max: number, set: (x: string) => void) => { const t = text(k, max); if (t !== null) set(t); };
+          v("name", 100, setName); v("symbol", 12, setSymbol); v("supply", 10, setSupply);
+          v("price", 30, setPrice); v("perWallet", 10, setPerWallet); v("royalty", 60, setRoyalty);
+          v("treasury", 60, setTreasury); v("feeBps", 10, setFeeBps);
+          const cat = text("category", 40); if (cat && CATEGORIES.includes(cat)) setCategory(cat);
+          setProfile((cur) => ({ ...cur,
+            description: text("description", 2000) ?? cur.description,
+            website: text("website", 300) ?? cur.website,
+            twitter: text("twitter", 120) ?? cur.twitter,
+            discord: text("discord", 300) ?? cur.discord,
+          }));
+          formHydrated.current = true;
+        });
+      } else formHydrated.current = true;
+    } catch { formHydrated.current = true; }
     void loadChainConfig().then((config) => setRegistryAddress(config.registry));
     const saved = loadPendingRegistrations();
     if (saved.length) {
@@ -250,6 +291,33 @@ export default function LaunchPage() {
   // Derived rather than mirrored into state: an empty field means "use my own
   // wallet", which follows the connected account without a render loop.
   const royaltyAddress = royalty || account || "";
+  // Persist form text locally (files cannot persist; re-attach artwork after reload).
+  useEffect(() => {
+    if (!formHydrated.current) return;
+    try {
+      window.localStorage.setItem(LAUNCH_FORM_KEY, JSON.stringify({
+        name, symbol, supply, price, perWallet, royalty, treasury, feeBps, category,
+        description: profile.description, website: profile.website,
+        twitter: profile.twitter, discord: profile.discord,
+      }));
+    } catch { /* storage blocked */ }
+  }, [name, symbol, supply, price, perWallet, royalty, treasury, feeBps, category,
+      profile.description, profile.website, profile.twitter, profile.discord]);
+  const currentFingerprint = launchFingerprint({
+    name, symbol, supply, price, perWallet, feeBps, treasury,
+    royaltyReceiver: royaltyAddress, category,
+  });
+  const launchedMatch = account
+    ? launched.find((r) => r.fingerprint === currentFingerprint && r.owner.toLowerCase() === account.toLowerCase()) ?? null
+    : null;
+  function recordLaunched(addressValue: string, owner: string, fingerprint: string) {
+    setLaunched((cur) => {
+      const next = [...cur.filter((r) => r.fingerprint !== fingerprint),
+        { fingerprint, address: addressValue, owner, at: Date.now() }];
+      storeLaunched(next);
+      return next;
+    });
+  }
 
   /** Chain + account must still match what the UI showed, immediately
    *  before every transaction (wallets can switch mid-flow). */
@@ -385,6 +453,11 @@ export default function LaunchPage() {
         if (uriSet || !record.metadataURI) removePending(record);
         else upsertPending({ ...record, registered: true, contractUriSet: false });
         setRegistrationComplete(true);
+        recordLaunched(record.address, record.owner, launchFingerprint({
+          name: record.name, symbol: record.summary.symbol, supply: record.summary.supply,
+          price: record.summary.price, perWallet: record.summary.perWallet, feeBps: record.summary.feeBps,
+          treasury: record.summary.treasury, royaltyReceiver: record.summary.royaltyReceiver, category: record.category,
+        }));
         setStatus(uriSet || !record.metadataURI
           ? "This collection is already registered and active in PLUCO’s public directory — nothing was sent again."
           : "This collection is registered and active. Setting its artwork onchain (contractURI) did not complete — use the recovery button below or Creator Studio to retry; the artwork already shows on PLUCO.");
@@ -416,6 +489,11 @@ export default function LaunchPage() {
     if (uriSet || !record.metadataURI) removePending(record);
     else upsertPending({ ...record, registered: true, contractUriSet: false });
     setRegistrationComplete(true);
+    recordLaunched(record.address, record.owner, launchFingerprint({
+      name: record.name, symbol: record.summary.symbol, supply: record.summary.supply,
+      price: record.summary.price, perWallet: record.summary.perWallet, feeBps: record.summary.feeBps,
+      treasury: record.summary.treasury, royaltyReceiver: record.summary.royaltyReceiver, category: record.category,
+    }));
     setStatus(uriSet || !record.metadataURI
       ? "Collection deployed and registered on Base, with its artwork set onchain. You can now create a piece from this collection."
       : "Collection deployed and registered on Base. Setting its artwork onchain (contractURI) did not complete — use the recovery button below or Creator Studio to retry; the artwork already shows on PLUCO. You can now create a piece from this collection.");
@@ -451,6 +529,52 @@ export default function LaunchPage() {
     }
   }
 
+  // Auto-check pending deploy receipts on load / wallet connect: resolve the
+  // contract address from the receipt, then register when the owner wallet
+  // is connected. Read-only receipt check needs no wallet.
+  useEffect(() => {
+    const pendingDeploys = pendingList.filter((r) => !r.address && r.deployTx);
+    for (const record of pendingDeploys) {
+      const key = record.deployTx.toLowerCase() + ":" + (account?.toLowerCase() ?? "anon");
+      if (autoCheckedDeploy.current.has(key)) continue;
+      autoCheckedDeploy.current.add(key);
+      void (async () => {
+        try {
+          const receipt = await getBaseProvider().getTransactionReceipt(record.deployTx);
+          if (!receipt) {
+            setStatus("Checking your earlier deployment (" + record.deployTx.slice(0, 10) + "…): still pending on Base. Do not redeploy the same form.");
+            return;
+          }
+          if (receipt.status !== 1) {
+            removePending(record);
+            setStatus("Your earlier deployment transaction reverted, so nothing was deployed and the form can be deployed again.");
+            return;
+          }
+          const deployed = receipt.contractAddress || "";
+          if (!deployed || !isAddress(deployed)) {
+            setStatus("Your earlier deployment confirmed but returned no contract address. Open the transaction on BaseScan to retrieve it, then register from Creator Studio.");
+            return;
+          }
+          const resolved: PendingRegistration = { ...record, address: deployed };
+          removePending(record);
+          upsertPending(resolved);
+          setAddress(deployed);
+          setTxHash(record.deployTx);
+          if (account && provider && account.toLowerCase() === record.owner.toLowerCase()) {
+            setStatus("Earlier deployment confirmed at " + deployed + ". Registering it in PLUCO now — confirm in your wallet.");
+            await retryRegistration(resolved);
+          } else {
+            setStatus("Earlier deployment confirmed at " + deployed + ". Connect the deploying wallet (" + short(record.owner) + ") and use “Register this collection” below to finish — do not redeploy.");
+          }
+        } catch {
+          autoCheckedDeploy.current.delete(key);
+        }
+      })();
+    }
+    // retryRegistration/removePending/upsertPending are stable enough for this guard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingList, account, provider]);
+
   function formMatchesPending(record: PendingRegistration): boolean {
     return (
       name.trim() === record.name &&
@@ -474,6 +598,10 @@ export default function LaunchPage() {
     }
     if (!account || !provider) {
       setStatus("Connect a wallet to deploy your collection.");
+      return;
+    }
+    if (launchedMatch) {
+      setStatus("This exact collection already launched at " + launchedMatch.address + ". Deploying the unchanged form would create a duplicate — change the form to deploy another, different collection.");
       return;
     }
     const duplicate = pendingList.find(
@@ -881,6 +1009,7 @@ export default function LaunchPage() {
             </div>
 
             <p className="mt-6 text-xs leading-6 text-faint">
+              Form text is saved on this device as you type (artwork files cannot be saved — re-attach them after a reload).
               Deploys to Base mainnet (chain 8453). Mainnet gas is real ETH, so check the
               price and royalty below before you sign. Royalty starts at 7.5% to the receiver
               above and can be changed later in Creator Studio.
@@ -921,14 +1050,18 @@ export default function LaunchPage() {
               <button
                 type="button"
                 onClick={() => void deploy()}
-                disabled={busy || !artifact}
+                disabled={busy || !artifact || Boolean(launchedMatch)}
                 className="focus-ring mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink disabled:opacity-50"
               >
                 {busy
                   ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" /> Waiting for your wallet…</>
                   : !artifact
                     ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" /> Loading contract…</>
-                    : <><Rocket size={15} aria-hidden="true" /> Deploy collection on {net.name}</>}
+                    : launchedMatch
+                      ? <><Rocket size={15} aria-hidden="true" /> Already launched — change the form to deploy another, different collection</>
+                      : address
+                        ? <><Rocket size={15} aria-hidden="true" /> Deploy another, different collection on {net.name}</>
+                        : <><Rocket size={15} aria-hidden="true" /> Deploy collection on {net.name}</>}
               </button>
             ) : (
               <div className="mt-6">

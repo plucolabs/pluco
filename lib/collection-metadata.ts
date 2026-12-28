@@ -23,7 +23,7 @@ export type CollectionMetadata = {
   discord: string | null;
 };
 
-import { IPFS_GATEWAY, fetchPublicJson, isResolvableIpfs, parsePublicHttpsUrl, safeImageUri } from "./market/uri.ts";
+import { fetchPublicJson, isResolvableIpfs, metadataFetchCandidates, parsePublicHttpsUrl, safeImageUri } from "./market/uri.ts";
 
 const EMPTY: CollectionMetadata = {
   name: null,
@@ -37,12 +37,6 @@ const EMPTY: CollectionMetadata = {
 
 export const MAX_COLLECTION_NAME_CHARS = 200;
 export const MAX_COLLECTION_DESCRIPTION_CHARS = 2_000;
-
-export function ipfsToHttp(uri: string): string {
-  if (uri.startsWith("ipfs://ipfs/")) return IPFS_GATEWAY + uri.slice("ipfs://ipfs/".length);
-  if (uri.startsWith("ipfs://")) return IPFS_GATEWAY + uri.slice("ipfs://".length);
-  return uri;
-}
 
 function asText(value: unknown, maxChars: number): string | null {
   if (typeof value !== "string") return null;
@@ -90,13 +84,51 @@ export function parseCollectionMetadata(raw: unknown): CollectionMetadata {
   };
 }
 
-export async function readCollectionMetadata(uri: string | null | undefined): Promise<CollectionMetadata> {
-  if (!uri) return EMPTY;
+/** True when a metadata read produced nothing usable at all. */
+export function isEmptyCollectionMetadata(meta: CollectionMetadata): boolean {
+  return Object.values(meta).every((value) => value === null);
+}
+
+async function readCollectionMetadataOnce(uri: string): Promise<CollectionMetadata> {
   const trimmed = uri.trim();
   if (trimmed.startsWith("ipfs://") && !isResolvableIpfs(trimmed)) return EMPTY;
-  const url = ipfsToHttp(trimmed);
-  const raw = await fetchPublicJson(url, { timeoutMs: 8_000 });
+  // fetchPublicJson applies gateway fallback for ipfs:// and gateway URLs.
+  const raw = await fetchPublicJson(trimmed, { timeoutMs: 8_000 });
   return raw === null ? EMPTY : parseCollectionMetadata(raw);
+}
+
+/**
+ * Read collection metadata, falling back to the registry metadataURI
+ * when the primary (contractURI) document is empty, unparseable or
+ * unreachable. Callers that prefer contractURI must pass the registry
+ * URI as `fallbackUri`; without it a dead contractURI blanks the
+ * collection even though the registry copy is fine.
+ */
+export async function readCollectionMetadata(
+  uri: string | null | undefined,
+  fallbackUri?: string | null
+): Promise<CollectionMetadata> {
+  const primary = uri?.trim() ? await readCollectionMetadataOnce(uri) : EMPTY;
+  if (!isEmptyCollectionMetadata(primary)) return primary;
+  const fallback = fallbackUri?.trim();
+  if (!fallback || fallback === uri?.trim()) return primary;
+  const secondary = await readCollectionMetadataOnce(fallback);
+  return isEmptyCollectionMetadata(secondary) ? primary : secondary;
+}
+
+/** Longest contractURI accepted; longer values are rejected, never truncated. */
+export const MAX_CONTRACT_URI_CHARS = 2_048;
+
+/**
+ * Validate a contractURI() value: non-empty, within the length cap, and
+ * a fetchable public https / resolvable ipfs URI. Returns the trimmed
+ * URI or null — an over-long URI is rejected outright instead of being
+ * silently truncated into a broken address.
+ */
+export function validContractUri(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed || trimmed.length > MAX_CONTRACT_URI_CHARS) return null;
+  return metadataFetchCandidates(trimmed).length ? trimmed : null;
 }
 
 /**
@@ -112,7 +144,9 @@ export async function readContractURI(address: string): Promise<string | null> {
     const { getBaseProvider } = await import("./rpc");
     const contract = new Contract(address, ["function contractURI() view returns (string)"], getBaseProvider());
     const value = String(await contract.contractURI());
-    return value.trim() ? value.trim().slice(0, 2_048) : null;
+    // Empty, over-long or unparseable contractURIs return null so callers
+    // fall back to the registry metadataURI instead of fetching junk.
+    return validContractUri(value);
   } catch {
     return null;
   }

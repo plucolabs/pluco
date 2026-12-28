@@ -5,6 +5,7 @@
  */
 
 import { protocolEarnings, type ProtocolEarnings } from "./collection-stats.ts";
+import { excludeWashSales } from "./display-core.ts";
 import type { ActivityEvent } from "./types.ts";
 
 export type IndexedEvent = ActivityEvent & { blockNumber?: number };
@@ -251,11 +252,15 @@ export type LifetimeStats = ProtocolEarnings & {
   byCollection: Map<string, { sales: number; volumeEth: number; lastSaleEth: number | null }>;
 };
 
-/** Aggregate sales/volume/fees/royalties from indexed events. Pure. */
+/**
+ * Aggregate sales/volume/fees/royalties from indexed events. Wash/self
+ * sales are excluded from the totals and the per-collection rows alike.
+ * Pure.
+ */
 export function aggregateLifetime(events: IndexedEvent[]): LifetimeStats {
   const base = protocolEarnings(events);
   const byCollection = new Map<string, { sales: number; volumeEth: number; lastSaleEth: number | null }>();
-  for (const event of events) {
+  for (const event of excludeWashSales(events)) {
     if (event.kind !== "sale") continue;
     const key = event.itemId.slice(0, event.itemId.lastIndexOf(":")).toLowerCase();
     const row = byCollection.get(key) ?? { sales: 0, volumeEth: 0, lastSaleEth: null };

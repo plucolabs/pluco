@@ -1,19 +1,31 @@
 import { FallbackProvider, FetchRequest, JsonRpcProvider } from "ethers";
+import { parsePublicHttpsUrl } from "./market/uri.ts";
 
 /**
  * Base mainnet RPC endpoints for onchain reads, in priority order.
- * A single public endpoint can hang or rate-limit (base-rpc.publicnode.com
- * stopped answering entirely on 2026-12-27, which left every catalog section
- * loading forever). Reads go through a FallbackProvider with per-request
- * timeouts so a dead endpoint fails over instead of stalling the UI.
- * Override the primary with NEXT_PUBLIC_BASE_RPC_URL.
+ * A single public endpoint can hang or rate-limit, so reads go through a
+ * FallbackProvider with per-request timeouts and a dead endpoint fails
+ * over instead of stalling the UI. (base-rpc.publicnode.com stopped
+ * answering entirely on 2026-12-27 and was dropped from the list.)
+ * Override the primary with NEXT_PUBLIC_BASE_RPC_URL; the override is
+ * only honoured when it is a public https URL (see isValidBaseRpcUrl),
+ * so a typo'd http/localhost value can never redirect reads.
  */
+export const BASE_CHAIN_ID = 8453;
+
+/** True for an RPC override we are willing to send reads to. */
+export function isValidBaseRpcUrl(value: string | null | undefined): boolean {
+  return parsePublicHttpsUrl(value) !== null;
+}
+
 export const BASE_RPC_URLS: string[] = [
   process.env.NEXT_PUBLIC_BASE_RPC_URL,
   "https://mainnet.base.org",
   "https://base.drpc.org",
-  "https://base-rpc.publicnode.com",
-].filter((url, index, all): url is string => Boolean(url) && all.indexOf(url) === index);
+].filter(
+  (url, index, all): url is string =>
+    Boolean(url) && isValidBaseRpcUrl(url) && all.indexOf(url) === index
+);
 
 export const BASE_RPC_URL = BASE_RPC_URLS[0];
 
@@ -29,13 +41,17 @@ export function getBaseProvider(): FallbackProvider {
         const request = new FetchRequest(url);
         request.timeout = RPC_TIMEOUT_MS;
         return {
-          provider: new JsonRpcProvider(request, 8453, { staticNetwork: true }),
+          // No staticNetwork: ethers detects the endpoint's chain and
+          // rejects it if it is not Base (8453), so a misconfigured or
+          // wrong-chain endpoint fails over instead of serving foreign
+          // chain data as if it were Base.
+          provider: new JsonRpcProvider(request, BASE_CHAIN_ID),
           priority: index + 1,
           stallTimeout: 2_500,
           weight: 1,
         };
       }),
-      8453,
+      BASE_CHAIN_ID,
       { quorum: 1 }
     );
   }

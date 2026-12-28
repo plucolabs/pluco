@@ -7,12 +7,16 @@ import Link from "next/link";
 import { ArrowUpDown, Layers, Loader2, Plus, Search, SearchX, TriangleAlert, Users } from "lucide-react";
 import { categoryIcon, CategoryIcon, EmptyState, STAT_ICONS } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
-import { compact, formatEth, listedPercentLabel } from "@/lib/market/format";
+import { compact, formatEth, listedPercentLabel, shortAddress } from "@/lib/market/format";
+import { duplicateNameKeys, isRegisteredCollection } from "@/lib/search-core";
+import { excludeWashSales, WASH_EXCLUSION_NOTE } from "@/lib/market/display-core";
+import { useLifetimeIndex } from "@/lib/market/indexer";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { cn } from "@/lib/cn";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
 import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE, distinctSellers, listedPercent } from "@/lib/market/collection-stats";
+import { GatewayImg } from "@/components/ui/gateway-img";
 
 type Sort = "listed" | "floor-asc" | "floor-desc" | "volume" | "sales" | "name";
 
@@ -28,11 +32,27 @@ const SORTS: { key: Sort; label: string }[] = [
 export function CollectionsView() {
   const { loading, catalog, error, stale, catalogAgeSeconds, reload } = useCatalog();
   const activityStats = useActivityStats();
+  const lifetime = useLifetimeIndex();
+  // Wash-excluded lifetime stats recomputed from indexed events; used
+  // once the lifetime scan completes (window stats are labelled below).
+  const lifetimeStats = useMemo(() => {
+    const map = new Map<string, { sales: number; volumeEth: number }>();
+    for (const event of excludeWashSales(lifetime.cache.events)) {
+      if (event.kind !== "sale") continue;
+      const key = event.itemId.slice(0, event.itemId.lastIndexOf(":")).toLowerCase();
+      const row = map.get(key) ?? { sales: 0, volumeEth: 0 };
+      row.sales += 1;
+      if (event.priceEth !== null && Number.isFinite(event.priceEth)) row.volumeEth += event.priceEth;
+      map.set(key, row);
+    }
+    return map;
+  }, [lifetime.cache.events]);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [sort, setSort] = useState<Sort>("listed");
 
   const collections = useMemo(() => catalog?.collections ?? [], [catalog]);
+  const duplicates = useMemo(() => duplicateNameKeys(collections), [collections]);
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of collections) counts.set(c.category, (counts.get(c.category) ?? 0) + 1);
@@ -44,23 +64,38 @@ export function CollectionsView() {
     const filtered = collections.filter(
       (c) =>
         (category === "All" || c.category === category) &&
-        (!q || c.name.toLowerCase().includes(q) || c.category.toLowerCase().includes(q))
+        (!q || c.name.toLowerCase().includes(q) || c.category.toLowerCase().includes(q) ||
+          (c.address !== null && c.address.toLowerCase().includes(q)) ||
+          (c.artist !== null && c.artist.toLowerCase() === q))
     );
     const floor = (v: number | null, fallback: number) => v ?? fallback;
     // Unknown window stats sort last, never as a measured zero.
     const descUnknownLast = (x: number | null, y: number | null) =>
       x === null && y === null ? 0 : x === null ? 1 : y === null ? -1 : y - x;
     return [...filtered].sort((a, b) => {
+      if (q) {
+        // Exact contract address first; among exact-name duplicates the
+        // registered collection outranks an unregistered copy regardless
+        // of the chosen sort (volume is washable).
+        const exactA = a.address?.toLowerCase() === q;
+        const exactB = b.address?.toLowerCase() === q;
+        if (exactA !== exactB) return exactA ? -1 : 1;
+        const nameA = a.name.trim().toLowerCase() === q;
+        const nameB = b.name.trim().toLowerCase() === q;
+        if (nameA && nameB && isRegisteredCollection(a) !== isRegisteredCollection(b)) {
+          return isRegisteredCollection(a) ? -1 : 1;
+        }
+      }
       switch (sort) {
-        case "volume": return descUnknownLast(statsFor(activityStats, a.key)?.volumeEth ?? a.volumeEth ?? null, statsFor(activityStats, b.key)?.volumeEth ?? b.volumeEth ?? null) || a.name.localeCompare(b.name);
-        case "sales": return descUnknownLast(statsFor(activityStats, a.key)?.sales ?? null, statsFor(activityStats, b.key)?.sales ?? null) || a.name.localeCompare(b.name);
+        case "volume": return descUnknownLast((lifetime.complete ? lifetimeStats.get(a.key)?.volumeEth : undefined) ?? statsFor(activityStats, a.key)?.volumeEth ?? a.volumeEth ?? null, (lifetime.complete ? lifetimeStats.get(b.key)?.volumeEth : undefined) ?? statsFor(activityStats, b.key)?.volumeEth ?? b.volumeEth ?? null) || a.name.localeCompare(b.name);
+        case "sales": return descUnknownLast((lifetime.complete ? lifetimeStats.get(a.key)?.sales : undefined) ?? statsFor(activityStats, a.key)?.sales ?? null, (lifetime.complete ? lifetimeStats.get(b.key)?.sales : undefined) ?? statsFor(activityStats, b.key)?.sales ?? null) || a.name.localeCompare(b.name);
         case "floor-asc": return floor(a.floorEth, Infinity) - floor(b.floorEth, Infinity);
         case "floor-desc": return floor(b.floorEth, -Infinity) - floor(a.floorEth, -Infinity);
         case "name": return a.name.localeCompare(b.name);
         default: return b.listedCount - a.listedCount || a.name.localeCompare(b.name);
       }
     });
-  }, [collections, query, category, sort, activityStats]);
+  }, [collections, query, category, sort, activityStats, lifetime.complete, lifetimeStats]);
 
   if (loading) {
     return (
@@ -78,7 +113,7 @@ export function CollectionsView() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search collections"
+            placeholder="Search by name or contract address"
             aria-label="Search collections"
             className="h-11 w-full rounded-full border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-faint focus:border-line-strong"
           />
@@ -124,7 +159,7 @@ export function CollectionsView() {
         <Layers size={14} aria-hidden="true" />
         {rows.length} of {collections.length} collections
       </p>
-      <p className="mt-1 text-[11px] leading-5 text-faint">*Sellers counted in scan. {CATALOG_SCAN_NOTE} {ACTIVITY_STATS_NOTE}{stale && catalogAgeSeconds !== null ? " Shown catalog was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating." : ""}</p>
+      <p className="mt-1 text-[11px] leading-5 text-faint">*Sellers counted in scan. {CATALOG_SCAN_NOTE} {ACTIVITY_STATS_NOTE}{stale && catalogAgeSeconds !== null ? " Shown catalog was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating." : ""}{catalog?.listingsScanBoundHit ? " The listing scan hit its safety bound; older active listings may be missing." : ""} {lifetime.complete ? WASH_EXCLUSION_NOTE : "Recent-window volume/sales may include self-sales until the lifetime scan completes."}</p>
       {error && collections.length ? (
         <p role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-gold">
           <span className="min-w-0 flex-1">Catalog refresh issue: {error} Showing the last read catalog.</span>
@@ -153,14 +188,15 @@ export function CollectionsView() {
             const cover = (catalog?.items ?? []).find((i) => i.collectionKey === row.key && i.image)?.image ?? null;
             const href = row.address ? "/collections/" + row.address + "/" : "/explore/?q=" + encodeURIComponent(row.name);
             const stats = statsFor(activityStats, row.key);
-            const volume = stats?.volumeEth ?? row.volumeEth ?? null;
+            const lifetimeRow = lifetime.complete ? lifetimeStats.get(row.key) : undefined;
+            const volume = lifetimeRow?.volumeEth ?? stats?.volumeEth ?? row.volumeEth ?? null;
+            const sales = lifetimeRow?.sales ?? stats?.sales ?? null;
             const listedPct = listedPercent(row.listedCount, row.itemCount);
             return (
               <Link key={row.key} href={href} className="lift group overflow-hidden rounded-2xl border border-line bg-surface focus-ring">
                 <div className="relative aspect-[16/9] overflow-hidden bg-surface-2">
                   {cover ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={cover} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]" />
+                    <GatewayImg src={cover} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]" />
                   ) : (
                     <ArtworkUnavailable label={row.name} />
                   )}
@@ -168,14 +204,18 @@ export function CollectionsView() {
                 <div className="p-4 pt-0">
                   <div className="relative z-10 -mt-7 mb-2 size-14 overflow-hidden rounded-xl border-4 border-surface bg-surface-2">
                     {cover ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                      <GatewayImg src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
                     ) : (
                       <span className="grid size-full place-items-center text-[18px] font-semibold uppercase text-paper">{row.name.slice(0, 1)}</span>
                     )}
                   </div>
                   <p title={row.name} className="flex items-center gap-1.5 text-[15px] font-semibold text-paper">
                     <span className="truncate">{row.name}</span>
+                    {duplicates.has(row.key.toLowerCase()) ? <span className="inline-flex shrink-0 items-center gap-1 border border-line-strong px-1.5 py-0.5 text-[9.5px] uppercase tracking-[.1em] text-gold"><TriangleAlert size={11} aria-hidden="true" />Duplicate name</span> : null}
+                  </p>
+                  <p className="num mt-0.5 truncate font-mono text-[11px] text-faint">
+                    {row.address ? shortAddress(row.address) : row.key.slice(0, 10) + "…"}
+                    {isRegisteredCollection(row) ? " · Registered" + (row.artist ? " by " + shortAddress(row.artist) : "") : " · Unregistered contract"}
                   </p>
                   <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-faint">
                     <CategoryIcon category={row.category} size={14} className="shrink-0" />
@@ -204,7 +244,7 @@ export function CollectionsView() {
                     </div>
                     <div>
                       <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.sales size={12} aria-hidden="true" />Sales</dt>
-                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{stats === null ? "—" : compact(stats.sales)}</dd>
+                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{sales === null ? "—" : compact(sales)}</dd>
                     </div>
                     <div>
                       <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.listed size={12} aria-hidden="true" />Listed</dt>

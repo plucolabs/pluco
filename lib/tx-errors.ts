@@ -10,6 +10,7 @@ export const BASE_CHAIN_ID = 8453;
 export const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 export type TxErrorKind =
+  | "chain-switch"
   | "rejected"
   | "revert"
   | "network"
@@ -91,6 +92,22 @@ export function classifyTxError(cause: unknown, fallback = "The transaction fail
       txHash,
     };
   }
+  // A rejected/failed network switch is its own outcome, distinct from a
+  // rejected transaction signature: no transaction was ever presented.
+  // Callers tag switchChain failures with CHAIN_SWITCH_REJECTED; the text
+  // patterns cover wallets that name the switch in their own message.
+  if (
+    codes.includes("CHAIN_SWITCH_REJECTED") ||
+    /wallet_switchEthereumChain|switch(ing)? (to )?(the )?(base|network|chain)[^.]*(rejected|denied|cancelled|canceled|failed)|user (rejected|denied|cancelled|canceled)[^.]*switch/i.test(text)
+  ) {
+    return {
+      kind: "chain-switch",
+      message:
+        "The network switch to Base was not approved in your wallet, so nothing was sent. " +
+        "Approve the switch to Base (chain 8453) and try again.",
+      txHash: null,
+    };
+  }
   if (codes.includes(4001) || codes.includes("4001") || codes.includes("ACTION_REJECTED") || /user (rejected|denied)|request rejected|rejected the request/i.test(text)) {
     return { kind: "rejected", message: "Transaction cancelled in wallet. Nothing was sent.", txHash: null };
   }
@@ -147,14 +164,6 @@ export function classifyTxError(cause: unknown, fallback = "The transaction fail
   return { kind: "unknown", message: fallback, txHash };
 }
 
-export function txErrorMessage(cause: unknown, fallback?: string): string {
-  return classifyTxError(cause, fallback).message;
-}
-
-export function isReceiptTimeout(cause: unknown): boolean {
-  return classifyTxError(cause).kind === "receipt-timeout";
-}
-
 /** Error carrying the submitted hash, for receipt waits that time out. */
 export function receiptTimeoutError(label: string, txHash: string): Error & { code: string; txHash: string } {
   const error = new Error(
@@ -167,10 +176,6 @@ export function receiptTimeoutError(label: string, txHash: string): Error & { co
 
 export function isZeroAddress(value: string): boolean {
   return value.trim().toLowerCase() === ZERO_ADDRESS;
-}
-
-export function isAddressFormat(value: string): boolean {
-  return /^0x[0-9a-fA-F]{40}$/.test(value.trim());
 }
 
 /**
@@ -223,15 +228,13 @@ export function minOutForSlippage(amountOut: bigint, slippageBps: number): bigin
 
 /**
  * Check a router's toAmountMin really reflects the requested slippage:
- * it must be at least the slippage floor of toAmount, allowing 1% of
- * toAmount of provider rounding/fee slack. Anything lower means the
- * quote would let the trade settle far below the shown output.
+ * it must be at least the exact slippage floor of toAmount — no
+ * provider rounding/fee slack. Anything lower means the quote would
+ * let the trade settle below the tolerance the user selected.
  */
 export function toAmountMinMatchesSlippage(toAmount: bigint, toAmountMin: bigint, slippageBps: number): boolean {
   if (toAmount <= 0n || toAmountMin <= 0n || toAmountMin > toAmount) return false;
-  const floor = minOutForSlippage(toAmount, slippageBps);
-  const slack = toAmount / 100n;
-  return toAmountMin + slack >= floor;
+  return toAmountMin >= minOutForSlippage(toAmount, slippageBps);
 }
 
 /**

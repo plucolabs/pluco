@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Wallet, LogOut, Info, Plus } from "lucide-react";
+import { LogOut, Info, Plus } from "lucide-react";
 import { useWallet, shortAddress } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { loadWallet } from "@/lib/wallet/embedded-wallet";

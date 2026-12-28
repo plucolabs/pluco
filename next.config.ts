@@ -58,6 +58,17 @@ const nextConfig: NextConfig = {
     ].join("; ");
     return [
       {
+        // Keep in sync with public/_headers: the runtime config and the
+        // contract artifact (bytecode/ABI the launch and mint flows fetch
+        // before signing) must never be served from a stale cache.
+        source: "/config.json",
+        headers: [{ key: "Cache-Control", value: "no-store" }],
+      },
+      {
+        source: "/contracts/:path*",
+        headers: [{ key: "Cache-Control", value: "no-store" }],
+      },
+      {
         source: "/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },

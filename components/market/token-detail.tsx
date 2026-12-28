@@ -22,6 +22,8 @@ import { NATIVE_ETH, type CuratedToken } from "@/lib/tokens";
 import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
 import { chartSideFor, ohlcvUrl, parseOhlcvForToken } from "@/lib/token-chart";
 import { baseProvider, readEthBalance, readToken } from "@/lib/wallet/assets";
+import { truncateDecimal } from "@/lib/wallet/trader-safety";
+import { formatUsdValue } from "@/lib/market/format";
 
 const WETH = "0x4200000000000000000000000000000000000006";
 const TIMEFRAMES = [
@@ -32,9 +34,7 @@ const TIMEFRAMES = [
 ] as const;
 
 function compact(value?: number) {
-  return value && value > 0
-    ? "$" + value.toLocaleString(undefined, { notation: "compact", maximumFractionDigits: 2 })
-    : "—";
+  return value && value > 0 ? formatUsdValue(value, { compact: true }) ?? "—" : "—";
 }
 
 export { parseOhlcv } from "@/lib/token-chart";
@@ -126,17 +126,18 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
   const balanceUsd = balance !== null ? usdValue(Number(balance), live) : null;
 
   // Every figure is labelled with the source that reported it; pool
-  // figures come from DexScreener's deepest Base pool, and a CoinGecko
+  // figures come from DexScreener's selected Base pool (deepest of the
+  // full pair list only for priority tokens), and a CoinGecko
   // fallback price carries no pool figures at all.
   const priceSource = live ? (live.source === "coingecko" ? "CoinGecko" : "DexScreener") : "source pending";
   const stats: [string, string][] = [
     ["Price source", priceSource],
-    ["Liquidity (DexScreener deepest pool)", compact(live?.liquidityUsd)],
+    ["Liquidity (DexScreener selected pool)", compact(live?.liquidityUsd)],
     ["24h volume (DexScreener pool)", compact(live?.volume24h)],
     ["Market cap (DexScreener)", compact(live?.marketCap)],
     ["Fully diluted value (DexScreener)", compact(live?.fdv)],
     ["24h trades (DexScreener pool)", live?.txns24h ? `${live.txns24h.buys + live.txns24h.sells} (${live.txns24h.buys} buys · ${live.txns24h.sells} sells)` : "—"],
-    ["Deepest pool (DexScreener)", live?.dexId ? live.dexId : "—"],
+    ["Selected pool venue (DexScreener)", live?.dexId ? live.dexId : "—"],
     ["Decimals (onchain / LI.FI list)", String(token.decimals)],
     ["Kind (PLUCO curation)", token.kind],
   ];
@@ -181,6 +182,7 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
             <span>24h</span><Change24h price={live} />
           </p>
           <LiveIndicator feed={feed} now={clock} />
+          {feed.pairListsStale ? <p className="mt-1 text-[10px] text-faint">Pool list is stale{feed.pairListsAt ? " (fetched " + new Date(feed.pairListsAt).toLocaleTimeString("en-US") + ")" : ""}; pool stats may lag.</p> : null}
         </div>
       </div>
 
@@ -221,7 +223,7 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
           </p>
         )}
         <p className="mt-3 text-[10px] leading-5 text-faint">
-          Pool candles from GeckoTerminal (deepest Base pool). Reference prices; swap quotes may differ.
+          Pool candles from GeckoTerminal for the selected Base pool. Reference prices; swap quotes may differ.
           {live?.pairUrl ? <> <a href={live.pairUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4">View pool on DexScreener</a></> : null}
         </p>
       </section>
@@ -249,7 +251,7 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
           {account ? (
             <p className="mt-3 flex items-center gap-2 text-[12.5px] text-paper">
               <Wallet size={14} aria-hidden="true" className="text-mute" />
-              Your balance (read onchain): {balanceState === "loading" ? "loading…" : balanceState === "error" ? <>couldn&apos;t read <button type="button" onClick={() => setBalanceNonce((v) => v + 1)} className="inline-flex min-h-11 items-center underline underline-offset-4">Retry</button></> : balance === null ? "—" : `${Number(balance).toLocaleString(undefined, { maximumFractionDigits: 6 })} ${token.symbol}`}
+              Your balance (read onchain): {balanceState === "loading" ? "loading…" : balanceState === "error" ? <>couldn&apos;t read <button type="button" onClick={() => setBalanceNonce((v) => v + 1)} className="inline-flex min-h-11 items-center underline underline-offset-4">Retry</button></> : balance === null ? "—" : `${truncateDecimal(balance, 6)} ${token.symbol}`}
               {balanceUsd !== null ? <span className="text-mute">≈ {formatTokenPrice(balanceUsd)}</span> : null}
             </p>
           ) : null}

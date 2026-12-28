@@ -4,10 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { BrowserProvider, Contract, Interface, formatEther } from "ethers";
-import { Activity, ArrowLeft, ArrowUpRight, Check, CheckCheck, ChevronRight, Compass, Copy, ExternalLink, Gem, Hash, Info, Landmark, Layers, Loader2, ScrollText, SearchX, Share2, Shapes, ShoppingBag, Tag, TriangleAlert, Users, Wallet } from "lucide-react";
+import { Activity, ArrowLeft, ArrowUpRight, Check, CheckCheck, ChevronRight, Compass, Copy, ExternalLink, Gem, Hash, Info, Landmark, Layers, Loader2, ScrollText, SearchX, Share2, Shapes, ShoppingBag, Tag, TriangleAlert, User, Users, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
-import { loadItemById } from "@/lib/market/catalog";
+import { loadItemById, type LoadedItem } from "@/lib/market/catalog";
+import { buyPreflight, excludeWashSales, OFFERS_DISABLED_MESSAGE, WASH_EXCLUSION_NOTE } from "@/lib/market/display-core";
 import { ethLabel, formatEth, shortAddress, timeAgo } from "@/lib/market/format";
 import { traitShare } from "@/lib/market/rarity";
 import { ActivityEvent, MarketItem } from "@/lib/market/types";
@@ -20,7 +21,9 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { basescanAddress, readMarketFee } from "@/lib/onchain";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
-import { v1SaleBreakdown } from "@/lib/market/sale-math";
+import { marketplaceVersionFor, saleBreakdown, type MarketplaceConfigLike } from "@/lib/market/sale-math";
+import { metadataMutabilityWarning } from "@/lib/market/uri";
+import { GatewayImg } from "@/components/ui/gateway-img";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace } from "@/lib/tx-errors";
 import { ACTIVITY_WINDOW_LABEL, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
@@ -72,10 +75,26 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   const [copied, setCopied] = useState(false);
   const buyInFlight = useRef(false);
   const [buyUnknown, setBuyUnknown] = useState<string | null>(null);
+  const [shortfall, setShortfall] = useState<{ neededWei: string; balanceWei: string; gasWei: string | null; shortfallWei: string } | null>(null);
+  // null = config not read yet; the offer CTA is only sold once enabled is known true.
+  const [offersEnabled, setOffersEnabled] = useState<boolean | null>(null);
+  // Configured marketplace set, to pick V1 vs unified sale math for the
+  // listing's own settlement contract. Null until read (conservative V1).
+  const [marketConfig, setMarketConfig] = useState<MarketplaceConfigLike | null>(null);
+  const [resolveNonce, setResolveNonce] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void loadChainConfig().then((config) => {
+      if (!live) return;
+      setOffersEnabled(config.marketplaceOffersEnabled === true);
+      setMarketConfig(config);
+    }).catch(() => { if (live) setOffersEnabled(false); });
+    return () => { live = false; };
+  }, []);
   const [shared, setShared] = useState(false);
 
       const catalogItem = useMemo(() => catalog?.items.find((row) => row.id.toLowerCase() === id.toLowerCase()) ?? null, [catalog, id]);
-      const [resolvedItem, setResolvedItem] = useState<{ id: string; item: MarketItem | null; error?: string } | null>(null);
+      const [resolvedItem, setResolvedItem] = useState<{ id: string; item: LoadedItem | null; error?: string } | null>(null);
       const isTokenId = /^0x[a-fA-F0-9]{40}:\d+$/.test(id);
 
       // Tokens that are owned but not listed are not in the listing catalog; read them from chain.
@@ -89,9 +108,10 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
           if (live) setResolvedItem({ id, item: null, error: cause instanceof Error ? cause.message : "Could not read this token from Base." });
         });
         return () => { live = false; };
-      }, [loading, catalogItem, isTokenId, id]);
+      }, [loading, catalogItem, isTokenId, id, resolveNonce]);
 
       const item = catalogItem ?? (resolvedItem && resolvedItem.id === id ? resolvedItem.item : null);
+      const listingUnknown = Boolean(item && !catalogItem && (item as LoadedItem).listingUnknown);
       const pendingResolve = !loading && !item && isTokenId && !(resolvedItem && resolvedItem.id === id);
       const siblings = useMemo(
         () => (item && catalog ? catalog.items.filter((row) => row.collectionKey === item.collectionKey) : []),
@@ -168,6 +188,22 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
     return () => { live = false; };
   }, [itemId, priceWeiForBreakdown, listingMarketplace, collectionKeyForBreakdown, tokenIdForBreakdown]);
 
+  // Mutable-host metadata warning for the provenance block: read the
+  // tokenURI itself (the catalog item does not carry it).
+  const [tokenUri, setTokenUri] = useState<{ forId: string; uri: string | null } | null>(null);
+  useEffect(() => {
+    if (!itemId || !collectionKeyForBreakdown || tokenIdForBreakdown === null) return;
+    let live = true;
+    void new Contract(collectionKeyForBreakdown, ["function tokenURI(uint256 tokenId) view returns (string)"], getBaseProvider())
+      .tokenURI(tokenIdForBreakdown)
+      .then((uri: string) => { if (live) setTokenUri({ forId: itemId, uri: String(uri) }); })
+      .catch(() => { if (live) setTokenUri({ forId: itemId, uri: null }); });
+    return () => { live = false; };
+  }, [itemId, collectionKeyForBreakdown, tokenIdForBreakdown]);
+  const metadataWarning = tokenUri && tokenUri.forId === itemId
+    ? metadataMutabilityWarning(tokenUri.uri)
+    : null;
+
   // Navigating to another item clears purchase feedback during render, which
   // avoids a state-resetting effect.
   const [renderedId, setRenderedId] = useState(id);
@@ -177,13 +213,17 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
     setTransactionHash("");
     setPurchaseComplete(false);
     setBuyUnknown(null);
+    setShortfall(null);
   }
 
   const isOwnListing = Boolean(item?.seller && account && item.seller.toLowerCase() === account.toLowerCase());
+  // Sale math follows the marketplace this listing settles on: legacy
+  // listings keep V1 underflow semantics, unified listings cap royalty.
+  const listingVersion = marketplaceVersionFor(item?.listingMarketplace, marketConfig ?? {});
   const saleWouldRevert = Boolean(
     item?.priceWei && breakdown && breakdown.forId === item.id &&
     breakdown.feeBps !== null && breakdown.royaltyWei !== null &&
-    v1SaleBreakdown(BigInt(item.priceWei), breakdown.feeBps, BigInt(breakdown.royaltyWei)).wouldRevert
+    saleBreakdown(listingVersion, BigInt(item.priceWei), breakdown.feeBps, BigInt(breakdown.royaltyWei)).wouldRevert
   );
 
   async function buy() {
@@ -196,6 +236,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
     buyInFlight.current = true;
     let sentHash = "";
     setBusy(true);
+    setShortfall(null);
     setNotice("");
     setTransactionHash("");
     try {
@@ -207,7 +248,16 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       if (!isAllowedMarketplace(settlementMarketplace, config)) {
         throw new Error("This listing's settlement contract (" + settlementMarketplace + ") is not the configured PLUCO marketplace. Purchase aborted — nothing was sent.");
       }
-      await switchChain(BASE_MAINNET);
+      try {
+        await switchChain(BASE_MAINNET);
+      } catch (switchError) {
+        // Tag it so classification reports a network-switch rejection,
+        // not a rejected transaction signature.
+        throw Object.assign(
+          switchError instanceof Error ? switchError : new Error("Network switch to Base was not approved."),
+          { code: "CHAIN_SWITCH_REJECTED" }
+        );
+      }
       const wallet = new BrowserProvider(provider as never);
       const signer = await wallet.getSigner();
       const assertNow = async () => {
@@ -248,7 +298,33 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         data,
         value: "0x" + BigInt(item.priceWei).toString(16),
       };
+      // Balance preflight: price first (an eth_call above the balance
+      // reverts misleadingly), then price + estimated gas in exact wei.
+      const readProvider = getBaseProvider();
+      const balanceWei = await readProvider.getBalance(account);
+      const priceWei = BigInt(item.priceWei);
+      if (balanceWei < priceWei) {
+        const check = buyPreflight(balanceWei, priceWei, null);
+        setShortfall({ neededWei: check.neededWei.toString(), balanceWei: balanceWei.toString(), gasWei: null, shortfallWei: check.shortfallWei.toString() });
+        throw new Error("Insufficient balance: this piece costs " + formatEther(priceWei) + " ETH plus Base gas, and your wallet holds " + formatEther(balanceWei) + " ETH. Fund your wallet below — nothing was sent.");
+      }
       await provider.request({ method: "eth_call", params: [tx, "latest"] });
+      let gasWei: bigint | null = null;
+      try {
+        const [gasUnits, feeData] = await Promise.all([
+          signer.estimateGas(tx),
+          readProvider.getFeeData(),
+        ]);
+        const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
+        if (gasPrice) gasWei = gasUnits * gasPrice;
+      } catch {
+        gasWei = null; // estimate unavailable: preflight stays price-only, labelled as such
+      }
+      const check = buyPreflight(balanceWei, priceWei, gasWei);
+      if (!check.ok) {
+        setShortfall({ neededWei: check.neededWei.toString(), balanceWei: balanceWei.toString(), gasWei: gasWei?.toString() ?? null, shortfallWei: check.shortfallWei.toString() });
+        throw new Error("Insufficient balance for price plus estimated gas: you need about " + formatEther(check.neededWei) + " ETH and hold " + formatEther(balanceWei) + " ETH (short " + formatEther(check.shortfallWei) + " ETH). Fund your wallet below — nothing was sent.");
+      }
       await assertNow(); // chain + account immediately before signing
       const sent = await signer.sendTransaction(tx);
       sentHash = sent.hash;
@@ -311,8 +387,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
             <div>
               <div className="relative aspect-square overflow-hidden rounded-3xl border border-line bg-surface-2">
             {item.image ? (
-              // eslint-disable-next-line @next/next/no-img-element -- marketplace art comes from arbitrary gateways
-              <img src={item.image} alt={item.name} fetchPriority="high" decoding="async" className="h-full w-full object-contain" />
+              <GatewayImg src={item.image} alt={item.name} fetchPriority="high" decoding="async" className="h-full w-full object-contain" />
             ) : (
               <ArtworkUnavailable label={item.name} />
             )}
@@ -353,7 +428,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   : "Reading price history from Base…"}
             </p>
             {(() => {
-              const points = itemId ? priceHistoryFor(lifetime.cache.events, itemId) : [];
+              const points = itemId ? priceHistoryFor(excludeWashSales(lifetime.cache.events), itemId) : [];
               if (!points.length) return <p className="mt-3 border border-line bg-surface px-4 py-6 text-[12.5px] text-faint">No list or sale events for this token in the history read so far.</p>;
               return (
                 <div className="mt-3 border border-line bg-surface px-4 py-4">
@@ -387,17 +462,16 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
 
               <div className="mt-5 rounded-2xl border border-line bg-surface p-5">
                 <p className="flex items-center gap-1.5 text-[11px] text-faint"><Tag size={14} aria-hidden="true" />Current price</p>
-                <p className="num mt-1 break-all text-[30px] font-semibold text-paper">{item.priceWei === null ? (item.priceEth === null ? "Not listed" : formatEth(item.priceEth) + " ETH") : formatEther(BigInt(item.priceWei)) + " ETH"}{usdLabel ? <span className="ml-2 align-middle text-[15px] font-normal text-mute" title="Approximate USD value at the current ETH price (CoinGecko)">≈ {usdLabel}</span> : null}</p>
+                <p className="num mt-1 break-all text-[30px] font-semibold text-paper">{item.priceWei === null ? (listingUnknown ? "Listing unknown" : item.priceEth === null ? "Not listed" : formatEth(item.priceEth) + " ETH") : formatEther(BigInt(item.priceWei)) + " ETH"}{usdLabel ? <span className="ml-2 align-middle text-[15px] font-normal text-mute" title="Approximate USD value at the current ETH price (CoinGecko)">≈ {usdLabel}</span> : null}</p>
             {item.seller ? <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-faint"><Wallet size={14} aria-hidden="true" />seller {shortAddress(item.seller)}{isOwnListing ? <span className="font-sans text-mute">(you)</span> : null}</p> : null}
             {item.priceWei ? (() => {
               const priceWei = BigInt(item.priceWei);
               const current = breakdown && breakdown.forId === item.id ? breakdown : null;
               const royaltyRaw = current && current.royaltyWei !== null ? BigInt(current.royaltyWei) : null;
-              // Deployed V1 caps royalty at the gross price, then
-              // seller = price - royalty - fee underflows (buy reverts)
-              // when royalty > price - fee. Show exactly that.
+              // Version-aware: V1 caps royalty at gross then underflows
+              // (buy reverts) past price - fee; unified caps at price - fee.
               const math = current && current.feeBps !== null && royaltyRaw !== null
-                ? v1SaleBreakdown(priceWei, current.feeBps, royaltyRaw)
+                ? saleBreakdown(listingVersion, priceWei, current.feeBps, royaltyRaw)
                 : null;
               const feeWei = math?.feeWei ?? (current && current.feeBps !== null ? (priceWei * BigInt(current.feeBps)) / 10000n : null);
               const royaltyWei = math?.royaltyWei ?? royaltyRaw;
@@ -424,10 +498,18 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
             })() : null}
 
             <div className="mt-4 flex flex-col gap-2">
-              {item.priceEth === null ? (
+              {listingUnknown ? (
+                <div className="border border-line px-3 py-2.5 text-[12px] leading-5 text-mute">
+                  <p className="flex items-start gap-2">
+                    <TriangleAlert size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+                    <span>The active listing for this token could not be read from Base, so whether it is listed is unknown — this is not a &ldquo;not listed&rdquo; result.</span>
+                  </p>
+                  <button type="button" onClick={() => { setResolvedItem(null); setResolveNonce((value) => value + 1); reload(); }} className="btn-secondary mt-2 px-3 text-[12px]">Retry listing read</button>
+                </div>
+              ) : item.priceEth === null ? (
                 <p className="flex items-start gap-2 border border-line px-3 py-2.5 text-[12px] leading-5 text-mute">
                   <Info size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
-                  <span>Nothing is listed for this token. Offers are unavailable until the unified onchain offer system is deployed and verified.</span>
+                  <span>Nothing is listed for this token.{offersEnabled === false ? " " + OFFERS_DISABLED_MESSAGE : ""}</span>
                 </p>
               ) : item.listingId === null ? (
                 <p className="flex items-start gap-2 border border-line px-3 py-2.5 text-[12px] leading-5 text-mute">
@@ -444,10 +526,15 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : isOwnListing ? <><Wallet size={14} aria-hidden="true" />You listed this item</> : saleWouldRevert ? <><TriangleAlert size={14} aria-hidden="true" />Sale would revert — see breakdown</> : buyUnknown !== null ? <><TriangleAlert size={14} aria-hidden="true" />Outcome unknown — check BaseScan</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now{item.priceWei ? " for exactly " + formatEther(BigInt(item.priceWei)) + " ETH" : ""}</>}
                 </button>
               )}
-              {collection?.address && item.priceEth !== null ? (
+              {collection?.address && item.priceEth !== null && offersEnabled === true ? (
                 <a href="#make-offer" className="btn-secondary flex min-h-11 items-center justify-center gap-1.5 text-[12.5px]">
                   <Tag size={14} aria-hidden="true" /> Make an offer
                 </a>
+              ) : collection?.address && item.priceEth !== null && offersEnabled === false ? (
+                <p className="flex items-start gap-2 border border-line px-3 py-2.5 text-[12px] leading-5 text-mute">
+                  <Info size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+                  <span>{OFFERS_DISABLED_MESSAGE}</span>
+                </p>
               ) : null}
               <div className="grid grid-cols-2 gap-2 sm:flex">
                 <a
@@ -516,6 +603,36 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                 {buyUnknown !== null ? <button type="button" onClick={() => setBuyUnknown(null)} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button> : null}
               </p>
             ) : null}
+            {shortfall && account ? (
+              <div role="alert" className="mt-3 border border-line px-3 py-3 text-[12px] leading-5 text-body">
+                <p className="flex items-start gap-2"><Wallet size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>
+                  Needed about <span className="num text-paper">{formatEther(BigInt(shortfall.neededWei))} ETH</span>
+                  {shortfall.gasWei !== null ? <> (price + estimated gas <span className="num">{formatEther(BigInt(shortfall.gasWei))} ETH</span>; actual gas varies)</> : " plus Base gas (gas estimate unavailable)"}
+                  ; balance <span className="num text-paper">{formatEther(BigInt(shortfall.balanceWei))} ETH</span>;
+                  short <span className="num text-paper">{formatEther(BigInt(shortfall.shortfallWei))} ETH</span>.
+                  Send ETH on Base to your wallet address, then buy again.
+                </span></p>
+                <p className="mt-2 break-all font-mono text-[11px] text-faint">{account}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => { void navigator.clipboard?.writeText(account).then(() => setCopied(true)).catch(() => setNotice("Copy failed — your browser blocked clipboard access.")); }} className="btn-secondary inline-flex min-h-11 items-center gap-1.5 px-3 text-[12px]">
+                    <Copy size={14} aria-hidden="true" /> Copy my address
+                  </button>
+                  <Link href="/connect#fund-wallet" className="btn-secondary inline-flex min-h-11 items-center gap-1.5 px-3 text-[12px]">
+                    <Wallet size={14} aria-hidden="true" /> Fund wallet
+                  </Link>
+                </div>
+              </div>
+            ) : null}
+            {purchaseComplete ? (
+              <div className="mt-3 border border-line px-3 py-3 text-[12px] leading-5 text-body" role="status">
+                <p className="flex items-center gap-2 font-medium text-paper"><CheckCheck size={14} aria-hidden="true" /> This piece is yours.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {account ? <Link href={"/profile/view/?address=" + account} className="btn-secondary inline-flex min-h-11 items-center gap-1.5 px-3 text-[12px]"><User size={14} aria-hidden="true" /> View in my profile</Link> : null}
+                  <Link href={"/sell?collection=" + item.collectionKey + "&tokenId=" + item.tokenId} className="btn-secondary inline-flex min-h-11 items-center gap-1.5 px-3 text-[12px]"><Tag size={14} aria-hidden="true" /> List it for sale</Link>
+                  <a href={"https://twitter.com/intent/tweet?text=" + encodeURIComponent("Collected " + item.name + " on PLUCO — art on Base") + "&url=" + encodeURIComponent(SITE_ORIGIN + "/items/" + encodeURIComponent(item.id) + "/")} target="_blank" rel="noreferrer" className="btn-secondary inline-flex min-h-11 items-center gap-1.5 px-3 text-[12px]"><XIcon size={14} aria-hidden="true" /> Share on X</a>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           {item.listingId !== null && item.seller && item.priceWei && account && item.seller.toLowerCase() === account.toLowerCase() ? (
@@ -540,7 +657,13 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
             ))}
           </dl>
 
-          <p className="mt-3 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE}{stale && catalogAgeSeconds !== null ? " The catalog shown was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating; the listing is re-read fresh before any purchase." : ""}</p>
+          {metadataWarning ? (
+            <p role="alert" className="mt-3 flex items-start gap-2 border border-line px-3 py-2.5 text-[12px] leading-5 text-gold">
+              <TriangleAlert size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+              <span>{metadataWarning}</span>
+            </p>
+          ) : null}
+          <p className="mt-3 text-[11px] leading-5 text-faint">{CATALOG_SCAN_NOTE}{catalog?.listingsScanBoundHit ? " The listing scan hit its safety bound, so older active listings may be missing from counts and floors." : ""}{stale && catalogAgeSeconds !== null ? " The catalog shown was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating; the listing is re-read fresh before any purchase." : ""}</p>
           <div className="mt-4 flex items-center justify-between text-[11.5px] text-faint">
             <span className="inline-flex items-center gap-1.5"><Layers size={14} aria-hidden="true" />Collection</span>
             {collection?.address ? (
@@ -557,10 +680,10 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         const similar = siblings
           .filter((row) => row.id !== item.id && row.priceEth !== null)
           .map((row) => ({ row, shared: row.traits.filter((t) => traitKeys.has(t.type + "=" + t.value)).length }))
-          .sort((a, b) => b.shared - a.shared || (a.row.priceEth ?? Infinity) - (b.row.priceEth ?? Infinity))
+          .sort((a, b) => b.shared - a.shared || (a.row.priceWei !== null && b.row.priceWei !== null ? (BigInt(a.row.priceWei) < BigInt(b.row.priceWei) ? -1 : BigInt(a.row.priceWei) > BigInt(b.row.priceWei) ? 1 : 0) : (a.row.priceEth ?? Infinity) - (b.row.priceEth ?? Infinity)))
           .slice(0, 8)
           .map((entry) => entry.row);
-        const recentSales = lifetime.cache.events
+        const recentSales = excludeWashSales(lifetime.cache.events)
           .filter((event) => event.kind === "sale" && event.itemId.startsWith(item.collectionKey.toLowerCase() + ":"))
           .slice(0, 8);
         if (!similar.length && !recentSales.length) return null;
@@ -580,7 +703,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                     </li>
                   ))}
                 </ul>
-                <p className="mt-1 text-[11px] text-faint">{lifetime.complete ? "From the full indexed sale history." : "From the sale history indexed in this browser so far; older sales fill in over visits."}</p>
+                <p className="mt-1 text-[11px] text-faint">{lifetime.complete ? "From the full indexed sale history." : "From the sale history indexed in this browser so far; older sales fill in over visits."} {WASH_EXCLUSION_NOTE}</p>
               </section>
             ) : null}
             {similar.length ? (
@@ -597,7 +720,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         <div className="flex items-center gap-3 rounded-2xl border border-line-strong bg-ink/95 px-4 py-3 shadow-[0_18px_50px_rgba(0,0,0,.55)] backdrop-blur-xl">
           <div className="min-w-0 flex-1">
             <p title={item.name} className="truncate text-[11px] text-faint">{item.name}</p>
-            <p className="num truncate text-[15px] font-semibold text-paper">{item.priceEth === null ? "Not listed" : formatEth(item.priceEth) + " ETH"}</p>
+            <p className="num truncate text-[15px] font-semibold text-paper">{listingUnknown ? "Listing unknown" : item.priceEth === null ? "Not listed" : formatEth(item.priceEth) + " ETH"}</p>
           </div>
           <a href="#buy-panel" className="focus-ring inline-flex min-h-11 shrink-0 items-center rounded-full bg-paper px-5 text-[13px] font-semibold text-ink">{item.priceEth === null ? "View item" : "Buy"}</a>
         </div>

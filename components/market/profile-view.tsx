@@ -15,6 +15,7 @@ import type { ActivityEvent, MarketItem } from "@/lib/market/types";
 import { readMarketActivity } from "@/lib/market/activity";
 import { mergeOwnedWithListings, readOwnedItems, type OwnedItemsResult } from "@/lib/market/owned";
 import { CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
+import { GatewayImg } from "@/components/ui/gateway-img";
 
 type Tab = "collected" | "listed" | "created" | "activity";
 
@@ -192,7 +193,7 @@ export function ProfileView() {
                 : activityError
                   ? "activity unavailable"
                   : activityWindow
-                    ? "blocks " + activityWindow.fromBlock.toLocaleString() + "–" + activityWindow.toBlock.toLocaleString()
+                    ? "blocks " + activityWindow.fromBlock.toLocaleString("en-US") + "–" + activityWindow.toBlock.toLocaleString("en-US")
                     : "recent window only",
               icon: Activity,
             },
@@ -240,7 +241,7 @@ export function ProfileView() {
         {tab === "activity" ? (
           <div className="mt-4">
             <p className="mb-3 text-[11.5px] leading-5 text-faint">
-              Recent marketplace window only{activityWindow ? " (Base blocks " + activityWindow.fromBlock.toLocaleString() + "–" + activityWindow.toBlock.toLocaleString() + ")" : ""} — older activity is not shown.
+              Recent marketplace window only{activityWindow ? " (Base blocks " + activityWindow.fromBlock.toLocaleString("en-US") + "–" + activityWindow.toBlock.toLocaleString("en-US") + ")" : ""} — older activity is not shown.
             </p>
             {activityError ? <p role="alert" className="mb-3 flex items-center gap-2 text-xs text-mute"><TriangleAlert size={14} aria-hidden="true" />{activityError}</p> : null}
             {activityLoading ? (
@@ -261,8 +262,7 @@ export function ProfileView() {
                     <Link key={row.key} href={"/collections/" + (row.address ?? row.key) + "/"} className="lift group flex items-center gap-4 rounded-2xl border border-line bg-surface p-4 focus-ring">
                       <span className="size-14 shrink-0 overflow-hidden rounded-xl border border-line bg-surface-2">
                         {cover ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                          <GatewayImg src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
                         ) : (
                           <span className="grid size-full place-items-center text-[18px] font-semibold uppercase text-paper">{row.name.slice(0, 1)}</span>
                         )}
@@ -297,8 +297,7 @@ export function ProfileView() {
                   <Link key={shelf.key} href={"/collections/" + shelf.key + "/"} className="lift group w-[220px] shrink-0 overflow-hidden rounded-2xl border border-line bg-surface focus-ring">
                     <span className="block aspect-[16/9] overflow-hidden bg-surface-2">
                       {shelf.cover ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={shelf.cover} alt="" loading="lazy" decoding="async" className="size-full object-cover transition duration-500 group-hover:scale-[1.04]" />
+                        <GatewayImg src={shelf.cover} alt="" loading="lazy" decoding="async" className="size-full object-cover transition duration-500 group-hover:scale-[1.04]" />
                       ) : (
                         <span className="grid size-full place-items-center text-[24px] font-semibold uppercase text-paper">{shelf.name.slice(0, 1)}</span>
                       )}

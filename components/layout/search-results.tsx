@@ -8,11 +8,11 @@
  */
 
 import Link from "next/link";
-import { ArrowRightLeft, LayoutGrid } from "lucide-react";
+import { ArrowRightLeft, CircleUser, Hash, LayoutGrid, TriangleAlert } from "lucide-react";
 import { CURATED_TOKENS, tokenPagePath } from "@/lib/tokens";
-import { rankCollections, rankTokens } from "@/lib/search-core";
+import { duplicateNameKeys, isRegisteredCollection, rankCollections, rankTokens, searchPatternRoutes } from "@/lib/search-core";
 import { useCatalog } from "@/lib/market/use-catalog";
-import { formatEth } from "@/lib/market/format";
+import { formatEth, shortAddress } from "@/lib/market/format";
 import { TokenIcon } from "@/components/ui/token-icon";
 
 export function SearchResults({
@@ -31,17 +31,29 @@ export function SearchResults({
   activeIndex?: number;
 }) {
   const q = query.trim();
-  const { catalog, loading } = useCatalog(220, q.length >= 2);
+  const { catalog, loading, error, reload } = useCatalog(220, q.length >= 2);
   if (q.length < 2) return null;
 
   const tokens = rankTokens(q, CURATED_TOKENS);
   const collections = rankCollections(q, catalog?.collections ?? []);
-  if (!tokens.length && !collections.length && !loading) {
+  const duplicates = duplicateNameKeys(catalog?.collections ?? []);
+  // Pasted contract address / "<contract>:<tokenId>" routes directly,
+  // even before (or without) a catalog read.
+  const patternRoutes = searchPatternRoutes(q) ?? [];
+  const catalogFailed = Boolean(error) && !catalog;
+  if (!tokens.length && !collections.length && !patternRoutes.length && !loading) {
     return (
       <div id={id} role="listbox" aria-label="Search results" className={variant === "dropdown" ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)]" : "mb-3 border border-line bg-surface p-4"}>
-        <p className="text-[12.5px] leading-6 text-mute">
-          No token or collection matches “{q}”. Press Enter to search items.
-        </p>
+        {catalogFailed ? (
+          <p role="alert" className="flex flex-wrap items-center gap-3 text-[12.5px] leading-6 text-mute">
+            <span className="flex min-w-0 flex-1 items-start gap-2"><TriangleAlert size={14} aria-hidden="true" className="mt-1 shrink-0" />Collections could not be read from Base, so collection search is unavailable — this is not an empty result. {error}</span>
+            <button type="button" onClick={reload} className="btn-secondary shrink-0 px-3 text-[12px]">Retry</button>
+          </p>
+        ) : (
+          <p className="text-[12.5px] leading-6 text-mute">
+            No token or collection matches “{q}”. Press Enter to search items.
+          </p>
+        )}
       </div>
     );
   }
@@ -57,6 +69,31 @@ export function SearchResults({
           : "mb-3 max-h-[50dvh] overflow-y-auto border border-line bg-surface p-2"
       }
     >
+      {patternRoutes.length ? (
+        <ul role="group" aria-label="Direct link">
+          {patternRoutes.map((route) => (
+            <li key={route.kind + route.href} role="none">
+              <Link
+                role="option"
+                aria-selected={false}
+                tabIndex={-1}
+                href={route.href}
+                onClick={onNavigate}
+                className="focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05]"
+              >
+                {route.kind === "profile" ? <CircleUser size={16} aria-hidden="true" className="shrink-0 text-mute" /> : route.kind === "item" ? <Hash size={16} aria-hidden="true" className="shrink-0 text-mute" /> : <LayoutGrid size={16} aria-hidden="true" className="shrink-0 text-mute" />}
+                <span className="min-w-0 break-all text-[12.5px] font-medium text-paper">{route.label}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {catalogFailed ? (
+        <p role="alert" className="flex flex-wrap items-center gap-3 px-3 py-2 text-[12px] leading-5 text-mute">
+          <span className="flex min-w-0 flex-1 items-start gap-2"><TriangleAlert size={14} aria-hidden="true" className="mt-0.5 shrink-0" />Collections could not be read from Base, so collection results may be missing. {error}</span>
+          <button type="button" onClick={reload} className="btn-secondary shrink-0 px-3 text-[12px]">Retry</button>
+        </p>
+      ) : null}
       {tokens.length ? (
         <>
           <p aria-hidden="true" className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[10px] uppercase tracking-[.16em] text-faint">
@@ -106,7 +143,16 @@ export function SearchResults({
                     className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === tokens.length + index ? "bg-paper/[.08]" : "")}
                   >
                     <span className="min-w-0 flex-1">
-                      <span className="block break-words text-[13.5px] font-medium text-paper">{collection.name}</span>
+                      <span className="block break-words text-[13.5px] font-medium text-paper">
+                        {collection.name}
+                        {duplicates.has(collection.key.toLowerCase()) ? <span className="ml-2 inline-flex items-center gap-1 border border-line-strong px-1.5 py-0.5 align-middle text-[9.5px] uppercase tracking-[.1em] text-gold"><TriangleAlert size={11} aria-hidden="true" />Duplicate name</span> : null}
+                      </span>
+                      <span className="num block truncate font-mono text-[11px] text-faint">
+                        {collection.address ? shortAddress(collection.address) : ""}
+                        {isRegisteredCollection(collection)
+                          ? " · Registered" + (collection.artist ? " by " + shortAddress(collection.artist) : "")
+                          : " · Unregistered contract"}
+                      </span>
                       <span className="num block truncate text-[11.5px] text-faint">
                         {collection.floorEth !== null ? "Floor " + formatEth(collection.floorEth) + " ETH" : "No floor in scan"}
                         {collection.volumeEth != null ? " · Volume " + formatEth(collection.volumeEth) + " ETH" : ""}

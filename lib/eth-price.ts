@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import { formatUsdValue } from "./market/format.ts";
 
 /**
  * Live ETH/USD rate for approximate USD price labels.
@@ -39,7 +40,8 @@ export function parseEthUsdResponse(json: unknown): number | null {
 /**
  * Format an ETH amount as approximate USD ("$1,500", "$42.50",
  * "<$0.01"), or null when either input is missing/invalid so callers
- * render nothing instead of a made-up figure.
+ * render nothing instead of a made-up figure. Formatting itself lives in
+ * lib/market/format (formatUsdValue), shared with every USD surface.
  */
 export function formatUsd(
   ethAmount: number | null | undefined,
@@ -49,18 +51,7 @@ export function formatUsd(
     return null;
   }
   if (rate === null || rate === undefined || !Number.isFinite(rate) || rate <= 0) return null;
-  const usd = ethAmount * rate;
-  if (!Number.isFinite(usd)) return null;
-  if (usd > 0 && usd < 0.01) return "<$0.01";
-  // Whole dollars once the figure is large enough that cents are noise;
-  // two decimals below that, where cents are a meaningful share.
-  const digits = usd >= 1000 ? 0 : 2;
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(usd);
+  return formatUsdValue(ethAmount * rate);
 }
 
 export type EthUsdState = {
@@ -88,6 +79,8 @@ async function fetchRate(): Promise<void> {
   try {
     const response = await fetch(ETH_USD_ENDPOINT, {
       headers: { accept: "application/json" },
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
       signal: controller.signal,
     });
     if (!response.ok) throw new Error("CoinGecko responded " + response.status);

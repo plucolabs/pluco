@@ -188,10 +188,6 @@ export function loadWallet(): StoredWallet | null {
   }
 }
 
-export function hasWallet(): boolean {
-  return loadWallet() !== null;
-}
-
 export function forgetWallet(): void {
   localStorage.removeItem(STORAGE_KEY);
   try {

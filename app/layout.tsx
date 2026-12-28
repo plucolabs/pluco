@@ -7,6 +7,7 @@ import { SiteFooter } from "@/components/layout/site-footer";
 import { WalletProvider } from "@/components/account/wallet-provider";
 import { AccountGate } from "@/components/account/account-gate";
 import { asset } from "@/lib/asset";
+import { SITE_ORIGIN } from "@/lib/seo";
 
 const body = localFont({
   src: "../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
@@ -20,7 +21,7 @@ const heading = localFont({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://pluco.vectolith.workers.dev"),
+  metadataBase: new URL(SITE_ORIGIN),
   title: {
     default: "PLUCO | Discover, collect and sell art on Base",
     template: "%s | PLUCO",

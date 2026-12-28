@@ -64,7 +64,7 @@ export function Toolbar({
       </label>
 
       <p className="num hidden text-[12px] text-faint sm:block">
-        {resultCount.toLocaleString()} of {totalCount.toLocaleString()}
+        {resultCount.toLocaleString("en-US")} of {totalCount.toLocaleString("en-US")}
       </p>
 
       <label className="flex h-11 items-center gap-2 rounded-full border border-line bg-surface px-4">

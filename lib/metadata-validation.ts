@@ -1,4 +1,20 @@
-const IPFS_GATEWAY = "https://gateway.lighthouse.storage/ipfs/";
+/**
+ * Creator-supplied token metadata verification (mint / artwork upload).
+ *
+ * All URL rules come from lib/market/uri — the same public-https / IPFS
+ * checks every read path uses — so this verifier can never be weaker
+ * than the renderer: private/reserved hosts, http:, embedded
+ * credentials and placeholder ipfs:// paths are rejected here too.
+ * Fetches go through fetchPublicJson (byte cap, JSON content-type,
+ * redirect re-check, IPFS gateway fallback, no credentials/referrer).
+ */
+
+import {
+  fetchPublicJson,
+  imageUriCandidates,
+  ipfsGatewayUrls,
+  parsePublicHttpsUrl,
+} from "./market/uri.ts";
 
 export type PublicTokenMetadata = {
   name: string;
@@ -7,31 +23,22 @@ export type PublicTokenMetadata = {
   attributes?: unknown[];
 };
 
+/**
+ * Resolve a creator metadata/image URI to a fetchable public URL, or
+ * throw. ipfs:// must carry a real CID and resolves to the first
+ * gateway; https must be a public host (see parsePublicHttpsUrl).
+ */
 export function resolvePublicTokenUrl(value: string): string {
   const uri = value.trim();
   if (uri.startsWith("ipfs://")) {
-    const path = uri.slice("ipfs://".length).replace(/^ipfs\//, "");
-    if (!path || path.split("/").some((part) => part === "..")) {
-      throw new Error("The IPFS URI is invalid.");
+    const gateways = ipfsGatewayUrls(uri);
+    if (!gateways.length) {
+      throw new Error("The IPFS URI is invalid: it must carry a real content ID (CID).");
     }
-    return IPFS_GATEWAY + path;
+    return gateways[0];
   }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(uri);
-  } catch {
-    throw new Error("Use a public HTTPS or IPFS metadata URI.");
-  }
-  if (
-    parsed.protocol !== "https:" ||
-    !parsed.hostname ||
-    parsed.username ||
-    parsed.password ||
-    parsed.hostname === "localhost" ||
-    parsed.hostname.endsWith(".localhost") ||
-    parsed.hostname.endsWith(".local")
-  ) {
+  const parsed = parsePublicHttpsUrl(uri);
+  if (!parsed) {
     throw new Error("Metadata and image URLs must be publicly accessible HTTPS or IPFS URLs.");
   }
   return parsed.toString();
@@ -63,50 +70,50 @@ export function parsePublicTokenMetadata(value: unknown): PublicTokenMetadata {
   };
 }
 
+/** True when one candidate image URL serves an image over public https. */
+async function imageReachable(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      signal: AbortSignal.timeout(15_000),
+    });
+    const ok =
+      response.ok &&
+      parsePublicHttpsUrl(response.url) !== null &&
+      (response.headers.get("content-type")?.toLowerCase() ?? "").startsWith("image/");
+    await response.body?.cancel().catch(() => undefined);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function verifyPublicTokenMetadata(uri: string): Promise<PublicTokenMetadata> {
-  const metadataUrl = resolvePublicTokenUrl(uri);
-  let response: Response;
-  try {
-    response = await fetch(metadataUrl, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-  } catch {
-    throw new Error("The metadata URL could not be reached. Check that it is public and try again.");
+  // Validate the URI itself first so the error names the real problem;
+  // fetchPublicJson then applies the capped, gateway-falling-back read.
+  resolvePublicTokenUrl(uri);
+  const raw = await fetchPublicJson(uri.trim(), { timeoutMs: 15_000 });
+  if (raw === null) {
+    throw new Error(
+      "The metadata URL could not be read as public JSON. Check that it is reachable, returns JSON, and is not oversized, then try again."
+    );
   }
-  if (!response.ok) {
-    throw new Error("The metadata URL returned HTTP " + response.status + ".");
-  }
-  if (response.url && resolvePublicTokenUrl(response.url) !== response.url) {
-    throw new Error("The metadata URL redirected to an unsupported address.");
-  }
-  const declaredLength = Number(response.headers.get("content-length") || "0");
-  if (declaredLength > 1_000_000) {
-    throw new Error("The metadata document is too large to verify.");
-  }
-  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
-  if (!contentType.includes("json")) {
-    throw new Error("The metadata URL must return JSON.");
-  }
+  const metadata = parsePublicTokenMetadata(raw);
 
-  let metadata: PublicTokenMetadata;
-  try {
-    metadata = parsePublicTokenMetadata(await response.json());
-  } catch (error) {
-    if (error instanceof Error) throw error;
-    throw new Error("The metadata response is not valid JSON.");
+  // Image must actually serve an image; IPFS images try every gateway.
+  const candidates = imageUriCandidates(metadata.image);
+  let reachable = false;
+  for (const candidate of candidates) {
+    if (await imageReachable(candidate)) {
+      reachable = true;
+      break;
+    }
   }
-
-  let imageResponse: Response;
-  try {
-    imageResponse = await fetch(resolvePublicTokenUrl(metadata.image), { method: "GET", cache: "no-store", signal: AbortSignal.timeout(15000) });
-  } catch {
-    throw new Error("The artwork image URL could not be reached.");
+  if (!reachable) {
+    throw new Error("The artwork image URL did not return a reachable image.");
   }
-  if (!imageResponse.ok) {
-    throw new Error("The artwork image URL returned HTTP " + imageResponse.status + ".");
-  }
-  const imageType = imageResponse.headers.get("content-type")?.toLowerCase() ?? "";
-  if (!imageType.startsWith("image/")) {
-    throw new Error("The metadata image URL did not return an image.");
-  }
-  await imageResponse.body?.cancel();
   return metadata;
 }

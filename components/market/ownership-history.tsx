@@ -149,7 +149,7 @@ export function OwnershipHistory({ collection, tokenId }: { collection: string; 
       {!loading && !error && !state?.owner ? <p className="mt-4 flex items-start gap-2 text-xs text-mute"><UserX size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>Current owner is unavailable. The token may not exist, may have been burned, or the collection may not expose ERC-721 ownerOf.</span></p> : null}
       {state?.historyAvailable ? (
         <>
-          <p className="mt-3 flex items-center gap-1.5 text-[11px] text-faint"><ACTIVITY_KIND_ICONS.transfer size={14} aria-hidden="true" />Transfer events · blocks {state.fromBlock.toLocaleString()}–{state.toBlock.toLocaleString()}</p>
+          <p className="mt-3 flex items-center gap-1.5 text-[11px] text-faint"><ACTIVITY_KIND_ICONS.transfer size={14} aria-hidden="true" />Transfer events · blocks {state.fromBlock.toLocaleString("en-US")}–{state.toBlock.toLocaleString("en-US")}</p>
           {state.events.length ? (
             <ol className="mt-3 divide-y divide-line border-y border-line">
               {state.events.map((event) => {
@@ -159,7 +159,7 @@ export function OwnershipHistory({ collection, tokenId }: { collection: string; 
                   <div>
                     <p className="flex items-center gap-1.5 text-paper"><KindIcon size={14} aria-hidden="true" className="text-mute" />{event.kind}</p>
                     <p className="mt-1 flex flex-wrap items-center gap-1.5 break-all font-mono text-[10px] text-faint"><span>{event.from}</span><ArrowRight size={14} aria-hidden="true" className="shrink-0" /><span>{event.to}</span></p>
-                    <p className="mt-1 text-[10px] text-faint">{event.timestamp ? new Date(event.timestamp * 1000).toLocaleString() : "Timestamp unavailable"} · block {event.blockNumber.toLocaleString()}</p>
+                    <p className="mt-1 text-[10px] text-faint">{event.timestamp ? new Date(event.timestamp * 1000).toLocaleString("en-US") : "Timestamp unavailable"} · block {event.blockNumber.toLocaleString("en-US")}</p>
                   </div>
                   <a href={"https://basescan.org/tx/" + event.transactionHash} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1 text-[11px] underline underline-offset-4">Transaction <ExternalLink size={14} aria-hidden="true" /></a>
                 </li>

@@ -1,27 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { ListChecks, Tag, TrendingDown, TrendingUp } from "lucide-react";
+import { ListChecks, Tag } from "lucide-react";
 import { CollectionSummary } from "@/lib/market/types";
 import { compact, formatEth } from "@/lib/market/format";
-import { cn } from "@/lib/cn";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { PriceSpark } from "@/components/market/price-chart";
-
-export function ChangeBadge({ value }: { value: number | null | undefined }) {
-  if (value === null || value === undefined) return <span className="num text-[12px] text-faint">—</span>;
-  const up = value >= 0;
-  const TrendIcon = up ? TrendingUp : TrendingDown;
-  return (
-    <span
-      className={cn("num inline-flex items-center gap-1 text-[12px] font-medium", up ? "text-emerald-400" : "text-red-400")}
-      aria-label={`${up ? "Up" : "Down"} ${Math.abs(value).toFixed(1)} percent`}
-    >
-      <TrendIcon size={14} aria-hidden="true" />
-      {Math.abs(value).toFixed(1)}%
-    </span>
-  );
-}
 
 /** One collection as a list row: cover, name and floor on the left; listed count on the right. No registry badge: the summary carries no registry-active flag, so none is claimed. */
 export function CollectionCard({ collection }: { collection: CollectionSummary }) {

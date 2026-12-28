@@ -38,7 +38,9 @@ export type TokenPrice = {
   /** 24h change in percent, when a source reported it. */
   change24h: number | null;
   source: "dexscreener" | "coingecko";
-  /** Deepest Base pool stats, when DexScreener reported them. */
+  /** Selected Base pool stats, when DexScreener reported them. For
+   *  priority tokens the pool is the deepest of the full pair list;
+   *  for other curated tokens it is DexScreener's selected pair. */
   liquidityUsd?: number;
   volume24h?: number;
   marketCap?: number;
@@ -62,9 +64,21 @@ export type TokenPricesState = {
   /** True when the latest poll failed; prices are last-known. */
   stale: boolean;
   loading: boolean;
+  /**
+   * Epoch ms when the full pair lists (priority tokens only) were
+   * last fetched completely, 0 = never. Pool stats for non-priority
+   * tokens come from DexScreener's own selected pair, NOT a verified
+   * deepest pool — UI must label them "selected pool", not "deepest".
+   */
+  pairListsAt: number;
+  /** True when the pair-list cache is older than its refresh interval. */
+  pairListsStale: boolean;
 };
 
-const EMPTY: TokenPricesState = { prices: {}, updatedAt: 0, stale: false, loading: true };
+const EMPTY: TokenPricesState = {
+  prices: {}, updatedAt: 0, stale: false, loading: true,
+  pairListsAt: 0, pairListsStale: true,
+};
 
 const ERC20_ADDRESSES = CURATED_TOKENS.filter((t) => t.address !== NATIVE_ETH).map((t) => t.address);
 // DexScreener accepts at most 30 addresses per request; batch the
@@ -396,7 +410,10 @@ async function poll(): Promise<void> {
       const fulfilled = pairResults.filter(
         (r): r is PromiseFulfilledResult<unknown> => r.status === "fulfilled" && Array.isArray(r.value)
       );
-      if (fulfilled.length) {
+      // Only a complete pair-list fetch replaces the cache and its
+      // timestamp; a partial fetch keeps the old lists and their
+      // honest age instead of silently dropping tokens' pools.
+      if (fulfilled.length === pairResults.length && fulfilled.length > 0) {
         pairListsCache = fulfilled.flatMap((r) => r.value as unknown[]);
         pairListsAt = Date.now();
       }
@@ -426,12 +443,19 @@ async function poll(): Promise<void> {
     }
     failures = 0;
     retryAfterMs = 0;
-    setState({ prices, updatedAt: Date.now(), stale: false, loading: false });
+    setState({
+      prices, updatedAt: Date.now(), stale: false, loading: false,
+      pairListsAt,
+      pairListsStale: pairListsAt === 0 || Date.now() - pairListsAt >= PAIR_LIST_INTERVAL_MS,
+    });
   } catch (error) {
     failures += 1;
     retryAfterMs = (error as { retryAfterMs?: number | null })?.retryAfterMs ?? 0;
     // Keep last-known prices, marked stale with their original age.
-    setState({ ...state, stale: state.updatedAt > 0, loading: false });
+    setState({
+      ...state, stale: state.updatedAt > 0, loading: false,
+      pairListsStale: state.pairListsAt === 0 || Date.now() - state.pairListsAt >= PAIR_LIST_INTERVAL_MS,
+    });
   } finally {
     inFlight = null;
     schedule();

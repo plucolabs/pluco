@@ -22,6 +22,7 @@ import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/toke
 import { LiveIndicator, LivePrice } from "@/components/market/live-price";
 import Link from "next/link";
 import { filterSortPortfolio, parseBalance, parsePortfolioPrefs, PORTFOLIO_PREFS_KEY, type PortfolioSort } from "@/lib/portfolio-core";
+import { truncateDecimal } from "@/lib/wallet/trader-safety";
 
 export default function AppWallet() {
   const { account, activeName, onBase, chainId, error: walletError, switchToBase } = useWallet();
@@ -71,10 +72,29 @@ export default function AppWallet() {
     }
   }, []);
 
+  // Account-switch generation guard: clear the previous account's
+  // balances immediately and discard any read that lands after a switch.
+  const accountGeneration = useRef(0);
+  const previousAccount = useRef<string | null>(account);
+  useEffect(() => {
+    if (previousAccount.current !== account) {
+      previousAccount.current = account;
+      accountGeneration.current += 1;
+      queueMicrotask(() => {
+        setTokenBalances({});
+        setBalance(null);
+        setBalanceError(null);
+        setCopied(false);
+      });
+    }
+  }, [account]);
   useEffect(() => {
     if (!account) { queueMicrotask(() => setTokenBalances({})); return; }
+    const generation = accountGeneration.current;
     let live = true;
-    void loadTokenBalances(account).then((rows) => { if (live) setTokenBalances(rows); });
+    void loadTokenBalances(account).then((rows) => {
+      if (live && generation === accountGeneration.current) setTokenBalances(rows);
+    });
     return () => { live = false; };
   }, [account, loadTokenBalances]);
 
@@ -87,21 +107,29 @@ export default function AppWallet() {
     }
     if (refreshing.current) return;
     refreshing.current = true;
+    const generation = accountGeneration.current;
+    const current = () => generation === accountGeneration.current;
     setLoadingBalance(true);
     setBalanceError(null);
     try {
       // Fallback-provider read with a timeout; formatEth keeps full
       // precision, trimming only trailing zeros.
       const wei = await withTimeout(getBaseProvider().getBalance(account), 15_000, "Balance read timed out.");
-      setBalance(formatEth(wei));
+      if (current()) setBalance(formatEth(wei));
     } catch {
-      setBalance(null);
-      setBalanceError("Could not read your Base balance. Check your connection and retry.");
+      if (current()) {
+        setBalance(null);
+        setBalanceError("Could not read your Base balance. Check your connection and retry.");
+      }
     } finally {
       refreshing.current = false;
-      setLoadingBalance(false);
+      if (current()) setLoadingBalance(false);
     }
-    if (account) void loadTokenBalances(account).then(setTokenBalances);
+    if (account) {
+      void loadTokenBalances(account).then((rows) => {
+        if (current()) setTokenBalances(rows);
+      });
+    }
   }, [account, loadTokenBalances]);
 
   useEffect(() => {
@@ -149,7 +177,7 @@ export default function AppWallet() {
                 </p>
               ) : balance !== null ? (
                 <>
-                  <p className="num mt-1.5 break-all text-[25px] leading-tight text-paper">{balance} ETH</p>
+                  <p className="num mt-1.5 break-all text-[25px] leading-tight text-paper" title={balance + " ETH (exact)"}>{truncateDecimal(balance, 6)} ETH</p>
                   <p className="num mt-1 text-[12px] text-mute">
                     {(() => { const v = usdValue(Number(balance), priceFor(priceFeed, NATIVE_ETH)); return v === null ? "" : "≈ " + formatTokenPrice(v) + " · "; })()}
                     1 ETH = <LivePrice price={priceFor(priceFeed, NATIVE_ETH)} />
@@ -277,9 +305,9 @@ export default function AppWallet() {
                       <span className="shrink-0">{token.symbol}</span> <span title={token.name} className="min-w-0 break-words text-[11px] text-mute">{token.name}</span>
                     </Link>
                     <span className="shrink-0 text-right">
-                      <span className="num block text-[13px] text-body">{(() => { const raw = tokenBalances[token.address.toLowerCase()]; const parsed = parseBalance(raw); return raw === "—" ? "—" : parsed === null ? "…" : parsed.toLocaleString(undefined, { maximumFractionDigits: 6 }); })()} {token.symbol}</span>
+                      <span className="num block text-[13px] text-body" title={tokenBalances[token.address.toLowerCase()] && tokenBalances[token.address.toLowerCase()] !== "—" ? tokenBalances[token.address.toLowerCase()] + " " + token.symbol + " (exact)" : undefined}>{(() => { const raw = tokenBalances[token.address.toLowerCase()]; const parsed = parseBalance(raw); return raw === "—" ? "—" : parsed === null || raw === undefined ? "…" : truncateDecimal(raw, 6); })()} {token.symbol}</span>
                       <span className="num block text-[11px] text-mute">
-                        {(() => { const raw = tokenBalances[token.address.toLowerCase()]; const v = raw && raw !== "—" ? usdValue(Number(raw.replace(/,/g, "")), priceFor(priceFeed, token.address)) : null; return v === null ? "" : "≈ " + formatTokenPrice(v) + " · "; })()}
+                        {(() => { const raw = tokenBalances[token.address.toLowerCase()]; const v = raw && raw !== "—" ? usdValue(Number(raw.replace(/,/g, "")), priceFor(priceFeed, token.address)) : null; return v === null ? (raw && raw !== "—" && Number(raw) > 0 ? "value unknown · " : "") : "≈ " + formatTokenPrice(v) + " · "; })()}
                         <LivePrice price={priceFor(priceFeed, token.address)} />
                       </span>
                     </span>

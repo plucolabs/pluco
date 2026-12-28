@@ -9,12 +9,14 @@
  */
 
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, Copy, KeyRound, Loader2, ShieldCheck, TriangleAlert, Wallet } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Copy, KeyRound, Loader2, ShieldCheck, Trash2, TriangleAlert, Wallet } from "lucide-react";
+import { lockEmbedded } from "@/lib/wallet/embedded-provider";
 import {
   addressForMnemonic,
   createWallet,
   encryptWallet,
   isValidMnemonic,
+  forgetWallet,
   loadWallet,
   MIN_PASSPHRASE_LENGTH,
   saveWallet,
@@ -38,6 +40,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
   const [saved, setSaved] = useState(false);
   const [existing, setExisting] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
 
   useEffect(() => {
     function sync() {
@@ -162,7 +165,46 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
             >
               <TriangleAlert size={13} aria-hidden="true" /> Replace this wallet…
             </button>
+            {!confirmingRemove ? (
+              <button
+                type="button"
+                onClick={() => setConfirmingRemove(true)}
+                className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]"
+              >
+                <Trash2 size={13} aria-hidden="true" /> Remove from device…
+              </button>
+            ) : null}
           </div>
+          {confirmingRemove ? (
+            <div role="alert" className="mt-4 max-w-[460px] rounded-lg border border-line bg-ink p-4">
+              <p className="text-[13px] leading-6 text-body">
+                Remove the encrypted wallet for {existing} from this device? Funds stay at that
+                address on Base, but this device will no longer be able to unlock it. Only remove
+                it if you have the seed phrase written down — without it, access is gone for good.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    lockEmbedded();
+                    forgetWallet();
+                    setConfirmingRemove(false);
+                    setExisting(null);
+                  }}
+                  className="btn inline-flex items-center gap-1.5 text-[12px]"
+                >
+                  <Trash2 size={13} aria-hidden="true" /> Yes, remove from this device
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingRemove(false)}
+                  className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]"
+                >
+                  <ArrowLeft size={13} aria-hidden="true" /> Keep my wallet
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
       );
     }

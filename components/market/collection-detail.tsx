@@ -33,6 +33,7 @@ import {
   Share2,
   ShoppingBag,
   Smartphone,
+  Sparkles,
   TriangleAlert,
   User,
   Wallet,
@@ -46,13 +47,16 @@ import {
   shortAddress,
   type ChainCollectionDetail,
 } from "@/lib/onchain";
-import { isAddress } from "@/lib/chain-config";
+import { isAddress, loadChainConfig } from "@/lib/chain-config";
+import { excludeWashSales, OFFERS_DISABLED_MESSAGE, WASH_EXCLUSION_NOTE } from "@/lib/market/display-core";
+import { duplicateNameKeys } from "@/lib/search-core";
 import { readCollectionMetadata, readContractURI, type CollectionMetadata } from "@/lib/collection-metadata";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth, listedPercentLabel, timeAgo } from "@/lib/market/format";
 import { activityStatsByCollection, listedPercent, traitFacetsFor, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 import { OFFER_SCAN_NOTE } from "@/lib/market/collection-chain";
-import { safeMetadataHref } from "@/lib/market/uri";
+import { metadataMutabilityWarning, safeMetadataHref } from "@/lib/market/uri";
+import { GatewayImg } from "@/components/ui/gateway-img";
 import {
   readCollectionItems,
   readCollectionOffers,
@@ -111,6 +115,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
     error: null,
   });
   const [meta, setMeta] = useState<CollectionMetadata | null>(null);
+  const [metaWarning, setMetaWarning] = useState<string | null>(null);
   const [owners, setOwners] = useState<OwnersResult | null>(null);
   const [itemsResult, setItemsResult] = useState<CollectionItemsResult | null>(null);
   const [events, setEvents] = useState<ActivityEvent[] | null>(null);
@@ -122,11 +127,43 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
 
+  const [offersEnabled, setOffersEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadChainConfig().then((config) => { if (live) setOffersEnabled(config.marketplaceOffersEnabled === true); }).catch(() => { if (live) setOffersEnabled(false); });
+    return () => { live = false; };
+  }, []);
+
   const [tab, setTab] = useState<Tab>("items");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [sort, setSort] = useState<ItemSort>("price-asc");
   const [traitFilter, setTraitFilter] = useState<Record<string, string[]>>({});
+
+  // Navigating to another collection clears every per-collection state
+  // (metadata included) during render, so the previous collection's
+  // banner, stats, items and offers never paint under the new address.
+  const [renderedKey, setRenderedKey] = useState(key);
+  if (renderedKey !== key) {
+    setRenderedKey(key);
+    setDetail({ loading: Boolean(address) && !invalid, data: null, error: null });
+    setMeta(null);
+    setMetaWarning(null);
+    setOwners(null);
+    setItemsResult(null);
+    setEvents(null);
+    setActivityError("");
+    setChainOffers(undefined);
+    setOffersError("");
+    setItemWindow(36);
+    setCopied(false);
+    setShared(false);
+    setTab("items");
+    setQuery("");
+    setStatus("all");
+    setSort("price-asc");
+    setTraitFilter({});
+  }
 
   const summary = useMemo(
     () => catalog?.collections.find((row) => row.key === key) ?? null,
@@ -156,12 +193,14 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
     if (!data) return;
     let live = true;
     // Prefer the contract's own contractURI (what BaseScan/OpenSea/wallets
-    // read); fall back to the registry metadataURI for older collections.
+    // read); when that document is empty/unreachable, fall back to the
+    // registry metadataURI instead of blanking the collection.
     void (async () => {
       const contractUri = await readContractURI(data.address);
-      const uri = contractUri || data.metadataURI;
-      if (!uri || !live) return;
-      const result = await readCollectionMetadata(uri);
+      if (!live) return;
+      setMetaWarning(metadataMutabilityWarning(contractUri || data.metadataURI));
+      if (!contractUri && !data.metadataURI) return;
+      const result = await readCollectionMetadata(contractUri, data.metadataURI);
       if (live) setMeta(result);
     })();
     return () => {
@@ -261,21 +300,34 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   }, [key]);
 
   const offers = useMemo(
-    () => [...(chainOffers ?? []), ...localOffers].sort((a, b) => b.priceEth - a.priceEth),
-    [chainOffers, localOffers]
+    // Offers config-disabled: no offer rows (browser-local records are not
+    // bids) and no best-offer stat anywhere on this page.
+    () => (offersEnabled === false ? [] : [...(chainOffers ?? []), ...localOffers].sort((a, b) => b.priceEth - a.priceEth)),
+    [chainOffers, localOffers, offersEnabled]
   );
   const bestOfferRow = offers.length ? offers[0] : null;
-  const bestOffer = bestOfferRow ? bestOfferRow.priceEth : summary?.topOfferEth ?? null;
+  const bestOffer = offersEnabled === false ? null : bestOfferRow ? bestOfferRow.priceEth : summary?.topOfferEth ?? null;
   const bestOfferSource = bestOfferRow
     ? bestOfferRow.source === "local" ? "this browser only, not onchain" : "onchain"
     : null;
 
   const saleStats = useMemo(
-    () => (events ? activityStatsByCollection(events).get(key) ?? null : null),
+    () => (events ? activityStatsByCollection(excludeWashSales(events)).get(key) ?? null : null),
     [events, key]
   );
   const lifetime = useLifetimeIndex();
-  const lifetimeStats = lifetime.stats.byCollection.get(key.toLowerCase()) ?? null;
+  // Recomputed from the indexed events with self-sales excluded, rather
+  // than the shared aggregate, so wash volume never ranks here.
+  const lifetimeStats = useMemo(() => {
+    const sales = excludeWashSales(lifetime.cache.events).filter(
+      (event) => event.kind === "sale" && event.itemId.toLowerCase().startsWith(key + ":")
+    );
+    if (!sales.length) return null;
+    return {
+      sales: sales.length,
+      volumeEth: sales.reduce((sum, event) => sum + (event.priceEth !== null && Number.isFinite(event.priceEth) ? event.priceEth : 0), 0),
+    };
+  }, [lifetime.cache.events, key]);
 
   const facets = useMemo(() => traitFacetsFor(items), [items]);
   const visibleItems = useMemo(() => {
@@ -363,21 +415,21 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
     });
   };
 
-  const recentSales = (events ?? []).filter((event) => event.kind === "sale").slice(0, 8);
+  const recentSales = excludeWashSales(events ?? []).filter((event) => event.kind === "sale").slice(0, 8);
   const cheapestListed = listedItems
-    .filter((item) => item.priceEth !== null)
-    .sort((a, b) => (a.priceEth ?? Infinity) - (b.priceEth ?? Infinity))[0] ?? null;
+    .filter((item) => item.priceWei !== null)
+    .sort((a, b) => (BigInt(a.priceWei as string) < BigInt(b.priceWei as string) ? -1 : BigInt(a.priceWei as string) > BigInt(b.priceWei as string) ? 1 : 0))[0] ?? null;
+  const duplicateName = catalog ? duplicateNameKeys(catalog.collections).has(key) : false;
+  const supplyRemains = data.maxSupply === null || data.minted === null || data.minted < data.maxSupply;
 
   return (
     <main className="pb-28 lg:pb-16">
       {/* Banner */}
       <div className="relative h-[180px] overflow-hidden border-b border-line bg-surface-2 sm:h-[260px]">
         {banner ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={banner} alt="" className="h-full w-full object-cover" />
+          <GatewayImg src={banner} alt="" className="h-full w-full object-cover" />
         ) : cover ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={cover} alt="" aria-hidden="true" className="h-full w-full scale-110 object-cover opacity-40 blur-2xl" />
+          <GatewayImg src={cover} alt="" aria-hidden="true" className="h-full w-full scale-110 object-cover opacity-40 blur-2xl" />
         ) : (
           <ArtworkUnavailable label={name} />
         )}
@@ -389,8 +441,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
         <div className="-mt-12 flex flex-wrap items-end justify-between gap-4 sm:-mt-16">
           <div className="relative z-10 size-24 shrink-0 overflow-hidden rounded-2xl border-4 border-ink bg-surface shadow-lg sm:size-32">
             {cover ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={cover} alt={name} className="size-full object-cover" />
+              <GatewayImg src={cover} alt={name} className="size-full object-cover" />
             ) : (
               <ArtworkUnavailable label={name} />
             )}
@@ -498,6 +549,18 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
             artwork authenticity and provenance have not been independently verified; check the
             contract address before buying.
           </p>
+          {metaWarning ? (
+            <p role="alert" className="mt-3 flex max-w-[720px] items-start gap-2 border border-line px-3 py-2.5 text-[12px] leading-5 text-gold">
+              <TriangleAlert size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+              <span>{metaWarning}</span>
+            </p>
+          ) : null}
+          {duplicateName ? (
+            <p role="alert" className="mt-3 flex max-w-[720px] items-start gap-2 border border-line px-3 py-2.5 text-[12px] leading-5 text-gold">
+              <TriangleAlert size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+              <span>Another collection in the catalog uses this same name at a different contract. This page is contract <span className="font-mono">{shortAddress(data.address)}</span>, registered by <span className="font-mono">{shortAddress(data.artist)}</span> — verify the full contract address before buying.</span>
+            </p>
+          ) : null}
         </div>
 
         {/* Stats bar */}
@@ -514,9 +577,11 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <Stat label="Listed" icon={STAT_ICONS.listed} hint={catalogLoading && !catalog ? "reading catalog…" : catalogError && !summary ? "unknown — catalog unavailable" : listedPct === null ? "in catalog scan" : listedPercentLabel(listedPct) + " of items · scan"}>
             {catalogLoading && !catalog ? "…" : catalogError && !summary ? "—" : compact(listedCount)}
           </Stat>
-          <Stat label="Best offer" icon={STAT_ICONS.bestOffer} hint={bestOfferSource ?? undefined}>
-            {bestOffer === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(bestOffer)} ETH</>}
-          </Stat>
+          {offersEnabled === false ? null : (
+            <Stat label="Best offer" icon={STAT_ICONS.bestOffer} hint={bestOfferSource ?? undefined}>
+              {bestOffer === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(bestOffer)} ETH</>}
+            </Stat>
+          )}
           <Stat
             label="Recent volume"
             icon={STAT_ICONS.volume}
@@ -538,6 +603,8 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           {catalogLoading && !catalog ? " Catalog is still loading, so floor and listed counts are not final yet." : ""}
           {catalogError ? " Catalog read issue: " + catalogError : ""}
           {catalogStale && catalogAgeSeconds !== null ? " Catalog data was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating." : ""}
+          {catalog?.listingsScanBoundHit ? " The listing scan hit its safety bound, so older active listings may be missing from floor and listed counts." : ""}
+          {" "}{WASH_EXCLUSION_NOTE}
         </p>
         {recentSales.length ? (
           <section aria-label="Recently sold" className="mt-5">
@@ -561,7 +628,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
         <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1.5 text-[12.5px] text-mute">
           <span className="inline-flex items-center gap-1.5"><STAT_ICONS.mint size={14} aria-hidden="true" className="text-faint" />Mint price <span className="num text-paper">{data.mintPriceEth ? data.mintPriceEth + " ETH" : "—"}</span></span>
           <span className="inline-flex items-center gap-1.5"><ShoppingBag size={14} aria-hidden="true" className="text-faint" />Sale <span className="text-paper">{data.saleOpen === null ? "—" : data.saleOpen ? "Open" : "Closed"}</span></span>
-          <span className="inline-flex items-center gap-1.5"><STAT_ICONS.royalty size={14} aria-hidden="true" className="text-faint" />Royalty <span className="num text-paper">{data.royaltyBps === null ? "—" : data.royaltyBps + "%"}</span></span>
+          <span className="inline-flex items-center gap-1.5"><STAT_ICONS.royalty size={14} aria-hidden="true" className="text-faint" />Royalty <span className="num text-paper">{data.royaltyPercent === null ? "—" : data.royaltyPercent + "%"}</span></span>
           {saleStats?.lastSaleEth != null ? (
             <span className="inline-flex items-center gap-1.5">
               <STAT_ICONS.sales size={14} aria-hidden="true" className="text-faint" />
@@ -581,6 +648,23 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           ) : null}
         </div>
 
+        {data.saleOpen === true && supplyRemains ? (
+          <div className="mt-5 flex flex-wrap items-center gap-3 border border-line bg-surface px-4 py-3.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-[13.5px] font-medium text-paper">Sale open{data.mintPriceEth ? <> · mint price <span className="num">{data.mintPriceEth} ETH</span></> : null}{data.maxSupply !== null && data.minted !== null ? <> · <span className="num">{compact(data.maxSupply - data.minted)}</span> of <span className="num">{compact(data.maxSupply)}</span> remaining</> : null}</p>
+              <p className="mt-0.5 text-[12px] leading-5 text-mute">Minting happens on the mint surface, where you add your own artwork and metadata for the new piece and pay the mint price plus Base gas. It is not a pre-made edition drop.</p>
+            </div>
+            <Link href={"/mint?collection=" + data.address} className="btn inline-flex min-h-11 items-center gap-1.5 px-5 text-[12.5px]">
+              <Sparkles size={14} aria-hidden="true" /> Mint on this collection
+            </Link>
+          </div>
+        ) : data.saleOpen === true && !supplyRemains ? (
+          <p className="mt-5 flex items-start gap-2 border border-line bg-surface px-4 py-3.5 text-[12.5px] leading-5 text-mute">
+            <TriangleAlert size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <span>The sale is open onchain but the full supply has been minted, so there is nothing left to mint. Listed pieces below are the way in.</span>
+          </p>
+        ) : null}
+
         {/* Tabs */}
         {/* Toggle-button view switcher (aria-pressed), consistent with
             wallet/profile; not a tablist, so no tabpanel wiring owed. */}
@@ -588,7 +672,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           {([
             ["items", "Items", items.length, Grid2X2],
             ["activity", "Activity", events?.length ?? null, Activity],
-            ["offers", "Offers", offers.length, HandCoins],
+            ["offers", "Offers", offersEnabled === false ? null : offers.length, HandCoins],
           ] as const).map(([value, label, count, Icon]) => (
             <button
               key={value}
@@ -730,6 +814,12 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           </section>
         ) : (
           <section aria-label="Collection offers" className="mt-5">
+            {offersEnabled === false ? (
+              <p className="flex items-start gap-2 border border-line bg-surface px-4 py-3.5 text-[12.5px] leading-5 text-mute">
+                <HandCoins size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+                <span>{OFFERS_DISABLED_MESSAGE}</span>
+              </p>
+            ) : (<>
             <p className="mb-3 text-[11px] leading-5 text-faint">
               {chainOffers === null
                 ? "Onchain offers are not enabled for this deployment; any offers below are browser-local records from this device only, not onchain bids. "
@@ -799,6 +889,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                 </p>
               </EmptyState>
             )}
+            </>)}
           </section>
         )}
       </div>

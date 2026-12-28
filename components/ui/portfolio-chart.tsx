@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { ChartLine } from "lucide-react";
 import { pointsSince, type ValuePoint } from "@/lib/wallet/history";
+import { formatUsdValue } from "@/lib/market/format";
 
 const RANGES = ["1D", "1W", "1M"] as const;
 
@@ -51,8 +52,8 @@ export function PortfolioChart({ points }: { points: ValuePoint[] }) {
       </div>
       {series.length > 1 ? (
         <div className="num mt-2 flex flex-wrap justify-between gap-2 text-[11px] text-mute">
-          <span>{new Date(series[0].t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · ${series[0].usd.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
-          <span>{new Date(series[series.length - 1].t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · ${series[series.length - 1].usd.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+          <span>{new Date(series[0].t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · {formatUsdValue(series[0].usd, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) ?? "—"}</span>
+          <span>{new Date(series[series.length - 1].t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · {formatUsdValue(series[series.length - 1].usd, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) ?? "—"}</span>
         </div>
       ) : null}
       <p className="mt-1 text-[11px] text-faint">ETH value only — token balances are not included in this history.</p>

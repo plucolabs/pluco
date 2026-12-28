@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   PrivyProvider,
+  useLinkAccount,
   useLogin,
   usePrivy,
   useWallets,
@@ -29,6 +30,9 @@ export type PrivyControls = {
   authenticated: boolean;
   login: (method?: PrivyLoginMethod) => void;
   logout: () => Promise<void>;
+  /** Post-login passkey enrolment (Privy linkPasskey); existing sign-ins only. */
+  linkPasskey?: () => void;
+  hasPasskey?: boolean;
 };
 
 export type PrivySession = {
@@ -72,7 +76,16 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProps, "appId" | "children">) {
-  const { ready, authenticated, logout, createWallet } = usePrivy();
+  const { ready, authenticated, logout, createWallet, user } = usePrivy();
+  const { linkPasskey } = useLinkAccount();
+  const hasPasskey = Boolean(user?.linkedAccounts?.some((row) => row.type === "passkey"));
+  const [passkeyDismissed, setPasskeyDismissed] = useState(false);
+  useEffect(() => {
+    try {
+      const dismissed = Boolean(user?.id && window.localStorage.getItem("pluco:passkey-prompt:" + user.id));
+      queueMicrotask(() => setPasskeyDismissed(dismissed));
+    } catch { /* prompt simply shows */ }
+  }, [user?.id]);
   const { wallets } = useWallets();
   const { login } = useLogin({
     onError: (error) => {
@@ -144,8 +157,10 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         login({ loginMethods: [method] });
       },
       logout,
+      linkPasskey: () => linkPasskey(),
+      hasPasskey,
     });
-  }, [ready, authenticated, embedded, login, logout, onControls, attemptCreateWallet]);
+  }, [ready, authenticated, embedded, login, logout, onControls, attemptCreateWallet, linkPasskey, hasPasskey]);
 
   useEffect(() => () => onControls(null), [onControls]);
 
@@ -190,7 +205,29 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     return () => { live = false; };
   }, [ready, authenticated, embedded, onSession, onLoginError, retryNonce]);
 
-  return null;
+  if (!ready || !authenticated || hasPasskey || passkeyDismissed) return null;
+  return (
+    <div role="status" className="fixed bottom-3 left-3 z-[96] max-w-[340px] border border-line-strong bg-ink/95 p-4 text-[12px] leading-5 text-body shadow-2xl backdrop-blur-xl">
+      <p className="font-medium text-paper">Add a passkey to this wallet sign-in?</p>
+      <p className="mt-1 text-faint">
+        Optional: next time you can use wallet sign-in with passkey instead of an
+        email code. This is for your wallet sign-in only, not your PLUCO creator account.
+      </p>
+      <div className="mt-3 flex gap-2">
+        <button type="button" onClick={() => linkPasskey()}
+          className="focus-ring inline-flex min-h-11 items-center rounded-full bg-paper px-4 text-[12px] font-semibold text-ink">
+          Add passkey
+        </button>
+        <button type="button" onClick={() => {
+            setPasskeyDismissed(true);
+            try { if (user?.id) window.localStorage.setItem("pluco:passkey-prompt:" + user.id, "1"); } catch { /* session-only dismiss */ }
+          }}
+          className="focus-ring inline-flex min-h-11 items-center rounded-full border border-line px-4 text-[12px] text-mute">
+          Not now
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export default function PrivyBridge({ appId, onControls, onSession, onLoginError, children }: PrivyBridgeProps) {

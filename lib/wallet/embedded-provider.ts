@@ -17,49 +17,28 @@
 import { HDNodeWallet, JsonRpcProvider, getBytes, getAddress } from "ethers";
 import type { InjectedProvider } from "@/lib/injected-wallet";
 import { loadWallet, walletFrom } from "./embedded-wallet";
+import { isValidBaseRpcUrl } from "../rpc";
 
-const RPC_URL = process.env.NEXT_PUBLIC_BASE_RPC_URL || "https://mainnet.base.org";
+const RPC_OVERRIDE = process.env.NEXT_PUBLIC_BASE_RPC_URL;
+const RPC_URL = isValidBaseRpcUrl(RPC_OVERRIDE) ? RPC_OVERRIDE! : "https://mainnet.base.org";
 const CHAIN_ID = 8453;
-const DETACHED_KEY = "pluco.embedded.detached";
 
 let rpc: JsonRpcProvider | null = null;
 let signer: HDNodeWallet | null = null;
 let signerAddress: string | null = null;
 
 function baseProvider(): JsonRpcProvider {
-  if (!rpc) rpc = new JsonRpcProvider(RPC_URL, CHAIN_ID, { staticNetwork: true });
+  // No staticNetwork: a wrong-chain endpoint is rejected, not trusted.
+  if (!rpc) rpc = new JsonRpcProvider(RPC_URL, CHAIN_ID);
   return rpc;
 }
 
 /** Address of the wallet stored on this device, if there is one. */
-export function embeddedAddress(): string | null {
+function embeddedAddress(): string | null {
   try {
     return loadWallet()?.address ?? null;
   } catch {
     return null;
-  }
-}
-
-/** Address of the unlocked signer, if the wallet is unlocked in this session. */
-export function embeddedUnlockedAddress(): string | null {
-  return signerAddress;
-}
-
-/** True when the user explicitly disconnected the device wallet on this browser. */
-export function isEmbeddedDetached(): boolean {
-  try {
-    return window.localStorage.getItem(DETACHED_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function setEmbeddedDetached(detached: boolean): void {
-  try {
-    if (detached) window.localStorage.setItem(DETACHED_KEY, "1");
-    else window.localStorage.removeItem(DETACHED_KEY);
-  } catch {
-    // The in-memory connection still works when storage is unavailable.
   }
 }
 

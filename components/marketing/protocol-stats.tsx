@@ -32,7 +32,7 @@ export function ProtocolStats() {
   const listings = listingsUnknown ? null : catalog.listingsCreated;
   const note = (unknown: boolean) => (unknown ? (loading && !catalog ? "reading…" : "unknown — could not read") : null);
 
-  const value = (n: number | null) => (n === null ? "—" : n.toLocaleString());
+  const value = (n: number | null) => (n === null ? "—" : n.toLocaleString("en-US"));
 
   const items = [
     { value: value(collections), label: "Collections registered", icon: Layers, note: note(registryUnknown) },

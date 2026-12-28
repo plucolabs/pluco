@@ -11,9 +11,9 @@
 import { Contract, formatEther } from "ethers";
 import { getProvider } from "@/lib/onchain";
 import { loadChainConfig } from "@/lib/chain-config";
-import { resolveUri, safeImageUri } from "./uri";
+import { fetchMetadataJson, parseTokenMetadata, type TokenMetadata } from "./uri";
 import { withRarity } from "./rarity";
-import type { MarketItem, Offer, Trait } from "./types";
+import type { MarketItem, Offer } from "./types";
 
 const TOKEN_ABI = [
   "function ownerOf(uint256 tokenId) view returns (address)",
@@ -82,40 +82,26 @@ export async function readCollectionOwners(address: string, minted: number | nul
   };
 }
 
-type TokenMetadata = { name: string | null; image: string | null; traits: Trait[] };
+/** Metadata fetches are creator-hosted: bounded separately from chain
+ *  reads, and identical tokenURIs are fetched once. */
+const METADATA_CONCURRENCY = 8;
 
 async function readTokenMetadata(uri: string): Promise<TokenMetadata> {
-  const empty: TokenMetadata = { name: null, image: null, traits: [] };
-  const url = resolveUri(uri);
-  if (!url) return empty;
-  try {
-    let raw: Record<string, unknown>;
-    if (url.startsWith("data:application/json;base64,")) {
-      raw = JSON.parse(atob(url.slice(29))) as Record<string, unknown>;
-    } else if (url.startsWith("data:application/json,")) {
-      raw = JSON.parse(decodeURIComponent(url.slice(22))) as Record<string, unknown>;
-    } else {
-      const res = await fetch(url, { cache: "force-cache", signal: AbortSignal.timeout(4_000) });
-      if (!res.ok) return empty;
-      raw = (await res.json()) as Record<string, unknown>;
+  return parseTokenMetadata(await fetchMetadataJson(uri, { timeoutMs: 4_000 }));
+}
+
+async function mapBounded<T, R>(values: T[], limit: number, task: (value: T) => Promise<R>): Promise<R[]> {
+  const output = new Array<R>(values.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, values.length) }, async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= values.length) return;
+      output[index] = await task(values[index]);
     }
-    const traits: Trait[] = [];
-    if (Array.isArray(raw.attributes)) {
-      for (const attribute of raw.attributes) {
-        if (!attribute || typeof attribute !== "object") continue;
-        const record = attribute as Record<string, unknown>;
-        if (typeof record.trait_type !== "string" || record.value === undefined || record.value === null) continue;
-        traits.push({ type: record.trait_type, value: String(record.value) });
-      }
-    }
-    return {
-      name: typeof raw.name === "string" ? raw.name : null,
-      image: typeof raw.image === "string" ? safeImageUri(raw.image) || null : null,
-      traits,
-    };
-  } catch {
-    return empty;
-  }
+  });
+  await Promise.all(workers);
+  return output;
 }
 
 export type CollectionItemsResult = {
@@ -144,43 +130,51 @@ export async function readCollectionItems(
   const bounded = Math.min(minted, ITEM_SCAN_CAP);
   const key = address.toLowerCase();
   const token = new Contract(address, TOKEN_ABI, getProvider());
-  const rows = await mapConcurrent(
+  const uriRows = await mapConcurrent(
     Array.from({ length: bounded }, (_, index) => index + 1),
-    async (tokenId): Promise<MarketItem | null> => {
-      const existing = listedByToken.get(tokenId);
+    async (tokenId): Promise<{ tokenId: number; uri: string | null }> => {
       try {
-        const uri = String(await token.tokenURI(tokenId));
-        const meta = uri ? await readTokenMetadata(uri) : { name: null, image: null, traits: [] };
-        if (existing) {
-          return {
-            ...existing,
-            name: existing.name || meta.name || collectionName + " #" + tokenId,
-            image: existing.image ?? meta.image,
-            traits: existing.traits.length ? existing.traits : meta.traits,
-          };
-        }
-        return {
-          id: key + ":" + tokenId,
-          collectionKey: key,
-          collectionName,
-          category,
-          tokenId,
-          name: meta.name ?? collectionName + " #" + tokenId,
-          image: meta.image,
-          priceEth: null,
-          priceWei: null,
-          listingId: null,
-          listingMarketplace: null,
-          seller: null,
-          traits: meta.traits,
-          rarityRank: null,
-          source: "chain",
-        };
+        return { tokenId, uri: String(await token.tokenURI(tokenId)) || null };
       } catch {
-        return existing ?? null;
+        return { tokenId, uri: null };
       }
     }
   );
+  const uniqueUris = [...new Set(uriRows.flatMap((row) => (row.uri ? [row.uri] : [])))];
+  const metadataByUri = new Map<string, TokenMetadata>(
+    await mapBounded(uniqueUris, METADATA_CONCURRENCY, async (uri) => [uri, await readTokenMetadata(uri)] as const)
+  );
+  const emptyMeta: TokenMetadata = { name: null, image: null, traits: [] };
+  const rows = uriRows.map(({ tokenId, uri }): MarketItem | null => {
+    const existing = listedByToken.get(tokenId);
+    if (!uri) return existing ?? null;
+    const meta = metadataByUri.get(uri) ?? emptyMeta;
+    if (existing) {
+      return {
+        ...existing,
+        name: existing.name || meta.name || collectionName + " #" + tokenId,
+        image: existing.image ?? meta.image,
+        traits: existing.traits.length ? existing.traits : meta.traits,
+      };
+    }
+    return {
+      id: key + ":" + tokenId,
+      collectionKey: key,
+      collectionName,
+      category,
+      tokenId,
+      name: meta.name ?? collectionName + " #" + tokenId,
+      image: meta.image,
+      priceEth: null,
+      priceWei: null,
+      listingId: null,
+      listingMarketplace: null,
+      seller: null,
+      traits: meta.traits,
+      rarityRank: null,
+      source: "chain",
+    };
+  });
   const found = rows.filter((row): row is MarketItem => row !== null);
   // Listed tokens beyond the scan cap still belong in the grid.
   for (const item of listed) {

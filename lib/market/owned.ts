@@ -2,8 +2,8 @@
 
 import { Contract } from "ethers";
 import { readAllRegistry, getProvider } from "@/lib/onchain";
-import type { MarketItem, Trait } from "./types";
-import { resolveUri, safeImageUri } from "./uri";
+import type { MarketItem } from "./types";
+import { fetchMetadataJson, parseTokenMetadata, type TokenMetadata } from "./uri";
 
 const OWNERSHIP_ABI = [
   "function totalMinted() view returns (uint256)",
@@ -18,31 +18,12 @@ const OWNERSHIP_ABI = [
 const MAX_TOKENS_PER_COLLECTION = 2000;
 const CONCURRENCY = 24;
 
-type Metadata = { name: string | null; image: string | null; traits: Trait[] };
+/** Metadata fetches are creator-hosted: keep concurrency low and dedupe
+ *  identical tokenURIs (many tokens share one metadata document). */
+const METADATA_CONCURRENCY = 8;
 
-async function readMetadata(uri: string): Promise<Metadata> {
-  const empty: Metadata = { name: null, image: null, traits: [] };
-  const url = resolveUri(uri);
-  if (!url) return empty;
-  try {
-    const response = await fetch(url, { cache: "force-cache", signal: AbortSignal.timeout(4_000) });
-    if (!response.ok) return empty;
-    const raw = await response.json() as Record<string, unknown>;
-    const attributes = Array.isArray(raw.attributes) ? raw.attributes : [];
-    const traits = attributes.flatMap((entry): Trait[] => {
-      if (!entry || typeof entry !== "object") return [];
-      const row = entry as Record<string, unknown>;
-      if (typeof row.trait_type !== "string" || row.value === undefined || row.value === null) return [];
-      return [{ type: row.trait_type, value: String(row.value) }];
-    });
-    return {
-      name: typeof raw.name === "string" ? raw.name : null,
-      image: typeof raw.image === "string" ? safeImageUri(raw.image) || null : null,
-      traits,
-    };
-  } catch {
-    return empty;
-  }
+async function readMetadata(uri: string): Promise<TokenMetadata> {
+  return parseTokenMetadata(await fetchMetadataJson(uri, { timeoutMs: 4_000 }));
 }
 
 async function mapConcurrent<T, R>(values: T[], limit: number, task: (value: T) => Promise<R>): Promise<R[]> {
@@ -157,7 +138,11 @@ export async function readOwnedItems(address: string): Promise<OwnedItemsResult>
     });
 
     const matches = owned.filter((entry): entry is { tokenId: number; uri: string } => entry !== null);
-    const metadata = await Promise.all(matches.map((entry) => readMetadata(entry.uri)));
+    const uniqueUris = [...new Set(matches.map((entry) => entry.uri))];
+    const metadataByUri = new Map<string, TokenMetadata>(
+      await mapConcurrent(uniqueUris, METADATA_CONCURRENCY, async (uri) => [uri, await readMetadata(uri)] as const)
+    );
+    const metadata = matches.map((entry) => metadataByUri.get(entry.uri) ?? { name: null, image: null, traits: [] });
     matches.forEach((entry, index) => {
       const meta = metadata[index];
       items.push({

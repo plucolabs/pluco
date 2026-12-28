@@ -12,7 +12,7 @@
 
 import { Contract, formatUnits, getAddress, type HDNodeWallet, type JsonRpcProvider } from "ethers";
 import { assertSignerOnBase, minOutForSlippage, quoteExpired } from "../tx-errors.ts";
-import { awaitReceipt, baseProvider, checkedContract } from "./assets.ts";
+import { approveExactAmount, assertGasAffordable, awaitReceipt, baseProvider, checkedContract } from "./assets.ts";
 
 export const WETH_BASE = "0x4200000000000000000000000000000000000006";
 export const SWAP_ROUTER_02_BASE = "0x2626664c2603336E57B271c5C0b26F421741e481";
@@ -40,8 +40,17 @@ export type Quote = {
   /** Minimum received at the fixed 0.5% slippage tolerance. */
   amountOutMin: bigint;
   slippageBps: number;
-  /** Epoch ms when the quote was read; swaps refuse quotes older than 30s. */
+  /** Epoch ms when the quote fetch STARTED; swaps refuse quotes older than 30s. */
   quotedAt: number;
+  /** Account the quote was taken for; execution must match it. */
+  account: string | null;
+  /** Unverified-token acknowledgement captured with the quote. */
+  acknowledgeUnverified: boolean;
+};
+
+export type QuoteOptions = {
+  account?: string | null;
+  acknowledgeUnverified?: boolean;
 };
 
 function isNetworkFailure(cause: unknown): boolean {
@@ -56,13 +65,16 @@ function isNetworkFailure(cause: unknown): boolean {
  * Returns null only when the quoter answered and no pool exists; an RPC
  * failure throws, so "no pool" is never claimed on a dead endpoint.
  */
-export async function quoteBest(tokenIn: string, tokenOut: string, amountIn: bigint, provider: JsonRpcProvider = baseProvider()): Promise<Quote | null> {
+export async function quoteBest(tokenIn: string, tokenOut: string, amountIn: bigint, provider: JsonRpcProvider = baseProvider(), options: QuoteOptions = {}): Promise<Quote | null> {
   const checkedIn = checkedContract(tokenIn, "input token contract");
   const checkedOut = checkedContract(tokenOut, "output token contract");
   if (checkedIn.toLowerCase() === checkedOut.toLowerCase()) {
     throw new Error("Choose two different tokens — swapping a token for itself is not a trade.");
   }
   if (amountIn <= 0n) throw new Error("Enter an amount greater than zero.");
+  // Quote age runs from fetch start, not from when the last fee-tier
+  // read happened to land.
+  const quotedAt = Date.now();
   const quoter = new Contract(QUOTER_V2_BASE, QUOTER_ABI, provider);
   let best: Quote | null = null;
   let networkFailures = 0;
@@ -88,7 +100,9 @@ export async function quoteBest(tokenIn: string, tokenOut: string, amountIn: big
           amountOut,
           amountOutMin: minOutForSlippage(amountOut, LEGACY_SLIPPAGE_BPS),
           slippageBps: LEGACY_SLIPPAGE_BPS,
-          quotedAt: Date.now(),
+          quotedAt,
+          account: options.account ?? null,
+          acknowledgeUnverified: options.acknowledgeUnverified === true,
         };
       }
     } catch (cause) {
@@ -128,9 +142,23 @@ export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = LEG
     throw new Error("Slippage above 0.5% is not allowed in this wallet.");
   }
   const minOut = minOutForSlippage(quote.amountOut, slippageBps);
+  if (quote.amountOutMin < minOutForSlippage(quote.amountOut, LEGACY_SLIPPAGE_BPS)) {
+    throw new Error("The quote minimum-received is below the 0.5% slippage floor. Get a fresh quote — nothing was sent.");
+  }
+  // Any non-WETH side is a token entered by address: unverified unless
+  // the acknowledgement was captured with this exact quote.
+  const involvesUnverified =
+    quote.tokenIn.toLowerCase() !== WETH_BASE.toLowerCase() ||
+    quote.tokenOut.toLowerCase() !== WETH_BASE.toLowerCase();
+  if (involvesUnverified && !quote.acknowledgeUnverified) {
+    throw new Error("Acknowledge the unverified-token risk for this exact quote before swapping. Nothing was sent.");
+  }
   // A decrypted device wallet has no provider; ethers cannot send without one.
   const signer = wallet.provider ? wallet : wallet.connect(baseProvider());
   const owner = await wallet.getAddress();
+  if (!quote.account || quote.account.toLowerCase() !== owner.toLowerCase()) {
+    throw new Error("This quote was not taken for this wallet account. Get a fresh quote — nothing was sent.");
+  }
   await assertSignerOnBase(signer, owner);
   const router = new Contract(SWAP_ROUTER_02_BASE, ROUTER_ABI, signer);
   const params = {
@@ -175,17 +203,23 @@ export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = LEG
     throw new Error("Swap amount exceeds your token balance. Nothing was sent.");
   }
   if (BigInt(allowance) < quote.amountIn) {
-    const simulated = await token.approve.staticCall(SWAP_ROUTER_02_BASE, quote.amountIn);
-    if (simulated === false) throw new Error("The token contract refused the approval (returned false). Nothing was sent.");
-    await assertSignerOnBase(signer, owner);
-    const approval = await token.approve(SWAP_ROUTER_02_BASE, quote.amountIn);
-    await awaitReceipt(approval, "Token approval");
+    // Simulate + false-return + gas + USDT zero-first + allowance
+    // re-read, all inside the shared approval helper.
+    await approveExactAmount({
+      signer,
+      account: owner,
+      tokenAddress: quote.tokenIn,
+      spender: SWAP_ROUTER_02_BASE,
+      amount: quote.amountIn,
+      assertBeforeSign: () => assertSignerOnBase(signer, owner),
+    });
     // Approval can outlive the quote; never execute a stale quote after it.
     if (quoteExpired(quote.quotedAt, Date.now(), QUOTE_TTL_MS)) {
-      throw new Error("Token approval confirmed, but the quote expired while waiting. Get a fresh quote before swapping — no swap was sent. The exact-amount router allowance remains until used or revoked.");
+      throw new Error("Token approval confirmed, but the quote expired while waiting. Get a fresh quote before swapping — no swap was sent. The exact-amount router allowance remains until used or revoked (revoke it in the wallet Swap pane).");
     }
   }
   await router.exactInputSingle.staticCall(params);
+  await assertGasAffordable(signer, owner, () => router.exactInputSingle.estimateGas(params) as Promise<bigint>, "swap");
   if (quoteExpired(quote.quotedAt, Date.now(), QUOTE_TTL_MS)) {
     throw new Error("The quote expired before signing. Get a fresh quote — nothing was sent.");
   }

@@ -77,7 +77,7 @@ test("slippage min-out and toAmountMin assertion", () => {
   assert.equal(minOutForSlippage(3n, 50), 2n);
   assert.throws(() => minOutForSlippage(1n, 10_000));
   assert.equal(toAmountMinMatchesSlippage(10_000n, 9_950n, 50), true);
-  assert.equal(toAmountMinMatchesSlippage(10_000n, 9_900n, 50), true); // within 1% slack
+  assert.equal(toAmountMinMatchesSlippage(10_000n, 9_900n, 50), false); // no slack below the 0.5% floor (9_950)
   assert.equal(toAmountMinMatchesSlippage(10_000n, 9_000n, 50), false); // 10% below output at 0.5% slippage
   assert.equal(toAmountMinMatchesSlippage(10_000n, 10_001n, 50), false);
   assert.equal(toAmountMinMatchesSlippage(0n, 0n, 50), false);

@@ -30,21 +30,36 @@ import {
 } from "@/lib/wallet/embedded-wallet";
 import { lockEmbedded, unlockEmbedded } from "@/lib/wallet/embedded-provider";
 import {
+  baseProvider,
   readEthBalance,
   readNfts,
   readToken,
+  revokeAllowance,
   sendEth,
   sendNft,
   sendToken,
   type NftHolding,
   type TokenBalance,
 } from "@/lib/wallet/assets";
-import { QUOTE_TTL_MS, quoteBest, swap, WETH_BASE, type Quote } from "@/lib/wallet/swap";
+import { QUOTE_TTL_MS, SWAP_ROUTER_02_BASE, quoteBest, swap, WETH_BASE, type Quote } from "@/lib/wallet/swap";
+import {
+  LIFI_DIAMOND_BASE,
+  LIFI_PERMIT2,
+  LIFI_PERMIT2_PROXY_BASE,
+  MAX_SAVED_TOKENS,
+  dedupeCapAddresses,
+  deviationGate,
+  recipientWarning,
+  truncateDecimal,
+  type ImpactGate,
+} from "@/lib/wallet/trader-safety";
+import { CURATED_TOKENS } from "@/lib/tokens";
 import { checkedRecipient } from "@/lib/wallet/assets";
-import { classifyTxError } from "@/lib/tx-errors";
+import { assertSignerOnBase, classifyTxError } from "@/lib/tx-errors";
 import { readEthUsd, tokenUsdValue } from "@/lib/wallet/portfolio";
 import { TokenIcon } from "@/components/ui/token-icon";
 import { PortfolioChart } from "@/components/ui/portfolio-chart";
+import { formatUsdValue } from "@/lib/market/format";
 import { loadHistory, recordValue, type ValuePoint } from "@/lib/wallet/history";
 
 const TRADING_ENABLED = process.env.NEXT_PUBLIC_TRADING_ENABLED !== "false";
@@ -60,8 +75,13 @@ function friendlyError(cause: unknown, fallback: string): string {
 function savedTokenAddresses(): string[] {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(TOKENS_KEY) || "[]") as unknown;
+    // Deduped and capped: a bloated/poisoned saved list must not turn
+    // unlock into hundreds of RPC reads.
     return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === "string" && ADDRESS_PATTERN.test(value))
+      ? dedupeCapAddresses(
+          parsed.filter((value): value is string => typeof value === "string" && ADDRESS_PATTERN.test(value)),
+          MAX_SAVED_TOKENS
+        )
       : [];
   } catch {
     return [];
@@ -70,11 +90,21 @@ function savedTokenAddresses(): string[] {
 
 function saveTokenAddresses(addresses: string[]) {
   try {
-    window.localStorage.setItem(TOKENS_KEY, JSON.stringify(addresses));
+    window.localStorage.setItem(TOKENS_KEY, JSON.stringify(dedupeCapAddresses(addresses, MAX_SAVED_TOKENS)));
   } catch {
     // The token still shows for this session when storage is unavailable.
   }
 }
+
+/** Contracts a plain transfer to which usually strands the funds. */
+const KNOWN_CONTRACTS = [
+  SWAP_ROUTER_02_BASE,
+  LIFI_DIAMOND_BASE,
+  LIFI_PERMIT2,
+  LIFI_PERMIT2_PROXY_BASE,
+  WETH_BASE,
+  ...CURATED_TOKENS.map((token) => token.address),
+];
 
 export function WalletPanel() {
   const [passphrase, setPassphrase] = useState("");
@@ -111,7 +141,15 @@ export function WalletPanel() {
   const [nftTo, setNftTo] = useState("");
   const [nftConfirmed, setNftConfirmed] = useState(false);
   const [sendConfirmed, setSendConfirmed] = useState(false);
+  /** Selected send asset first: "ETH" or a token contract address. */
+  const [sendAsset, setSendAsset] = useState<string>("ETH");
   const [swapAckUnverified, setSwapAckUnverified] = useState(false);
+  const [swapImpact, setSwapImpact] = useState<ImpactGate | null>(null);
+  const [swapImpactConfirmed, setSwapImpactConfirmed] = useState(false);
+  const [revokeToken, setRevokeToken] = useState("");
+  const [revokeSpender, setRevokeSpender] = useState(SWAP_ROUTER_02_BASE);
+  const [revokeConfirmed, setRevokeConfirmed] = useState(false);
+  const balanceGeneration = useRef(0);
   const [clock, setClock] = useState(0);
   // Receipt-timeout lock: a submitted tx with unknown outcome blocks any
   // resubmission until the user confirms they checked BaseScan.
@@ -164,11 +202,23 @@ export function WalletPanel() {
   }
 
   async function refreshBalances(owner: string) {
+    const generation = balanceGeneration.current;
+    const current = () => generation === balanceGeneration.current;
     const balance = formatEther(await readEthBalance(owner));
+    if (!current()) return;
     setEth(balance);
-    const rate = await readEthUsd();
+    let rate = 0;
+    try {
+      rate = await readEthUsd();
+    } catch {
+      // Stale/invalid Chainlink round: balances still show, USD is
+      // unknown — never priced from a stale feed.
+      if (current()) setError("ETH price feed is stale or unavailable, so USD values are unknown right now. Balances are still exact.");
+    }
+    if (!current()) return;
     setEthUsd(rate);
-    setHistory(recordValue(Number(balance) * rate));
+    if (rate > 0) setHistory(recordValue(Number(balance) * rate, owner));
+    else setHistory(loadHistory(owner));
     const saved = savedTokenAddresses();
     if (saved.length) {
       const rows = await Promise.all(saved.map(async (tokenAddr) => {
@@ -179,7 +229,10 @@ export function WalletPanel() {
           return null;
         }
       }));
+      if (!current()) return;
       setTokens(rows.filter((row): row is Holding => row !== null));
+    } else if (current()) {
+      setTokens([]);
     }
   }
 
@@ -200,6 +253,15 @@ export function WalletPanel() {
       setBusy(false);
       return;
     }
+    // Account switch: clear the previous account's balances/history
+    // and invalidate any in-flight reads before showing this one.
+    balanceGeneration.current += 1;
+    setEth("—");
+    setEthUsd(0);
+    setTokens([]);
+    setHistory(loadHistory(owner));
+    setQuote(null); setQuoteToken(null); setSwapImpact(null); setSwapImpactConfirmed(false);
+    setSendConfirmed(false);
     setAddress(owner);
     setStatus(null);
     try {
@@ -213,7 +275,14 @@ export function WalletPanel() {
 
   function lock() {
     lockEmbedded();
+    balanceGeneration.current += 1;
     setAddress(null);
+    setEth("—");
+    setEthUsd(0);
+    setHistory([]);
+    setSendConfirmed(false);
+    setSwapImpact(null);
+    setSwapImpactConfirmed(false);
     setPassphrase("");
     setRevealedSeed(null);
     setSeedConfirmed(false);
@@ -238,6 +307,10 @@ export function WalletPanel() {
       setError("That token is already in your balances.");
       return;
     }
+    if (tokens.length >= MAX_SAVED_TOKENS) {
+      setError("Saved-token limit reached (" + MAX_SAVED_TOKENS + "). Remove a token before adding another.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -258,6 +331,21 @@ export function WalletPanel() {
     const next = tokens.filter((row) => row.address.toLowerCase() !== token.address.toLowerCase());
     setTokens(next);
     saveTokenAddresses(next.map((row) => row.address));
+  }
+
+  const selectedSendToken = sendAsset === "ETH"
+    ? null
+    : tokens.find((token) => token.address.toLowerCase() === sendAsset.toLowerCase()) ?? null;
+  const selectedSendSymbol = selectedSendToken ? selectedSendToken.symbol : "ETH";
+  const selectedSendDecimals = selectedSendToken ? selectedSendToken.decimals : 18;
+
+  async function sendSelected() {
+    if (sendAsset !== "ETH" && !selectedSendToken) {
+      setError("Select the asset to send first — the selected token is no longer in your balances.");
+      return;
+    }
+    if (selectedSendToken) await sendTokenAmount(selectedSendToken);
+    else await send();
   }
 
   function validateSend(decimals = 18): boolean {
@@ -357,7 +445,10 @@ export function WalletPanel() {
       setError("That is WETH — swapping ETH for WETH is not a trade here.");
       return;
     }
-    if (!swapAckUnverified) {
+    const curatedOut = CURATED_TOKENS.find(
+      (token) => token.address.toLowerCase() === swapTokenOut.trim().toLowerCase()
+    );
+    if (!curatedOut && !swapAckUnverified) {
       setError("Acknowledge that a token entered by contract address is unverified before requesting a quote.");
       return;
     }
@@ -379,13 +470,27 @@ export function WalletPanel() {
     }
     setBusy(true);
     setError(null);
-    setQuote(null); setQuoteToken(null);
+    setQuote(null); setQuoteToken(null); setSwapImpact(null); setSwapImpactConfirmed(false);
     try {
-      const best = await quoteBest(WETH_BASE, getAddress(swapTokenOut.trim()), amountIn);
+      const best = await quoteBest(WETH_BASE, getAddress(swapTokenOut.trim()), amountIn, undefined, {
+        account: address,
+        acknowledgeUnverified: Boolean(curatedOut) || swapAckUnverified,
+      });
       if (!best) {
         setError("No Uniswap V3 pool for that pair on Base (the quoter answered; this is not an RPC failure).");
         return;
       }
+      // Deviation gate: value the output straight back into ETH. A
+      // round-trip loss above 5% (impact/fees/illiquidity), or no
+      // reverse pool to value it at all, needs separate confirmation.
+      let valueBack: bigint | null = null;
+      try {
+        const reverse = await quoteBest(getAddress(swapTokenOut.trim()), WETH_BASE, best.amountOut);
+        valueBack = reverse ? reverse.amountOut : null;
+      } catch {
+        valueBack = null;
+      }
+      setSwapImpact(deviationGate(amountIn, valueBack));
       setQuote(best);
       try {
         const meta = address ? await readToken(swapTokenOut.trim(), address) : null;
@@ -413,8 +518,31 @@ export function WalletPanel() {
       setError("This quote has expired (valid 30 seconds). Get a fresh quote before swapping.");
       return;
     }
-    if (!swapAckUnverified) {
+    const curatedOut = CURATED_TOKENS.some(
+      (token) => token.address.toLowerCase() === quote.tokenOut.toLowerCase()
+    );
+    if (!curatedOut && !swapAckUnverified) {
       setError("Acknowledge the unverified-token risk before swapping.");
+      return;
+    }
+    // Snapshot binding: account, token and amount must match the quote.
+    if (!address || !quote.account || quote.account.toLowerCase() !== address.toLowerCase() ||
+        quote.tokenOut.toLowerCase() !== swapTokenOut.trim().toLowerCase()) {
+      setQuote(null); setQuoteToken(null); setSwapImpact(null);
+      setError("Inputs changed since this quote was taken. Get a fresh quote before swapping.");
+      return;
+    }
+    try {
+      if (parseUnits(swapAmount.trim(), 18) !== quote.amountIn) throw new Error("amount changed");
+    } catch {
+      setQuote(null); setQuoteToken(null); setSwapImpact(null);
+      setError("The ETH amount changed since this quote was taken. Get a fresh quote before swapping.");
+      return;
+    }
+    if (swapImpact && (swapImpact.level === "confirm" || swapImpact.level === "no-reference") && !swapImpactConfirmed) {
+      setError(swapImpact.level === "confirm"
+        ? "Round-trip deviation is above 5%. Confirm that separately below before swapping."
+        : "No reverse pool exists to value the output (illiquid token). Confirm that separately below before swapping.");
       return;
     }
     if (!beginTx()) { setError(unknownOutcome ? "A previous transaction outcome is unknown — check BaseScan and unlock below before swapping again." : "A transaction is already in progress."); return; }
@@ -431,6 +559,47 @@ export function WalletPanel() {
       if (address) await refreshBalances(address).catch(() => undefined);
     } catch (cause) {
       noteTxError(cause, "Swap", "The swap did not go through. Get a fresh quote before retrying.");
+    } finally {
+      endTx();
+      setBusy(false);
+    }
+  }
+
+  async function revokeLegacyAllowance() {
+    if (!ADDRESS_PATTERN.test(revokeToken.trim()) || revokeToken.trim().toLowerCase() === ZeroAddress) {
+      setError("Enter the token contract whose allowance you want to revoke.");
+      return;
+    }
+    if (!ADDRESS_PATTERN.test(revokeSpender.trim()) || revokeSpender.trim().toLowerCase() === ZeroAddress) {
+      setError("Enter the spender address to revoke (the Uniswap router by default).");
+      return;
+    }
+    if (!revokeConfirmed) {
+      setError("Confirm the token and spender below before revoking.");
+      return;
+    }
+    if (!beginTx()) { setError(unknownOutcome ? "A previous transaction outcome is unknown — check BaseScan and unlock below before sending again." : "A transaction is already in progress."); return; }
+    setBusy(true);
+    setError(null);
+    setTxHash(null);
+    try {
+      const wallet = await unlocked();
+      const owner = await wallet.getAddress();
+      const signer = wallet.provider ? wallet : wallet.connect(baseProvider());
+      const result = await revokeAllowance({
+        signer,
+        account: owner,
+        assertBeforeSign: () => assertSignerOnBase(signer, owner),
+        tokenAddress: getAddress(revokeToken.trim()),
+        spender: getAddress(revokeSpender.trim()),
+        onSubmitted: (hash) => setTxHash(hash),
+      });
+      setStatus(result.txHash
+        ? "Allowance revoked and re-read as zero for spender " + revokeSpender.trim() + "."
+        : "No allowance remained for that spender — nothing to revoke.");
+      setRevokeConfirmed(false);
+    } catch (cause) {
+      noteTxError(cause, "Allowance revoke", "The revoke did not go through. Check BaseScan before retrying.");
     } finally {
       endTx();
       setBusy(false);
@@ -632,7 +801,7 @@ export function WalletPanel() {
         <div>
           <p className="text-[13px] text-mute">Legacy device wallet · recovery only</p>
           <p className="num mt-1 text-[32px] font-semibold leading-none text-paper">
-            {totalKnown ? "$" + totalUsd.toLocaleString(undefined, { maximumFractionDigits: 2 }) + (totalPartial ? " (partial)" : "") : "$—"}
+            {totalKnown ? (formatUsdValue(totalUsd, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) ?? "$—") + (totalPartial ? " (partial)" : "") : "$—"}
           </p>
           <p className="mt-2 break-all font-mono text-[11px] text-faint">{address}</p>
         </div>
@@ -660,7 +829,10 @@ export function WalletPanel() {
         </div>
       </div>
 
-      <PortfolioChart points={history.length ? history : loadHistory()} />
+      <div>
+        <p className="text-[11px] font-medium uppercase tracking-[.18em] text-faint">ETH value history (USD)</p>
+        <PortfolioChart points={history} />
+      </div>
 
       {/* View switcher as toggle buttons (aria-pressed), not a tablist:
           holdings spans several sibling sections, so there is no single
@@ -770,8 +942,7 @@ export function WalletPanel() {
         <p className="eyebrow">Balances</p>
         {showEth ? (
           <p className="num mt-2 flex items-center gap-1.5 text-[12.5px] text-mute">
-            <TokenIcon symbol="ETH" size={20} /> {eth} ETH · ETH $
-            {ethUsd > 0 ? ethUsd.toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—"}
+            <TokenIcon symbol="ETH" size={20} /> <span title={eth === "—" ? undefined : eth + " ETH (exact)"}>{eth === "—" ? "—" : truncateDecimal(eth, 6)} ETH</span> · ETH {ethUsd > 0 ? formatUsdValue(ethUsd, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) ?? "—" : "—"}
           </p>
         ) : null}
         {shownTokens.length ? (
@@ -779,14 +950,16 @@ export function WalletPanel() {
             {shownTokens.map((token) => (
               <li key={token.address} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[13px] text-paper">
                 <span className="flex min-w-0 items-center gap-2">
-                  <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
+                  <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" unverified={!CURATED_TOKENS.some((curated) => curated.address.toLowerCase() === token.address.toLowerCase())} />
                   <span title={token.name} className="min-w-0 truncate">{token.name}</span>
                   <span className="text-mute">({token.symbol})</span>
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
-                  <span className="num">
-                    {token.formatted}
-                    {token.usd === null ? "" : ` · $${token.usd.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+                  <span className="num" title={token.formatted + " " + token.symbol + " (exact)"}>
+                    {truncateDecimal(token.formatted, 6)} {token.symbol}
+                    {token.usd === null
+                      ? token.raw > 0n ? " · value unknown" : ""
+                      : ` · ${formatUsdValue(token.usd, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) ?? "$—"}`}
                   </span>
                   <button
                     type="button"
@@ -885,9 +1058,25 @@ export function WalletPanel() {
         <section className="rounded-2xl border border-line bg-surface p-6">
           <p className="eyebrow">Send</p>
           <form
-            onSubmit={(event) => { event.preventDefault(); void send(); }}
+            onSubmit={(event) => { event.preventDefault(); void sendSelected(); }}
           >
             <div className="mt-3 grid max-w-[420px] gap-2">
+              <label className="grid gap-1 text-[12px] text-mute">
+                Asset to send (select first)
+                <select
+                  value={sendAsset}
+                  onChange={(event) => { setSendAsset(event.target.value); setSendConfirmed(false); }}
+                  aria-label="Asset to send"
+                  className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+                >
+                  <option value="ETH">ETH (native Base asset)</option>
+                  {tokens.map((token) => (
+                    <option key={token.address} value={token.address}>
+                      {token.symbol} — {token.address}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="grid gap-1 text-[12px] text-mute">
                 Recipient address
                 <input
@@ -900,7 +1089,7 @@ export function WalletPanel() {
                 />
               </label>
               <label className="grid gap-1 text-[12px] text-mute">
-                Amount
+                Amount ({selectedSendSymbol}, {selectedSendDecimals} decimals)
                 <input
                   value={sendAmount}
                   onChange={(event) => { setSendAmount(event.target.value); setSendConfirmed(false); }}
@@ -911,33 +1100,39 @@ export function WalletPanel() {
                 />
               </label>
             </div>
-            {sendTo.trim() && sendAmount.trim() ? (
-              <p role="status" className="mt-3 max-w-[420px] break-all rounded-lg border border-line bg-ink px-3 py-2 text-[12.5px] leading-6 text-body">
-                You are sending <strong className="text-paper">{sendAmount.trim()}</strong> (ETH or the token you pick below) to{" "}
-                <span className="font-mono text-paper">{(() => { try { return getAddress(sendTo.trim()); } catch { return sendTo.trim(); } })()}</span> on Base. This cannot be undone.
-                {sendTo.trim().toLowerCase() === ZeroAddress ? <span className="block text-gold">Warning: that is the zero address — sending there burns the asset. This will be blocked.</span> : null}
-                {address && sendTo.trim().toLowerCase() === address.toLowerCase() ? <span className="block text-gold">Warning: that is this same legacy wallet.</span> : null}
-              </p>
-            ) : null}
-            <label className="mt-2 flex min-h-11 max-w-[420px] cursor-pointer items-start gap-2 py-2 text-[12.5px] leading-6 text-body">
+            {sendTo.trim() && sendAmount.trim() ? (() => {
+              const recipient = (() => { try { return getAddress(sendTo.trim()); } catch { return sendTo.trim(); } })();
+              const warning = recipientWarning(recipient, { self: address, knownContracts: KNOWN_CONTRACTS });
+              const amountNumber = Number(sendAmount.trim());
+              const unitUsd = selectedSendToken
+                ? selectedSendToken.usd !== null && Number(selectedSendToken.formatted) > 0
+                  ? selectedSendToken.usd / Number(selectedSendToken.formatted)
+                  : null
+                : ethUsd > 0 ? ethUsd : null;
+              const usd = unitUsd !== null && Number.isFinite(amountNumber) && amountNumber > 0
+                ? amountNumber * unitUsd
+                : null;
+              return (
+                <p role="status" className="mt-3 max-w-[460px] break-all rounded-lg border border-line bg-ink px-3 py-2 text-[12.5px] leading-6 text-body">
+                  You are sending <strong className="text-paper">{sendAmount.trim()} {selectedSendSymbol}</strong>
+                  {usd !== null ? <> (≈ {formatUsdValue(usd, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) ?? "$—"})</> : <> (USD value unknown)</>}
+                  {" "}from contract{" "}
+                  <span className="font-mono text-paper">{selectedSendToken ? selectedSendToken.address : "native ETH (no contract)"}</span>
+                  {" "}to <span className="font-mono text-paper">{recipient}</span> on Base (chain 8453). This cannot be undone.
+                  {warning === "burn" ? <span className="block text-gold">Warning: that is a burn address — sending there destroys the asset permanently. The zero address is blocked.</span> : null}
+                  {warning === "known-contract" ? <span className="block text-gold">Warning: that recipient is a known contract (router/token/marketplace), not a wallet — funds sent there are usually unrecoverable.</span> : null}
+                  {warning === "self" ? <span className="block text-gold">Warning: that is this same legacy wallet.</span> : null}
+                </p>
+              );
+            })() : null}
+            <label className="mt-2 flex min-h-11 max-w-[460px] cursor-pointer items-start gap-2 py-2 text-[12.5px] leading-6 text-body">
               <input type="checkbox" checked={sendConfirmed} onChange={(event) => setSendConfirmed(event.target.checked)} className="mt-1" />
-              I checked the amount, token and full recipient address.
+              I checked the selected asset ({selectedSendSymbol}), its full contract address, the amount, and the full recipient address on Base.
             </label>
             <div className="mt-3 flex flex-wrap gap-2">
               <button type="submit" disabled={busy || !sendConfirmed || Boolean(unknownOutcome)} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
-                {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Send size={13} aria-hidden="true" />} Send ETH
+                {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Send size={13} aria-hidden="true" />} Send {selectedSendSymbol}
               </button>
-              {tokens.map((token) => (
-                <button
-                  key={token.address}
-                  type="button"
-                  onClick={() => void sendTokenAmount(token)}
-                  disabled={busy || !sendConfirmed || Boolean(unknownOutcome)}
-                  className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50"
-                >
-                  <Send size={13} aria-hidden="true" /> Send {token.symbol}
-                </button>
-              ))}
             </div>
           </form>
           <div className="mt-6 border-t border-line pt-5">
@@ -997,6 +1192,18 @@ export function WalletPanel() {
                   className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
                 />
               </label>
+              {nftTo.trim() ? (() => {
+                const warning = recipientWarning(nftTo.trim(), { self: address, knownContracts: KNOWN_CONTRACTS });
+                return warning ? (
+                  <p role="alert" className="max-w-[460px] break-all text-[12.5px] leading-6 text-gold">
+                    {warning === "burn"
+                      ? "Warning: that is a burn address — the NFT would be destroyed permanently. The zero address is blocked."
+                      : warning === "known-contract"
+                        ? "Warning: that recipient is a known contract, not a wallet — the NFT may be unrecoverable there."
+                        : "Warning: that is this same legacy wallet."}
+                  </p>
+                ) : null;
+              })() : null}
               <label className="flex min-h-11 cursor-pointer items-start gap-2 py-2 text-[12.5px] leading-6 text-body">
                 <input
                   type="checkbox"
@@ -1035,7 +1242,7 @@ export function WalletPanel() {
                   ETH amount
                   <input
                     value={swapAmount}
-                    onChange={(event) => { setSwapAmount(event.target.value); setQuote(null); setQuoteToken(null); }}
+                    onChange={(event) => { setSwapAmount(event.target.value); setQuote(null); setQuoteToken(null); setSwapImpact(null); setSwapImpactConfirmed(false); }}
                     placeholder="0.01"
                     inputMode="decimal"
                     required
@@ -1046,7 +1253,7 @@ export function WalletPanel() {
                   Token to buy (contract address)
                   <input
                     value={swapTokenOut}
-                    onChange={(event) => { setSwapTokenOut(event.target.value); setQuote(null); setQuoteToken(null); setSwapAckUnverified(false); }}
+                    onChange={(event) => { setSwapTokenOut(event.target.value); setQuote(null); setQuoteToken(null); setSwapAckUnverified(false); setSwapImpact(null); setSwapImpactConfirmed(false); }}
                     placeholder="0x…"
                     spellCheck={false}
                     required
@@ -1055,12 +1262,12 @@ export function WalletPanel() {
                 </label>
               </div>
               <label className="mt-3 flex min-h-11 max-w-[460px] cursor-pointer items-start gap-2 py-2 text-[12.5px] leading-6 text-body">
-                <input type="checkbox" checked={swapAckUnverified} onChange={(event) => { setSwapAckUnverified(event.target.checked); setQuote(null); setQuoteToken(null); }} className="mt-1" />
-                I understand a token entered by contract address is unverified — names and symbols can be copied, and it may be unsafe or illiquid. I checked the full address
+                <input type="checkbox" checked={swapAckUnverified} onChange={(event) => { setSwapAckUnverified(event.target.checked); setQuote(null); setQuoteToken(null); setSwapImpact(null); setSwapImpactConfirmed(false); }} className="mt-1" />
+                I understand a token entered by contract address is unverified unless it exactly matches a PLUCO-curated contract — names and symbols can be copied, and it may be unsafe or illiquid. I checked the full address
                 {swapTokenOut.trim() ? <span className="font-mono text-paper"> {swapTokenOut.trim()}</span> : null}.
               </label>
               <div className="mt-3 flex flex-wrap items-center gap-3">
-                <button type="submit" disabled={busy || !swapAckUnverified} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
+                <button type="submit" disabled={busy || (!swapAckUnverified && !CURATED_TOKENS.some((token) => token.address.toLowerCase() === swapTokenOut.trim().toLowerCase()))} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
                   {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <ArrowLeftRight size={13} aria-hidden="true" />} Get quote
                 </button>
                 {quote ? (() => {
@@ -1073,14 +1280,71 @@ export function WalletPanel() {
                     </span>
                   );
                 })() : null}
+                {quote && swapImpact ? (
+                  <span className="num max-w-[460px] text-[12px] leading-6 text-body" role="status">
+                    {swapImpact.impactPct === null
+                      ? "No reverse pool exists to value the output — illiquid token, deviation cannot be checked."
+                      : "Round-trip deviation (output valued back into ETH): " + swapImpact.impactPct.toFixed(2) + "%."}
+                  </span>
+                ) : null}
+                {quote && swapImpact && (swapImpact.level === "confirm" || swapImpact.level === "no-reference") ? (
+                  <label className="flex min-h-11 max-w-[460px] cursor-pointer items-start gap-2 py-2 text-[12.5px] leading-6 text-gold">
+                    <input type="checkbox" checked={swapImpactConfirmed} onChange={(event) => setSwapImpactConfirmed(event.target.checked)} className="mt-1" />
+                    {swapImpact.level === "confirm"
+                      ? "I understand the deviation is above 5% and want to swap at the quoted minimum anyway."
+                      : "I understand the output cannot be valued against a reference and may be worth far less than the ETH paid."}
+                  </label>
+                ) : null}
                 {quote ? (
-                  <button type="button" onClick={() => void doSwap()} disabled={busy || Boolean(unknownOutcome) || (clock > 0 && clock - quote.quotedAt > QUOTE_TTL_MS)} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
+                  <button type="button" onClick={() => void doSwap()} disabled={busy || Boolean(unknownOutcome) || (clock > 0 && clock - quote.quotedAt > QUOTE_TTL_MS) || Boolean(swapImpact && (swapImpact.level === "confirm" || swapImpact.level === "no-reference") && !swapImpactConfirmed)} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
                     <ArrowLeftRight size={13} aria-hidden="true" /> Swap
                   </button>
                 ) : null}
               </div>
             </form>
           )}
+          <div className="mt-6 border-t border-line pt-5">
+            <p className="eyebrow">Revoke an allowance</p>
+            <p className="mt-2 max-w-[480px] text-[12.5px] leading-6 text-body">
+              Remove a spender&apos;s permission to pull a token from this wallet (approve 0,
+              simulated and re-read onchain). The Uniswap SwapRouter02 is prefilled.
+            </p>
+            <div className="mt-3 grid max-w-[460px] gap-2">
+              <label className="grid gap-1 text-[12px] text-mute">
+                Token contract address
+                <input
+                  value={revokeToken}
+                  onChange={(event) => { setRevokeToken(event.target.value); setRevokeConfirmed(false); }}
+                  placeholder="0x…"
+                  spellCheck={false}
+                  className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
+                />
+              </label>
+              <label className="grid gap-1 text-[12px] text-mute">
+                Spender address
+                <input
+                  value={revokeSpender}
+                  onChange={(event) => { setRevokeSpender(event.target.value); setRevokeConfirmed(false); }}
+                  placeholder="0x…"
+                  spellCheck={false}
+                  className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
+                />
+              </label>
+              <label className="flex min-h-11 cursor-pointer items-start gap-2 py-2 text-[12.5px] leading-6 text-body">
+                <input type="checkbox" checked={revokeConfirmed} onChange={(event) => setRevokeConfirmed(event.target.checked)} className="mt-1" />
+                <span className="break-all">Revoke allowance for token {revokeToken.trim() || "…"} from spender {revokeSpender.trim() || "…"} on Base.</span>
+              </label>
+            </div>
+            <button
+              type="button"
+              disabled={busy || !revokeConfirmed || Boolean(unknownOutcome)}
+              onClick={() => void revokeLegacyAllowance()}
+              className="btn btn-secondary mt-3 inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50"
+            >
+              {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Lock size={13} aria-hidden="true" />}
+              Revoke allowance (approve 0)
+            </button>
+          </div>
         </section>
       ) : null}
 

@@ -6,14 +6,15 @@
  * the chain does not report stays null and renders as a dash.
  */
 
+import { excludeWashSales } from "./display-core.ts";
 import type { ActivityEvent, MarketItem } from "./types";
 
 /** Active listings scanned per marketplace when building the catalog. */
-export const CATALOG_SCAN_CAP_PER_MARKETPLACE = 220;
+const CATALOG_SCAN_CAP_PER_MARKETPLACE = 220;
 
 /** Disclosure for any count/floor derived from the capped catalog scan. */
 export const CATALOG_SCAN_NOTE =
-  "Counts and floors cover the newest 220 active listings scanned per marketplace; older active listings beyond that scan are not included.";
+  `Counts and floors cover the newest ${CATALOG_SCAN_CAP_PER_MARKETPLACE} active listings scanned per marketplace; older active listings beyond that scan are not included.`;
 
 /** Blocks read per activity window (Base mints a block about every 2 seconds). */
 export const ACTIVITY_WINDOW_BLOCKS = 2000;
@@ -49,12 +50,17 @@ export function collectionKeyOf(itemId: string): string {
   return (separator > 0 ? itemId.slice(0, separator) : itemId).toLowerCase();
 }
 
-/** Per-collection sale stats from activity events, keyed by collection address. */
+/**
+ * Per-collection sale stats from activity events, keyed by collection
+ * address. Wash/self sales are excluded here so every caller (recent
+ * window and lifetime alike) gets the same honest volume; callers that
+ * already filtered are unaffected.
+ */
 export function activityStatsByCollection(
   events: ActivityEvent[]
 ): Map<string, CollectionActivityStats> {
   const stats = new Map<string, CollectionActivityStats>();
-  for (const event of events) {
+  for (const event of excludeWashSales(events)) {
     if (event.kind !== "sale") continue;
     const key = collectionKeyOf(event.itemId);
     const row = stats.get(key) ?? { ...EMPTY_ACTIVITY_STATS };
@@ -130,12 +136,14 @@ export const PROTOCOL_EARNINGS_NOTE =
 /**
  * Protocol earnings from activity events: only sale events count, and only
  * finite amounts are summed (a missing/null/non-finite price, fee or
- * royalty contributes nothing rather than being estimated). Pure — the
- * caller owns the honest window labelling (ACTIVITY_WINDOW_LABEL).
+ * royalty contributes nothing rather than being estimated). Wash/self
+ * sales are excluded from every figure, fees and royalties included, so
+ * self-trading cannot inflate protocol earnings. Pure — the caller owns
+ * the honest window labelling (ACTIVITY_WINDOW_LABEL).
  */
 export function protocolEarnings(events: ActivityEvent[]): ProtocolEarnings {
   const earnings: ProtocolEarnings = { sales: 0, volumeEth: 0, feesEth: 0, royaltiesEth: 0 };
-  for (const event of events) {
+  for (const event of excludeWashSales(events)) {
     if (event.kind !== "sale") continue;
     earnings.sales += 1;
     if (event.priceEth !== null && Number.isFinite(event.priceEth)) {

@@ -41,6 +41,7 @@ const SearchResults = dynamic(() => import("./search-results").then((m) => m.Sea
 import { WalletAvatar } from "../account/wallet-avatar";
 import { useWallet } from "../account/wallet-provider";
 import { supabaseBrowser } from "@/lib/supabase";
+import { searchPatternRoutes } from "@/lib/search-core";
 
 const primary = [
   { label: "Explore", href: "/explore", icon: Compass },
@@ -96,7 +97,11 @@ export function Navbar() {
     setOpen(false);
     setMenuOpen(false);
     setQuery("");
-    router.push(value ? "/explore/?q=" + encodeURIComponent(value) : "/explore/");
+    // Pasted "<contract>:<tokenId>" opens the item and a bare address
+    // opens its collection (the dropdown's first direct route), instead
+    // of dumping the pattern into Explore as text.
+    const pattern = value ? searchPatternRoutes(value) : null;
+    router.push(pattern?.[0]?.href ?? (value ? "/explore/?q=" + encodeURIComponent(value) : "/explore/"));
   }
 
   /** Combobox keys for both search inputs: arrows move the highlighted

@@ -1,4 +1,4 @@
-/** On-chain URI handling for token metadata and artwork. No dependencies. */
+/** Onchain URI handling for token metadata and artwork. No dependencies. */
 
 export const IPFS_GATEWAY = "https://gateway.lighthouse.storage/ipfs/";
 
@@ -16,6 +16,65 @@ export const MAX_METADATA_BYTES = 512 * 1024;
 export function isResolvableIpfs(uri: string): boolean {
   const path = uri.trim().replace(/^ipfs:\/\/(ipfs\/)?/, "");
   return /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{20,})(\/|$)/.test(path);
+}
+
+/** CID path of a resolvable ipfs:// URI ("bafy…/meta.json"), else null. */
+export function ipfsPath(uri: string): string | null {
+  const trimmed = uri.trim();
+  if (!trimmed.startsWith("ipfs://") || !isResolvableIpfs(trimmed)) return null;
+  return trimmed.replace(/^ipfs:\/\/(ipfs\/)?/, "");
+}
+
+/**
+ * Every gateway URL for an ipfs:// URI, in fallback order. Empty for
+ * non-ipfs or non-resolvable (placeholder) URIs. JSON reads try each in
+ * turn (fetchPublicJson); image callers can walk the list on error.
+ */
+export function ipfsGatewayUrls(uri: string): string[] {
+  const path = ipfsPath(uri);
+  return path ? IPFS_GATEWAYS.map((gateway) => gateway + path) : [];
+}
+
+/**
+ * Candidate URLs for a metadata image: all IPFS gateways for ipfs://,
+ * otherwise the single safe URL (https or inline raster data), else [].
+ * <img> callers should advance to the next candidate on error so one
+ * dead gateway does not blank artwork that another gateway can serve.
+ */
+export function imageUriCandidates(uri: string): string[] {
+  const gateways = ipfsGatewayUrls(uri);
+  if (gateways.length) return gateways;
+  const single = safeImageUri(uri);
+  if (!single) return [];
+  // Stored artwork is usually already a gateway URL (safeImageUri rewrote
+  // ipfs://); a /ipfs/<CID> path on any host can still fall back across
+  // the known gateways, original first.
+  const parsed = parsePublicHttpsUrl(single);
+  const cidPath = parsed
+    ? /^\/ipfs\/((?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{20,})(?:\/.*)?)$/.exec(parsed.pathname)
+    : null;
+  if (!cidPath) return [single];
+  const suffix = cidPath[1] + (parsed?.search ?? "");
+  return [single, ...IPFS_GATEWAYS.map((gateway) => gateway + suffix).filter((c) => c !== single)];
+}
+
+/**
+ * Warning when metadata lives on a mutable host: an https document can be
+ * changed or removed by its host after mint, unlike content-addressed
+ * ipfs:// or inline data. Null when the URI is immutable or unusable
+ * (unusable URIs are rejected elsewhere, not warned about).
+ */
+export function metadataMutabilityWarning(uri: string | null | undefined): string | null {
+  if (!uri) return null;
+  const trimmed = uri.trim();
+  if (ipfsPath(trimmed) || trimmed.startsWith("data:application/json")) return null;
+  const parsed = parsePublicHttpsUrl(trimmed);
+  if (!parsed) return null;
+  return (
+    "This metadata is hosted at " + parsed.hostname +
+    ", not content-addressed on IPFS. The host can change or remove it after mint; " +
+    "what PLUCO shows would change with it."
+  );
 }
 
 /** Rewrite ipfs:// URIs to the public gateway; everything else is returned as-is. */
@@ -101,10 +160,6 @@ export function parsePublicHttpsUrl(value: string | null | undefined): URL | nul
   return url;
 }
 
-export function isPublicHttpsUrl(value: string | null | undefined): boolean {
-  return parsePublicHttpsUrl(value) !== null;
-}
-
 /**
  * Resolve a tokenURI to something fetchable: a public https URL (after
  * gateway rewrite) or a size-capped inline data:application/json URI.
@@ -166,14 +221,28 @@ function isJsonContentType(header: string | null): boolean {
 }
 
 /**
- * Fetch creator-hosted metadata JSON with the guards a hostile or broken
- * host requires: public-https URL only (re-checked on the final URL after
- * redirects), JSON content-type, a hard body byte cap enforced while
- * streaming, and a timeout. Returns the parsed value or null.
+ * Candidate fetch URLs for a metadata document: every IPFS gateway for an
+ * ipfs:// URI or a gateway URL carrying a CID path, else the single
+ * public-https URL. Empty when the URI is not fetchable at all.
  */
-export async function fetchPublicJson(
+export function metadataFetchCandidates(url: string): string[] {
+  const gateways = ipfsGatewayUrls(url);
+  if (gateways.length) return gateways;
+  const parsed = parsePublicHttpsUrl(url);
+  if (!parsed) return [];
+  const cidPath = /^\/ipfs\/((?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{20,})(?:\/.*)?)$/.exec(parsed.pathname);
+  if (cidPath) {
+    const suffix = cidPath[1] + parsed.search;
+    const candidates = IPFS_GATEWAYS.map((gateway) => gateway + suffix);
+    return [parsed.toString(), ...candidates.filter((c) => c !== parsed.toString())];
+  }
+  return [parsed.toString()];
+}
+
+async function fetchPublicJsonOnce(
   url: string,
-  { timeoutMs = 8_000, maxBytes = MAX_METADATA_BYTES }: { timeoutMs?: number; maxBytes?: number } = {}
+  timeoutMs: number,
+  maxBytes: number
 ): Promise<unknown> {
   const parsed = parsePublicHttpsUrl(url);
   if (!parsed) return null;
@@ -182,6 +251,10 @@ export async function fetchPublicJson(
       redirect: "follow",
       signal: AbortSignal.timeout(timeoutMs),
       headers: { accept: "application/json" },
+      // Creator hosts get no cookies and no referrer: metadata reads must
+      // never leak the visitor's session or the page they are viewing.
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
     });
     if (!response.ok) return null;
     // A redirect may land anywhere; the final URL must pass the same check.
@@ -217,4 +290,95 @@ export async function fetchPublicJson(
   } catch {
     return null;
   }
+}
+
+/**
+ * Fetch creator-hosted metadata JSON with the guards a hostile or broken
+ * host requires: public-https URL only (re-checked on the final URL after
+ * redirects), JSON content-type, a hard body byte cap enforced while
+ * streaming, no credentials/referrer, and a timeout. ipfs:// URIs (and
+ * gateway URLs) fall back across IPFS_GATEWAYS. Returns the parsed value
+ * or null.
+ */
+export async function fetchPublicJson(
+  url: string,
+  { timeoutMs = 8_000, maxBytes = MAX_METADATA_BYTES }: { timeoutMs?: number; maxBytes?: number } = {}
+): Promise<unknown> {
+  for (const candidate of metadataFetchCandidates(url)) {
+    const raw = await fetchPublicJsonOnce(candidate, timeoutMs, maxBytes);
+    if (raw !== null) return raw;
+  }
+  return null;
+}
+
+/**
+ * Read a tokenURI's JSON wherever it lives: inline data:application/json
+ * (size-capped by resolveUri), ipfs:// via gateway fallback, or public
+ * https via fetchPublicJson. Null for anything else. This is the only
+ * metadata read path; surfaces must not fetch tokenURIs directly.
+ */
+export async function fetchMetadataJson(
+  uri: string,
+  options: { timeoutMs?: number; maxBytes?: number } = {}
+): Promise<unknown> {
+  const trimmed = uri.trim();
+  if (trimmed.startsWith("ipfs://")) {
+    if (!isResolvableIpfs(trimmed)) return null;
+    return fetchPublicJson(trimmed, options);
+  }
+  const url = resolveUri(trimmed);
+  if (!url) return null;
+  try {
+    if (url.startsWith("data:application/json;base64,")) {
+      return JSON.parse(atob(url.slice("data:application/json;base64,".length))) as unknown;
+    }
+    if (url.startsWith("data:application/json,")) {
+      return JSON.parse(decodeURIComponent(url.slice("data:application/json,".length))) as unknown;
+    }
+  } catch {
+    return null;
+  }
+  return fetchPublicJson(url, options);
+}
+
+export type TokenMetadata = {
+  name: string | null;
+  image: string | null;
+  traits: { type: string; value: string }[];
+};
+
+export const MAX_TOKEN_NAME_CHARS = 200;
+export const MAX_TRAITS = 100;
+export const MAX_TRAIT_TYPE_CHARS = 100;
+export const MAX_TRAIT_VALUE_CHARS = 500;
+
+/**
+ * Parse creator token metadata with length/count caps; non-primitive
+ * trait values drop. Shared by catalog, owned and collection scans so no
+ * surface renders uncapped creator strings.
+ */
+export function parseTokenMetadata(raw: unknown): TokenMetadata {
+  const empty: TokenMetadata = { name: null, image: null, traits: [] };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return empty;
+  const record = raw as Record<string, unknown>;
+  const name =
+    typeof record.name === "string" && record.name.trim()
+      ? record.name.trim().slice(0, MAX_TOKEN_NAME_CHARS)
+      : null;
+  const image = typeof record.image === "string" ? safeImageUri(record.image) || null : null;
+  const attributes = Array.isArray(record.attributes) ? record.attributes.slice(0, MAX_TRAITS) : [];
+  const traits: TokenMetadata["traits"] = [];
+  for (const attribute of attributes) {
+    if (!attribute || typeof attribute !== "object") continue;
+    const row = attribute as Record<string, unknown>;
+    const type =
+      typeof row.trait_type === "string" && row.trait_type.trim()
+        ? row.trait_type.trim().slice(0, MAX_TRAIT_TYPE_CHARS)
+        : null;
+    const value = row.value;
+    if (!type || value === undefined || value === null) continue;
+    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") continue;
+    traits.push({ type, value: String(value).slice(0, MAX_TRAIT_VALUE_CHARS) });
+  }
+  return { name, image, traits };
 }

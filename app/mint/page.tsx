@@ -16,12 +16,44 @@ import { Contract } from "ethers";
 import { getBaseProvider } from "@/lib/rpc";
 import { formatEthExact } from "@/lib/market/format";
 import { classifyTxError } from "@/lib/tx-errors";
+import { classifyCollection, uriAlreadyMinted, type CollectionCapabilities } from "@/components/creator/batch-c-core";
 
 const FEE_INTERFACE = new Interface([
   "function feeBps() view returns (uint96)",
   "function treasury() view returns (address)",
 ]);
 
+const PROBE_INTERFACE = new Interface([
+  "function totalMinted() view returns (uint256)",
+  "function totalSupply() view returns (uint256)",
+  "function maxSupply() view returns (uint256)",
+  "function MAX_SUPPLY() view returns (uint256)",
+  "function saleOpen() view returns (bool)",
+  "function mintPrice() view returns (uint256)",
+  "function owner() view returns (address)",
+  "function name() view returns (string)",
+  "function maxPerWallet() view returns (uint256)",
+  "function proceedsBalance() view returns (uint256)",
+  "function feeBps() view returns (uint96)",
+  "function tokenURI(uint256 tokenId) view returns (string)",
+  "function mint(string uri) returns (uint256)",
+]);
+const MINTED_URIS_KEY = "pluco:minted-uris:v1";
+function loadMintedUris(contract: string): string[] {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(MINTED_URIS_KEY) || "{}") as Record<string, unknown>;
+    const rows = parsed[contract.toLowerCase()];
+    return Array.isArray(rows) ? rows.filter((r): r is string => typeof r === "string") : [];
+  } catch { return []; }
+}
+function recordMintedUri(contract: string, uri: string) {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(MINTED_URIS_KEY) || "{}") as Record<string, string[]>;
+    const key = contract.toLowerCase();
+    parsed[key] = [...new Set([...(parsed[key] ?? []), uri])].slice(-500);
+    window.localStorage.setItem(MINTED_URIS_KEY, JSON.stringify(parsed));
+  } catch { /* scan still guards */ }
+}
 const READS = ["totalMinted", "maxSupply", "saleOpen", "mintPrice", "owner", "name", "maxPerWallet"] as const;
 const PENDING_MINT_KEY = "pluco:pending-mint:v1";
 const PENDING_MINTS_KEY = "pluco:pending-mints:v2";
@@ -125,6 +157,9 @@ export default function MintPage() {
     });
   }
   const [ownerPaidConfirmed, setOwnerPaidConfirmed] = useState(false);
+  const [uploaderNonce, setUploaderNonce] = useState(0);
+  const [lastCreated, setLastCreated] = useState<{ tokenId: string; kind: string } | null>(null);
+  const [dupCheck, setDupCheck] = useState<{ key: string; state: "checking" | "found" | "clear" | "partial"; tokenId: string } | null>(null);
   const [registryInfo, setRegistryInfo] = useState<{
     contract: string;
     state: "loading" | "active" | "inactive" | "unregistered" | "unknown";
@@ -133,11 +168,12 @@ export default function MintPage() {
   } | null>(null);
 
   const contract = selectedContract || config?.originals || "";
+  useEffect(() => { queueMicrotask(() => { setOwnerPaidConfirmed(false); setLastCreated(null); }); }, [contract]);
   const net = config ? networkFor(config.chainId) : null;
   const readContext = useMemo(() => ({ provider, contract, onBase, account }), [provider, contract, onBase, account]);
   const [snapshot, setSnapshot] = useState<{
     context: typeof readContext;
-    data: { minted: number; supply: number; open: boolean; priceWei: bigint; owner: string; name: string; maxPerWallet: number | null; mintedByYou: number | null; feeBps: number | null; treasury: string | null } | null;
+    data: { minted: number; supply: number; open: boolean; priceWei: bigint; owner: string; name: string; maxPerWallet: number | null; mintedByYou: number | null; feeBps: number | null; treasury: string | null; caps: CollectionCapabilities } | null;
     error: string | null;
   } | null>(null);
   const current = snapshot?.context === readContext ? snapshot : null;
@@ -147,6 +183,7 @@ export default function MintPage() {
   const priceWei = current?.data?.priceWei ?? BigInt(0);
   const priceLoaded = current?.data != null;
   const isCollectionOwner = Boolean(account && current?.data?.owner && account.toLowerCase() === current.data.owner.toLowerCase());
+  const caps = current?.data?.caps ?? null;
 
   useEffect(() => {
     void loadChainConfig().then(setConfig);
@@ -212,6 +249,7 @@ export default function MintPage() {
           });
           if (!live) return;
           removePendingMint(record);
+          recordMintedUri(record.contract, record.uri);
           setStatus("Your earlier mint confirmed and verified on Base (token #" + tokenId + "). Its metadata URI must not be minted again for the same piece.");
           setRefresh((value) => value + 1);
         } catch {
@@ -305,35 +343,45 @@ export default function MintPage() {
       setSnapshot({ context: readContext, data: null, error: null });
       void (async () => {
         try {
-          const call = (data: string) => provider.request({ method: "eth_call", params: [{ to: contract, data }, "latest"] });
-          const results = await Promise.all(
-            READS.map((functionName) => call(encodeRead(contractInterface, functionName)).catch(() => null)),
-          );
-          if (results.slice(0, 5).some((value) => value === null)) throw new Error("core mint reads failed");
-          let collectionName = "";
-          try {
-            collectionName = String(contractInterface.decodeFunctionResult("name", results[5] as string)[0] ?? "");
-          } catch { collectionName = ""; }
-          const mintedByYou = account
-            ? await call(contractInterface.encodeFunctionData("mintedBy", [account]))
-                .then((value) => Number(BigInt(value as string)))
-                .catch(() => null)
-            : null;
+          const call = (data: string) => provider.request({ method: "eth_call", params: [{ to: contract, data }, "latest"] }) as Promise<string>;
+          const probe = async (fn: string) => {
+            try { return await call(PROBE_INTERFACE.encodeFunctionData(fn)); }
+            catch { return null; }
+          };
+          const [totalMinted, totalSupply, maxSupply, maxSupplyConst, saleOpenRaw, mintPriceRaw, ownerRaw, nameRaw, maxPerWalletRaw, proceedsRaw] =
+            await Promise.all(["totalMinted","totalSupply","maxSupply","MAX_SUPPLY","saleOpen","mintPrice","owner","name","maxPerWallet","proceedsBalance"].map(probe));
+          if (!ownerRaw) throw new Error("owner read failed");
           const [feeBps, treasury] = await Promise.all([
-            call(FEE_INTERFACE.encodeFunctionData("feeBps")).then((v) => Number(BigInt(v as string))).catch(() => null),
+            call(FEE_INTERFACE.encodeFunctionData("feeBps")).then((v) => Number(BigInt(v))).catch(() => null),
             call(FEE_INTERFACE.encodeFunctionData("treasury")).then((v) => "0x" + String(v).slice(-40)).catch(() => null),
           ]);
+          const caps = classifyCollection({
+            saleOpen: saleOpenRaw === null ? false : true,
+            mintPrice: mintPriceRaw === null ? false : true,
+            totalMinted: totalMinted === null ? false : true,
+            totalSupply: totalSupply === null ? false : true,
+            maxSupplyConst: maxSupplyConst === null ? false : true,
+            proceedsBalance: proceedsRaw === null ? false : true,
+            feeBps: feeBps === null ? false : true,
+          });
+          const mintedRaw = totalMinted ?? totalSupply;
+          const supplyRaw = maxSupply ?? maxSupplyConst;
+          if (mintedRaw === null || supplyRaw === null) throw new Error("supply reads failed");
+          let collectionName = "";
+          try { collectionName = nameRaw ? String(PROBE_INTERFACE.decodeFunctionResult("name", nameRaw)[0] ?? "") : ""; } catch { collectionName = ""; }
+          const mintedByYou = account && caps.paidMint
+            ? await call(contractInterface.encodeFunctionData("mintedBy", [account]))
+                .then((value) => Number(BigInt(value))).catch(() => null)
+            : null;
           const data = {
-            minted: Number(BigInt(results[0] as string)),
-            supply: Number(BigInt(results[1] as string)),
-            open: BigInt(results[2] as string) === BigInt(1),
-            priceWei: BigInt(results[3] as string),
-            owner: "0x" + String(results[4]).slice(-40),
+            minted: Number(BigInt(mintedRaw)),
+            supply: Number(BigInt(supplyRaw)),
+            open: saleOpenRaw !== null && BigInt(saleOpenRaw) === BigInt(1),
+            priceWei: mintPriceRaw === null ? BigInt(0) : BigInt(mintPriceRaw),
+            owner: "0x" + String(ownerRaw).slice(-40),
             name: collectionName,
-            maxPerWallet: results[6] === null ? null : Number(BigInt(results[6] as string)),
-            mintedByYou,
-            feeBps,
-            treasury,
+            maxPerWallet: maxPerWalletRaw === null ? null : Number(BigInt(maxPerWalletRaw)),
+            mintedByYou, feeBps, treasury, caps,
           };
           if (active) setSnapshot({ context: readContext, data, error: null });
         } catch {
@@ -341,10 +389,7 @@ export default function MintPage() {
         }
       })();
     }, 0);
-    return () => {
-      active = false;
-      window.clearTimeout(id);
-    };
+    return () => { active = false; window.clearTimeout(id); };
   }, [readContext, refresh, contractInterface]);
 
   const soldOut = minted !== null && supply !== null && supply > 0 && minted >= supply;
@@ -391,6 +436,44 @@ export default function MintPage() {
     return null;
   }
 
+  /** Scan existing tokenURIs (bounded) + this device's minted record. */
+  async function scanDuplicateUri(target: string): Promise<{ found: string | null; partial: boolean }> {
+    if (uriAlreadyMinted(target, loadMintedUris(contract))) return { found: "recorded on this device", partial: false };
+    const read = getBaseProvider();
+    const nft = new Contract(contract, ["function tokenURI(uint256 tokenId) view returns(string)"], read);
+    const total = minted ?? 0;
+    const cap = Math.min(total, 1000);
+    let failures = 0;
+    for (let start = 1; start <= cap; start += 25) {
+      const ids = Array.from({ length: Math.min(25, cap - start + 1) }, (_, i) => start + i);
+      const rows = await Promise.all(ids.map(async (id) => {
+        try { return { id, uri: String(await nft.tokenURI(id)) }; }
+        catch { failures++; return { id, uri: "" }; }
+      }));
+      const hit = rows.find((row) => row.uri.trim() === target.trim());
+      if (hit) return { found: "#" + hit.id, partial: false };
+    }
+    return { found: null, partial: total > cap || failures > 0 };
+  }
+
+  // Live duplicate warning as the URI is entered.
+  useEffect(() => {
+    const target = uri.trim();
+    if (!target || !contract || minted === null) return;
+    const key = contract.toLowerCase() + "\n" + target;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      setDupCheck({ key, state: "checking", tokenId: "" });
+      void scanDuplicateUri(target).then((result) => {
+        if (!live) return;
+        setDupCheck({ key, state: result.found ? "found" : result.partial ? "partial" : "clear", tokenId: result.found ?? "" });
+      }).catch(() => { if (live) setDupCheck({ key, state: "partial", tokenId: "" }); });
+    }, 600);
+    return () => { live = false; window.clearTimeout(timer); };
+    // scanDuplicateUri reads current contract/minted captured by key inputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uri, contract, minted]);
+
   async function mint() {
     if (busyRef.current) return;
     if (!provider || !account) { setStatus("Connect a wallet before minting."); return; }
@@ -420,14 +503,24 @@ export default function MintPage() {
       setStatus("Warning: another wallet (" + short(duplicate.account) + ") has a pending mint of this exact metadata URI (" + duplicate.hash.slice(0, 10) + "…). Minting it here too could create a duplicate piece.");
       return;
     }
+    if (caps && !caps.paidMint) {
+      setStatus("This is a " + caps.label + " — it has no public paid mint, so the paid mint button does not apply. The collection owner creates pieces with the owner mint below.");
+      return;
+    }
     if (isCollectionOwner && !ownerPaidConfirmed) {
       setStatus("You own this collection: a paid mint charges your own wallet the mint price plus gas. Use the creator reserve mint below instead, or tick the confirmation to pay anyway.");
       return;
     }
     busyRef.current = true;
     setBusy(true);
-    setStatus("Checking public metadata and artwork…");
+    setStatus("Checking for a duplicate tokenURI in this collection…");
     try {
+      const dup = await scanDuplicateUri(target);
+      if (dup.found) {
+        setStatus("This exact metadata URI is already minted in this collection (" + dup.found + "). Minting it again would duplicate the piece — nothing was sent. Upload different artwork/metadata for a new piece.");
+        return;
+      }
+      if (dup.partial) setStatus("Duplicate scan was partial (large collection or unreadable tokens); no exact match was found in the scanned range. Checking public metadata…");
       await verifyPublicTokenMetadata(target);
       setStatus("Metadata and artwork are publicly reachable. Confirm the transaction in your wallet…");
       await switchChain(config.chainId);
@@ -489,7 +582,11 @@ export default function MintPage() {
         return;
       }
       removePendingMint(pendingRecord);
+      recordMintedUri(contract, target);
       setUri("");
+      setUploaderNonce((v) => v + 1);
+      setOwnerPaidConfirmed(false);
+      setLastCreated({ tokenId, kind: "mint" });
       setStatus("Mint confirmed on Base. Token #" + tokenId + " is owned by your connected wallet and its on-chain metadata URI matches the uploaded artwork.");
       setRefresh((value) => value + 1);
     } catch (e) {
@@ -516,12 +613,19 @@ export default function MintPage() {
     }
     busyRef.current = true;
     setBusy(true);
-    setStatus("Checking public metadata and artwork…");
+    setStatus("Checking for a duplicate tokenURI in this collection…");
     try {
+      const dup = await scanDuplicateUri(uri.trim());
+      if (dup.found) {
+        setStatus("This exact metadata URI is already minted in this collection (" + dup.found + "). Creating it again would duplicate the piece — nothing was sent.");
+        return;
+      }
       await verifyPublicTokenMetadata(uri.trim());
       setStatus("Metadata and artwork are publicly reachable. Confirm the creator mint in your wallet…");
       await switchChain(config?.chainId ?? 8453);
-      const transaction = { from: account, to: contract, data: contractInterface.encodeFunctionData("ownerMint", [account, uri.trim()]) };
+      const transaction = { from: account, to: contract, data: caps?.ownerOnlyMint
+        ? PROBE_INTERFACE.encodeFunctionData("mint", [uri.trim()])
+        : contractInterface.encodeFunctionData("ownerMint", [account, uri.trim()]) };
       await provider.request({ method: "eth_call", params: [transaction, "latest"] });
       await assertChainAndAccount(config?.chainId ?? 8453);
       const hash = String(await provider.request({ method: "eth_sendTransaction", params: [transaction] }));
@@ -550,7 +654,10 @@ export default function MintPage() {
         return;
       }
       removePendingMint(pendingRecord);
+      recordMintedUri(contract, uri.trim());
       setUri("");
+      setUploaderNonce((v) => v + 1);
+      setLastCreated({ tokenId, kind: "reserve" });
       setStatus("Piece #" + tokenId + " created and verified on Base. Its owner and on-chain metadata URI match this wallet and artwork. The creator reserve mint does not charge the public mint price; network gas still applies.");
       setRefresh((value) => value + 1);
     } catch (e) {
@@ -583,12 +690,12 @@ export default function MintPage() {
               </div>
               <div>
                 <p className="text-body">Price</p>
-                <p className="mt-1 text-2xl font-semibold">{priceLoaded ? formatEth(priceWei) + " ETH" : "—"}</p>
+                <p className="mt-1 text-2xl font-semibold">{caps?.ownerOnlyMint ? "No public price" : priceLoaded ? formatEth(priceWei) + " ETH" : "—"}</p>
                 <p className="mt-1 text-xs text-faint">paid in {net ? net.currency : "ETH"}</p>
               </div>
               <div>
                 <p className="text-body">Sale</p>
-                <p className="mt-1 text-2xl font-semibold">{open === null ? "—" : open ? "Open" : "Closed"}</p>
+                <p className="mt-1 text-2xl font-semibold">{caps?.ownerOnlyMint ? "Owner-only" : open === null ? "—" : open ? "Open" : "Closed"}</p>
               </div>
               <div>
                 <p className="text-body">Network</p>
@@ -745,7 +852,7 @@ export default function MintPage() {
                     <span>Registry status for <span className="break-all font-mono">{contract}</span> could not be read from Base; it is unknown, not assumed active. I accept minting without registry confirmation.</span>
                   </label>
                 ) : null}
-                {priceLoaded ? (
+                {priceLoaded && caps?.paidMint ? (
                   <p className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-body">
                     {current?.data?.feeBps !== null && current?.data?.feeBps !== undefined && current?.data?.treasury ? (
                       <>Mint fee split: you pay exactly {formatEthExact(priceWei)} ETH plus gas. {(current.data.feeBps / 100)}% ({formatEthExact((priceWei * BigInt(current.data.feeBps)) / BigInt(10_000))} ETH) goes to the treasury <span className="break-all font-mono">{current.data.treasury}</span>; the remaining {formatEthExact(priceWei - (priceWei * BigInt(current.data.feeBps)) / BigInt(10_000))} ETH stays in the collection contract for its owner.</>
@@ -754,7 +861,36 @@ export default function MintPage() {
                     )}
                   </p>
                 ) : null}
-                <ArtworkUploader disabled={busy} externalUrl={isAddress(contract) ? collectionPageUrl(contract) : undefined} onUploaded={(next) => setUri(next ?? "")} />
+                {caps ? (
+                  <p className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-body">
+                    Collection type: {caps.label}.
+                    {caps.ownerOnlyMint ? " There is no public sale or paid mint on this contract — only the owner creates pieces, and its royalty is fixed at deploy." : ""}
+                    {caps.kind === "unknown" ? " Its interface could not be fully verified, so incompatible controls are hidden rather than left to revert." : ""}
+                  </p>
+                ) : null}
+                {lastCreated ? (
+                  <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-body">
+                    <span>Piece #{lastCreated.tokenId} created. The uploader was reset so the same artwork cannot be minted twice by accident.</span>
+                    <button type="button" onClick={() => { setLastCreated(null); setStatus(""); }}
+                      className="inline-flex min-h-11 items-center rounded-full border border-line-strong px-3.5 text-[11px] text-paper">
+                      Create next piece
+                    </button>
+                  </div>
+                ) : null}
+                {uri.trim() && dupCheck?.key === contract.toLowerCase() + "\n" + uri.trim() ? (
+                  dupCheck.state === "found" ? (
+                    <p role="alert" className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                      This exact metadata URI is already minted in this collection ({dupCheck.tokenId}). Minting is blocked — upload different artwork/metadata for a new piece.
+                    </p>
+                  ) : dupCheck.state === "partial" ? (
+                    <p role="status" className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-body">
+                      No exact duplicate found in the scanned tokenURIs, but the scan was partial (large collection or unreadable tokens), so a duplicate beyond the scan cannot be ruled out.
+                    </p>
+                  ) : dupCheck.state === "checking" ? (
+                    <p role="status" className="mb-4 text-[12px] text-faint">Checking this URI against existing pieces in the collection…</p>
+                  ) : null
+                ) : null}
+                <ArtworkUploader key={uploaderNonce} disabled={busy} externalUrl={isAddress(contract) ? collectionPageUrl(contract) : undefined} onUploaded={(next) => setUri(next ?? "")} />
                 <label className="mt-5 block">
                   <span className="text-xs text-body">Metadata JSON URI <span className="text-faint">(or paste an existing public URI)</span></span>
                   <input
@@ -766,7 +902,7 @@ export default function MintPage() {
                   />
                   <span className="mt-2 block text-xs leading-5 text-faint">This must link to a public ERC-721 metadata JSON document containing the piece name and image URL. It is not an image upload field.</span>
                 </label>
-                {isCollectionOwner && !soldOut ? (
+                {isCollectionOwner && !soldOut && caps?.paidMint ? (
                   <label className="mt-4 flex items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
                     <input type="checkbox" checked={ownerPaidConfirmed} disabled={busy}
                       onChange={(event) => setOwnerPaidConfirmed(event.target.checked)} className="mt-1" />
@@ -776,10 +912,11 @@ export default function MintPage() {
                     </span>
                   </label>
                 ) : null}
+                {caps && !caps.paidMint ? null : (
                 <button
                   type="button"
                   onClick={() => void mint()}
-                  disabled={busy || !priceLoaded || open === false || !uri.trim() || soldOut || registryBlocksMint || (registryForContract?.state === "unknown" && unknownRegistryAck !== contract.toLowerCase()) || pendingBlocksUri || (isCollectionOwner && !ownerPaidConfirmed)}
+                  disabled={busy || !priceLoaded || open === false || !uri.trim() || soldOut || dupCheck?.state === "found" || registryBlocksMint || (registryForContract?.state === "unknown" && unknownRegistryAck !== contract.toLowerCase()) || pendingBlocksUri || (isCollectionOwner && !ownerPaidConfirmed)}
                   className="focus-ring mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink disabled:opacity-50"
                 >
                   {busy || !priceLoaded
@@ -799,6 +936,7 @@ export default function MintPage() {
                               ? "Mint for " + formatEthExact(priceWei) + " ETH"
                               : "Loading mint price…"}
                 </button>
+                )}
                 {!uri.trim() && open !== false && !soldOut ? (
                   <p className="mt-2 text-xs leading-5 text-faint">Upload artwork or paste a metadata URI above to enable minting.</p>
                 ) : null}
@@ -806,16 +944,16 @@ export default function MintPage() {
                   <button
                     type="button"
                     onClick={() => void reserveMint()}
-                    disabled={busy || !uri.trim() || pendingBlocksUri}
+                    disabled={busy || !uri.trim() || pendingBlocksUri || dupCheck?.state === "found"}
                     className="focus-ring mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line px-6 py-4 text-sm font-semibold text-paper disabled:opacity-50"
                   >
                     {busy
                       ? <Loader2 size={15} className="animate-spin" aria-hidden="true" />
                       : <Plus size={15} aria-hidden="true" />}
-                    {busy ? "Waiting for wallet…" : "Create piece as collection owner"}
+                    {busy ? "Waiting for wallet…" : caps?.ownerOnlyMint ? "Create piece (owner-only mint)" : "Create piece as collection owner"}
                   </button>
                 ) : null}
-                {isCollectionOwner ? <p className="mt-2 text-xs leading-5 text-faint">Creator reserve mint: no public mint price; Base network gas still applies. This requires the connected wallet to own this collection.</p> : null}
+                {isCollectionOwner ? <p className="mt-2 text-xs leading-5 text-faint">{caps?.ownerOnlyMint ? "Owner-only mint: this contract has no public sale, paid mint or reserve function — the owner mints each piece directly. Base gas applies." : "Creator reserve mint: no public mint price; Base network gas still applies. This requires the connected wallet to own this collection."}</p> : null}
               </>
             )}
 

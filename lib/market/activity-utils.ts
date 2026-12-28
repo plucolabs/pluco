@@ -2,8 +2,6 @@ import type { ActivityEvent } from "./types.ts";
 
 export type ActivityKindFilter = "all" | ActivityEvent["kind"];
 
-export const ACTIVITY_KINDS: ActivityEvent["kind"][] = ["list", "update", "sale", "cancel"];
-
 /** Filter activity events by kind; "all" returns the list unchanged. */
 export function filterActivity(events: ActivityEvent[], kind: ActivityKindFilter): ActivityEvent[] {
   return kind === "all" ? events : events.filter((event) => event.kind === kind);

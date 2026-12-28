@@ -12,6 +12,10 @@ import { EthIcon } from "@/components/ui/eth-icon";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
 import { useLifetimeIndex } from "@/lib/market/indexer";
 import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE, listedPercent } from "@/lib/market/collection-stats";
+import { excludeWashSales, WASH_EXCLUSION_NOTE } from "@/lib/market/display-core";
+import { duplicateNameKeys, isRegisteredCollection } from "@/lib/search-core";
+import { shortAddress } from "@/lib/market/format";
+import { TriangleAlert } from "lucide-react";
 
 type SortField = "floor" | "volume" | "sales" | "listed" | "items" | "owners" | "name";
 
@@ -50,7 +54,22 @@ export function RankingsView() {
   const { loading, catalog, error, reload } = useCatalog();
   const activityStats = useActivityStats();
   const lifetime = useLifetimeIndex();
-  const lifetimeFor = useCallback((key: string) => lifetime.complete ? lifetime.stats.byCollection.get(key.toLowerCase()) ?? null : null, [lifetime]);
+  // Wash-excluded lifetime stats recomputed from indexed events, so
+  // self-sales never buy a ranking once the lifetime scan completes.
+  const lifetimeByCollection = useMemo(() => {
+    const map = new Map<string, { sales: number; volumeEth: number }>();
+    for (const event of excludeWashSales(lifetime.cache.events)) {
+      if (event.kind !== "sale") continue;
+      const key = event.itemId.slice(0, event.itemId.lastIndexOf(":")).toLowerCase();
+      const row = map.get(key) ?? { sales: 0, volumeEth: 0 };
+      row.sales += 1;
+      if (event.priceEth !== null && Number.isFinite(event.priceEth)) row.volumeEth += event.priceEth;
+      map.set(key, row);
+    }
+    return map;
+  }, [lifetime.cache.events]);
+  const lifetimeFor = useCallback((key: string) => lifetime.complete ? lifetimeByCollection.get(key.toLowerCase()) ?? null : null, [lifetime.complete, lifetimeByCollection]);
+  const duplicates = useMemo(() => duplicateNameKeys(catalog?.collections ?? []), [catalog]);
   // Default: recent-window volume, not floor — a high floor alone is not activity.
   const [field, setField] = useState<SortField>("volume");
   const [descending, setDescending] = useState(true);
@@ -115,7 +134,7 @@ export function RankingsView() {
   return (
     <div>
       <p className="mb-3 text-[11px] leading-5 text-faint">
-        {lifetime.complete ? "Ranked by lifetime sale volume; equal values share a rank and unknowns sort last." : "Ranked by sale volume in the recent activity window; equal values share a rank and unknowns sort last. Lifetime totals replace the window once the full history scan completes."} {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}
+        {lifetime.complete ? "Ranked by lifetime sale volume; equal values share a rank and unknowns sort last. " + WASH_EXCLUSION_NOTE : "Ranked by sale volume in the recent activity window, which may include self-sales; equal values share a rank and unknowns sort last. Wash-excluded lifetime totals replace the window once the full history scan completes."} {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}{catalog?.listingsScanBoundHit ? " The listing scan hit its safety bound; older active listings may be missing from listed counts." : ""}
       </p>
       {error ? (
         <p role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-[12.5px] text-mute">
@@ -174,13 +193,15 @@ export function RankingsView() {
                         {row.name.slice(0, 1).toUpperCase()}
                       </span>
                     ); })()}
-                    <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="flex min-w-0 flex-col gap-0.5"><span className="flex min-w-0 items-center gap-1.5">
                       {row.address ? (
                         <Link href={"/collections/" + row.address + "/"} title={row.name} className="truncate text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
                       ) : (
                         <Link href={"/collections/" + row.key} title={row.name} className="truncate text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
                       )}
+                      {duplicates.has(row.key.toLowerCase()) ? <span className="inline-flex shrink-0 items-center gap-1 border border-line-strong px-1 py-0.5 text-[9px] uppercase tracking-[.08em] text-gold"><TriangleAlert size={10} aria-hidden="true" />Duplicate</span> : null}
                     </span>
+                    <span className="num block truncate font-mono text-[10.5px] text-faint">{row.address ? shortAddress(row.address) : ""}{isRegisteredCollection(row) ? " · Registered" + (row.artist ? " by " + shortAddress(row.artist) : "") : " · Unregistered"}</span></span>
                   </div>
                 </td>
                 <td className="num px-4 py-3 text-right text-[12.5px] font-medium text-paper">

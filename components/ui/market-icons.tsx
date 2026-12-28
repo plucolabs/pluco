@@ -141,8 +141,6 @@ export function VerifiedBadge({
   );
 }
 
-/** Preferred name; VerifiedBadge is kept for existing imports. */
-export const RegisteredBadge = VerifiedBadge;
 
 /** Empty state: icon, optional heading, explanation and any actions. */
 export function EmptyState({

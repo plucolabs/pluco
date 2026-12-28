@@ -33,14 +33,9 @@ const loadCollectionSeo = cache(async (address: string): Promise<CollectionSeo> 
         readContractURI(address),
       ]);
       const data = registered.data;
-      let coverImage: string | null = null;
-      const uris = [contractUri, data?.metadataURI].filter(
-        (uri, index, all): uri is string => Boolean(uri?.trim()) && all.indexOf(uri) === index
-      );
-      for (const uri of uris) {
-        coverImage = (await readCollectionMetadata(uri)).coverImage;
-        if (coverImage) break;
-      }
+      // contractURI first; the registry metadataURI is the fallback when
+      // the contract document is empty or unreachable.
+      const coverImage = (await readCollectionMetadata(contractUri, data?.metadataURI)).coverImage;
       return {
         name: data?.name?.trim() || null,
         category: data?.category?.trim() || null,

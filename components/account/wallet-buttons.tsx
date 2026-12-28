@@ -79,22 +79,28 @@ export function WalletButtons({
     {row(
       "privy",
       <Mail size={18} aria-hidden="true" />,
-      "Continue with email",
-      privySub(intent === "signup" ? "Create account · one-time code · wallet created for you" : "One-time code · wallet created for you"),
+      "Wallet sign-in with email",
+      privySub(intent === "signup" ? "New wallet sign-in · one-time code · wallet created for you (not a creator account)" : "One-time code · wallet created for you"),
       privyDisabled,
     )}
     {row(
       "privy:google",
       <GoogleIcon size={18} />,
-      "Continue with Google",
-      privySub(intent === "signup" ? "Create account · wallet created for you, synced across devices" : "Wallet created for you, synced across devices"),
+      "Wallet sign-in with Google",
+      privySub(intent === "signup" ? "New wallet sign-in · wallet created for you, synced across devices" : "Wallet created for you, synced across devices"),
       privyDisabled,
     )}
-    {row(
+    {intent === "signup" ? (
+      <p className="border border-line px-4 py-3 text-[11px] leading-5 text-faint">
+        Passkeys are for existing wallet sign-ins only — a brand-new wallet sign-in
+        cannot start with one. Sign up with email or Google above, then add a
+        passkey when prompted after sign-in for faster return visits.
+      </p>
+    ) : row(
       "privy:passkey",
       <Fingerprint size={18} aria-hidden="true" />,
-      "Continue with passkey",
-      privySub("Use a passkey you already created"),
+      "Wallet sign-in with passkey (existing only)",
+      privySub("Only if you already added a passkey to this wallet sign-in"),
       privyDisabled,
     )}
     <div className="flex items-center gap-3 px-1 py-1" aria-hidden="true">

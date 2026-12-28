@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { SITE_ORIGIN } from "@/lib/seo";
 
 export const dynamic = "force-static";
 
@@ -23,6 +24,6 @@ export default function robots(): MetadataRoute.Robots {
         "/watchlist/",
       ],
     },
-    sitemap: "https://pluco.vectolith.workers.dev/sitemap.xml",
+    sitemap: SITE_ORIGIN + "/sitemap.xml",
   };
 }

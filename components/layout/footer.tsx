@@ -3,13 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Circuitry } from "@/components/ui/circuitry";
+import { SITE_ORIGIN } from "@/lib/seo";
 
 const COLUMNS = [
   {
     heading: "Marketplace",
     links: [
+      { label: "Marketplace", href: "/marketplace" },
       { label: "Explore", href: "/explore" },
       { label: "Collections", href: "/collections" },
+      { label: "Trade", href: "/trade" },
       { label: "Rankings", href: "/rankings" },
       { label: "Activity", href: "/activity" },
     ],
@@ -36,6 +39,7 @@ const COLUMNS = [
     heading: "Support",
     links: [
       { label: "Docs", href: "/docs" },
+      { label: "Verification", href: "/verification" },
       { label: "Contact", href: "/contact" },
       { label: "Legal", href: "/legal" },
       { label: "Community", href: "/community" },
@@ -85,7 +89,7 @@ export function Footer() {
           <span>Built for art and the people who collect it.</span>
         </div>
         <p className="mx-auto mt-3 max-w-[560px] text-center text-[11px] leading-5 text-faint">
-          Official site: <span className="text-mute">pluco.vectolith.workers.dev</span> — check the
+          Official site: <span className="text-mute">{SITE_ORIGIN.replace("https://", "")}</span> — check the
           address before signing. PLUCO will never ask for your seed phrase or private key;
           any site or message that does is not PLUCO.
         </p>

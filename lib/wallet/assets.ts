@@ -12,8 +12,14 @@
  * unknown, not failed.
  */
 
-import { Contract, JsonRpcProvider, ZeroAddress, formatUnits, getAddress, parseUnits, type HDNodeWallet } from "ethers";
+import { Contract, JsonRpcProvider, ZeroAddress, formatUnits, getAddress, parseUnits, type HDNodeWallet, type Signer } from "ethers";
 import { assertSignerOnBase, receiptTimeoutError } from "../tx-errors.ts";
+import {
+  MAX_TOKEN_NAME_LENGTH,
+  MAX_TOKEN_SYMBOL_LENGTH,
+  approvalNeedsZeroFirst,
+  sanitizeTokenText,
+} from "./trader-safety.ts";
 
 const RPC_URL = process.env.NEXT_PUBLIC_BASE_RPC_URL || "https://mainnet.base.org";
 const RECEIPT_TIMEOUT_MS = 180_000;
@@ -23,6 +29,8 @@ const ERC20_ABI = [
   "function symbol() view returns (string)",
   "function decimals() view returns (uint8)",
   "function balanceOf(address) view returns (uint256)",
+  "function allowance(address owner, address spender) view returns (uint256)",
+  "function approve(address spender, uint256 amount) returns (bool)",
   "function transfer(address to, uint256 amount) returns (bool)",
 ];
 
@@ -76,7 +84,14 @@ export async function readToken(address: string, owner: string, provider = baseP
   if (!Number.isInteger(dec) || dec < 0 || dec > 36) {
     throw new Error("That token reported invalid decimals (" + String(decimals) + "), so amounts cannot be shown safely.");
   }
-  return { address: checked, name: String(name), symbol: String(symbol), decimals: dec, raw: BigInt(raw), formatted: formatUnits(raw, dec) };
+  // Name/symbol are attacker-controlled: strip control/format chars
+  // and cap length before they reach any confirmation surface.
+  const cleanSymbol = sanitizeTokenText(symbol, MAX_TOKEN_SYMBOL_LENGTH);
+  const cleanName = sanitizeTokenText(name, MAX_TOKEN_NAME_LENGTH);
+  if (!cleanSymbol) {
+    throw new Error("That token reported no usable symbol, so it cannot be shown safely.");
+  }
+  return { address: checked, name: cleanName || cleanSymbol, symbol: cleanSymbol, decimals: dec, raw: BigInt(raw), formatted: formatUnits(raw, dec) };
 }
 
 /** Read the holdings of an ERC-721 collection for an owner. */
@@ -100,7 +115,9 @@ export async function readNfts(collection: string, owner: string, provider = bas
     // Collection is not enumerable; the count is still right.
     tokenIds = null;
   }
-  return { collection: checked, name: String(name), symbol: String(symbol), count, tokenIds };
+  const cleanSymbol = sanitizeTokenText(symbol, MAX_TOKEN_SYMBOL_LENGTH);
+  const cleanName = sanitizeTokenText(name, MAX_TOKEN_NAME_LENGTH);
+  return { collection: checked, name: cleanName || cleanSymbol || "Unknown collection", symbol: cleanSymbol, count, tokenIds };
 }
 
 function checkedAmount(amount: string, decimals: number): bigint {
@@ -176,6 +193,119 @@ export async function awaitReceipt<T extends SentTx>(tx: T, label: string): Prom
   return tx;
 }
 
+/**
+ * ETH-for-gas check before signing a contract call: estimated gas at
+ * the current fee must be covered by the signer's ETH balance.
+ */
+export async function assertGasAffordable(
+  signer: Signer,
+  owner: string,
+  estimateGas: () => Promise<bigint>,
+  label: string
+): Promise<void> {
+  const provider = signer.provider;
+  if (!provider) throw new Error("Wallet provider is unavailable. Nothing was sent.");
+  const [balance, gas, feeData] = await Promise.all([
+    provider.getBalance(owner),
+    estimateGas(),
+    provider.getFeeData(),
+  ]);
+  const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
+  if (gasPrice && balance < gas * gasPrice) {
+    throw new Error(
+      "Not enough ETH on Base for gas for the " + label + " (balance " +
+      formatUnits(balance, 18) + " ETH). Nothing was sent."
+    );
+  }
+  if (balance === 0n) {
+    throw new Error("You need ETH on Base for gas before the " + label + ". Nothing was sent.");
+  }
+}
+
+type ApprovalOptions = {
+  signer: Signer;
+  account: string;
+  tokenAddress: string;
+  spender: string;
+  /** Re-assert chain/account immediately before each signature. */
+  assertBeforeSign?: () => Promise<void>;
+  onSubmitted?: (hash: string) => void;
+};
+
+async function sendApproval(
+  token: Contract,
+  options: ApprovalOptions,
+  amount: bigint,
+  label: string
+): Promise<string> {
+  // Simulate first: false-returning approve() is caught before signing.
+  const simulated = await token.approve.staticCall(options.spender, amount);
+  if (simulated === false) {
+    throw new Error("The token contract refused the " + label + " (returned false in simulation). Nothing was sent.");
+  }
+  await assertGasAffordable(
+    options.signer,
+    options.account,
+    () => token.approve.estimateGas(options.spender, amount) as Promise<bigint>,
+    label
+  );
+  await options.assertBeforeSign?.();
+  const tx = await token.approve(options.spender, amount);
+  options.onSubmitted?.(tx.hash);
+  await awaitReceipt(tx, label === "revoke" ? "Allowance revoke" : "Token approval");
+  return tx.hash;
+}
+
+/**
+ * Approve exactly `amount` (never unlimited): simulate, check the
+ * false return, gas+balance check, USDT zero-first reset when a
+ * non-zero allowance must change, then re-read the allowance after
+ * confirmation. Returns the verified allowance and tx hash (null
+ * when the existing allowance already covered the amount).
+ */
+export async function approveExactAmount(
+  options: ApprovalOptions & { amount: bigint }
+): Promise<{ allowance: bigint; txHash: string | null }> {
+  const token = new Contract(checkedContract(options.tokenAddress, "token contract"), ERC20_ABI, options.signer);
+  const spender = checkedContract(options.spender, "approval spender");
+  const opts = { ...options, spender };
+  let current = BigInt(await token.allowance(options.account, spender));
+  if (current >= options.amount) return { allowance: current, txHash: null };
+  let txHash: string | null = null;
+  if (approvalNeedsZeroFirst(options.tokenAddress, current, options.amount)) {
+    txHash = await sendApproval(token, opts, 0n, "approval reset");
+    current = BigInt(await token.allowance(options.account, spender));
+    if (current !== 0n) {
+      throw new Error("USDT allowance reset did not take effect (allowance is still non-zero). The swap was not sent.");
+    }
+  }
+  txHash = await sendApproval(token, opts, options.amount, "approval");
+  const allowance = BigInt(await token.allowance(options.account, spender));
+  if (allowance < options.amount) {
+    throw new Error("Approval confirmed but the re-read allowance is below the approved amount. The swap was not sent — check BaseScan before retrying.");
+  }
+  return { allowance, txHash };
+}
+
+/**
+ * Revoke an allowance (approve 0) with the same simulation,
+ * false-return, gas and re-read checks. No-op when already zero.
+ */
+export async function revokeAllowance(
+  options: ApprovalOptions
+): Promise<{ allowance: bigint; txHash: string | null }> {
+  const token = new Contract(checkedContract(options.tokenAddress, "token contract"), ERC20_ABI, options.signer);
+  const spender = checkedContract(options.spender, "approval spender");
+  const current = BigInt(await token.allowance(options.account, spender));
+  if (current === 0n) return { allowance: 0n, txHash: null };
+  const txHash = await sendApproval(token, { ...options, spender }, 0n, "revoke");
+  const allowance = BigInt(await token.allowance(options.account, spender));
+  if (allowance !== 0n) {
+    throw new Error("Revoke confirmed but the re-read allowance is still non-zero. Check BaseScan before retrying.");
+  }
+  return { allowance, txHash };
+}
+
 /** Send any ERC-20 held by this wallet. Awaits the confirmed receipt. */
 export async function sendToken(wallet: HDNodeWallet, tokenAddress: string, to: string, amount: string, decimals: number) {
   const signer = await assertWallet(wallet);
@@ -203,6 +333,8 @@ export async function sendToken(wallet: HDNodeWallet, tokenAddress: string, to: 
   if (simulated === false) {
     throw new Error("The token contract refused this transfer (returned false in simulation). Nothing was sent.");
   }
+  await assertGasAffordable(signer, owner, () => token.transfer.estimateGas(recipient, value) as Promise<bigint>, "token transfer");
+  await assertSignerOnBase(signer, owner);
   const tx = await token.transfer(recipient, value);
   return awaitReceipt(tx, "Token transfer");
 }
@@ -245,6 +377,8 @@ export async function sendNft(wallet: HDNodeWallet, collection: string, to: stri
   }
   // Simulate: catches receiver-contract rejection before signing.
   await nft.safeTransferFrom.staticCall(owner, recipient, id);
+  await assertGasAffordable(signer, owner, () => nft.safeTransferFrom.estimateGas(owner, recipient, id) as Promise<bigint>, "NFT transfer");
+  await assertSignerOnBase(signer, owner);
   const tx = await nft.safeTransferFrom(owner, recipient, id);
   return awaitReceipt(tx, "NFT transfer");
 }

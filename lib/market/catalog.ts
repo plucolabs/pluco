@@ -7,61 +7,26 @@
  */
 
 import { Contract, Interface } from "ethers";
-import { ChainCollection, getProvider, multicall, readAllRegistry, readCollection, readListings } from "@/lib/onchain";
+import { ChainCollection, getProvider, multicall, readActiveListingForToken, readAllRegistry, readCollection, readListings } from "@/lib/onchain";
+import { isCheaperWei } from "./display-core";
+import { mapBounded } from "./format";
 import { withRarity } from "./rarity";
-import { fetchPublicJson, isResolvableIpfs, resolveUri, safeImageUri } from "./uri";
-import { ActivityEvent, CollectionSummary, MarketItem, Offer, Trait } from "./types";
+import { fetchMetadataJson, parseTokenMetadata, type TokenMetadata } from "./uri";
+import { ActivityEvent, CollectionSummary, MarketItem, Offer } from "./types";
 
-type TokenMetadata = { name: string | null; image: string | null; traits: Trait[] };
+/** Metadata documents fetched in parallel; deduped by URI first. */
+const METADATA_CONCURRENCY = 8;
 
-export const MAX_TOKEN_NAME_CHARS = 200;
-export const MAX_TRAITS = 100;
-export const MAX_TRAIT_TYPE_CHARS = 100;
-export const MAX_TRAIT_VALUE_CHARS = 500;
-
+/**
+ * One token's metadata through the shared guarded read path
+ * (fetchMetadataJson: data:/ipfs gateway fallback/public https with caps)
+ * and the shared capped parser, so the catalog renders exactly what the
+ * owned/collection scans render. Unreadable metadata is empty, never
+ * invented.
+ */
 async function readMetadata(uri: string): Promise<TokenMetadata> {
-  const empty: TokenMetadata = { name: null, image: null, traits: [] };
-  const url = resolveUri(uri);
-  if (!url) return empty;
-  if (uri.trim().startsWith("ipfs://") && !isResolvableIpfs(uri)) return empty;
-
-  try {
-    if (url.startsWith("data:application/json;base64,")) {
-      const json = atob(url.slice(29));
-      return parseMetadata(JSON.parse(json) as Record<string, unknown>);
-    }
-    if (url.startsWith("data:application/json,")) {
-      return parseMetadata(JSON.parse(decodeURIComponent(url.slice(22))) as Record<string, unknown>);
-    }
-    // Creator-hosted JSON: public https/ipfs only, private/reserved hosts
-    // rejected, redirect target re-checked, JSON content-type and a body
-    // byte cap (see fetchPublicJson). A hostile host yields empty metadata.
-    const raw = await fetchPublicJson(url, { timeoutMs: 4_000 });
-    if (!raw || typeof raw !== "object") return empty;
-    return parseMetadata(raw as Record<string, unknown>);
-  } catch {
-    return empty;
-  }
-}
-
-/** Parse creator metadata with length/count caps; non-primitive trait values drop. */
-export function parseMetadata(raw: Record<string, unknown>): TokenMetadata {
-  const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim().slice(0, MAX_TOKEN_NAME_CHARS) : null;
-  const image = typeof raw.image === "string" ? safeImageUri(raw.image) || null : null;
-  const attributes = Array.isArray(raw.attributes) ? raw.attributes.slice(0, MAX_TRAITS) : [];
-  const traits: Trait[] = [];
-  for (const attribute of attributes) {
-    if (!attribute || typeof attribute !== "object") continue;
-    const record = attribute as Record<string, unknown>;
-    const type = typeof record.trait_type === "string" && record.trait_type.trim()
-      ? record.trait_type.trim().slice(0, MAX_TRAIT_TYPE_CHARS)
-      : null;
-    const value = record.value;
-    if (!type || value === undefined || value === null) continue;
-    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") continue;
-    traits.push({ type, value: String(value).slice(0, MAX_TRAIT_VALUE_CHARS) });
-  }
-  return { name, image, traits };
+  if (!uri.trim()) return { name: null, image: null, traits: [] };
+  return parseTokenMetadata(await fetchMetadataJson(uri, { timeoutMs: 4_000 }));
 }
 
 export type Catalog = {
@@ -79,6 +44,8 @@ export type Catalog = {
   /** Per-source read errors, so one failed read does not blank the other stat. */
   registryError?: string | null;
   listingsError?: string | null;
+  /** True when the listing scan stopped at its safety bound (labelled partial). */
+  listingsScanBoundHit?: boolean;
 };
 
 function summarize(
@@ -92,6 +59,11 @@ function summarize(
   source: "chain",
   itemCount: number | null
 ): CollectionSummary {
+  // Floor is the cheapest exact-wei listing, converted once for display.
+  const floorItem = items.reduce<MarketItem | null>((best, item) => {
+    if (item.priceWei === null) return best;
+    return best === null || isCheaperWei(item.priceWei, best.priceWei) ? item : best;
+  }, null);
   const prices = items.map((item) => item.priceEth).filter((p): p is number => p !== null);
   return {
     key,
@@ -99,7 +71,7 @@ function summarize(
     category,
     address,
     artist,
-    floorEth: prices.length ? Math.min(...prices) : null,
+    floorEth: floorItem ? floorItem.priceEth : prices.length ? Math.min(...prices) : null,
     listedCount: prices.length,
     itemCount,
     ownerCount: null,
@@ -127,22 +99,21 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       error: listingsResult.error ?? registryResult.error,
       registryError: registryResult.error,
       listingsError: listingsResult.error,
+      listingsScanBoundHit: listingsResult.scanBoundHit ?? false,
     };
   }
 
   const nameByAddress = new Map<string, ChainCollection>();
   for (const collection of registry) nameByAddress.set(collection.address.toLowerCase(), collection);
 
-  const metadataByUri = new Map<string, Promise<TokenMetadata>>();
-  const metadataPromise = Promise.all(
-    listings.map((listing) => {
-      let pending = metadataByUri.get(listing.tokenURI);
-      if (!pending) {
-        pending = readMetadata(listing.tokenURI);
-        metadataByUri.set(listing.tokenURI, pending);
-      }
-      return pending;
-    })
+  // Dedupe identical tokenURIs, then fetch with bounded concurrency so a
+  // 220-listing scan cannot fire 220 simultaneous creator-host requests.
+  const uniqueUris = [...new Set(listings.map((listing) => listing.tokenURI))];
+  const metadataPromise = mapBounded(uniqueUris, METADATA_CONCURRENCY, (uri) => readMetadata(uri)).then(
+    (rows) => {
+      const byUri = new Map(uniqueUris.map((uri, index) => [uri, rows[index]]));
+      return listings.map((listing) => byUri.get(listing.tokenURI) ?? { name: null, image: null, traits: [] });
+    }
   );
   // Minted supply per registered collection via Multicall3, in parallel with
   // metadata so neither waits on the other.
@@ -180,8 +151,9 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
     const registered = nameByAddress.get(key);
     const existing = byToken.get(id);
     const price = Number(listing.priceEth);
-    // A token can carry more than one listing; the market always shows the lowest.
-    if (existing && existing.priceEth !== null && existing.priceEth <= price) return;
+    // A token can carry more than one listing; the market always shows the
+    // lowest, compared in exact wei (float ETH can tie distinct prices).
+    if (existing && !isCheaperWei(listing.priceWei, existing.priceWei)) return;
     byToken.set(id, {
       id,
       collectionKey: key,
@@ -247,6 +219,7 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
         error: registryResult.error ?? listingsResult.error,
         registryError: registryResult.error,
         listingsError: listingsResult.error,
+        listingsScanBoundHit: listingsResult.scanBoundHit ?? false,
       };
     }
 
@@ -255,8 +228,11 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       "function tokenURI(uint256 tokenId) view returns (string)",
     ];
 
+    /** A directly-read item; listingUnknown means "not listed" must not be claimed. */
+    export type LoadedItem = MarketItem & { listingUnknown?: boolean };
+
     /** Read one token straight from Base, so owned and unlisted tokens have a detail page too. */
-    export async function loadItemById(id: string): Promise<MarketItem | null> {
+    export async function loadItemById(id: string): Promise<LoadedItem | null> {
       const match = /^(0x[a-fA-F0-9]{40}):(\d+)$/.exec(id.trim());
       if (!match) return null;
       const collectionKey = match[1].toLowerCase();
@@ -281,32 +257,23 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
         const uri = String(await token.tokenURI(tokenIdBig));
         const meta = uri ? await readMetadata(uri) : { name: null, image: null, traits: [] };
         const registered = (await readCollection(collectionKey)).data;
-        // Cheapest active listing for this token, so item pages and their
-        // JSON-LD offer carry the real price. A failed listings read keeps
-        // price null (unknown), never an invented offer.
-        let listing: { priceEth: number; priceWei: string; listingId: number; marketplace: string; seller: string } | null = null;
-        try {
-          const { data } = await readListings(220);
-          for (const row of data) {
-            if (row.collection.toLowerCase() !== collectionKey || String(row.tokenId) !== tokenIdText) continue;
-            const priceEth = Number(row.priceEth);
-            if (!listing || priceEth < listing.priceEth) {
-              listing = { priceEth, priceWei: row.priceWei, listingId: row.listingId, marketplace: row.marketplace, seller: row.seller };
-            }
-          }
-        } catch {
-          listing = null;
-        }
-        const baseName = registered?.name || collectionKey.slice(0, 10) + "…";
+        // Direct activeListing(collection, tokenId) lookup on both
+        // marketplaces — a share-linked listing older than the catalog's
+        // capped newest-first scan is still found, never false "Not
+        // listed". A failed read keeps price null and flags the listing
+        // state unknown instead of claiming unlisted.
+        const listingResult = await readActiveListingForToken(collectionKey, tokenIdBig);
+        const listing = listingResult.data;
+        const baseName = registered?.name || listing?.collectionName || collectionKey.slice(0, 10) + "…";
         return {
           id: collectionKey + ":" + tokenIdText,
           collectionKey,
           collectionName: baseName,
-          category: (registered?.category || "Uncategorized").split(" · ")[0],
+          category: (registered?.category || listing?.category || "Uncategorized").split(" · ")[0],
           tokenId,
           name: meta.name ?? baseName + " #" + tokenIdText,
           image: meta.image,
-          priceEth: listing?.priceEth ?? null,
+          priceEth: listing ? Number(listing.priceEth) : null,
           priceWei: listing?.priceWei ?? null,
           listingId: listing?.listingId ?? null,
           listingMarketplace: listing?.marketplace ?? null,
@@ -314,6 +281,7 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
           traits: meta.traits,
           rarityRank: null,
           source: "chain",
+          listingUnknown: !listing && Boolean(listingResult.error),
         };
       } catch (cause) {
         if ((cause as { code?: string }).code === "CALL_EXCEPTION") return null;

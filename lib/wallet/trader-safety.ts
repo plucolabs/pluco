@@ -1,0 +1,294 @@
+/**
+ * Pure trader-safety logic shared by the LI.FI swap panel, the legacy
+ * device wallet and portfolio valuation. Dependency-free so it can be
+ * unit-tested directly; every signing decision point routes through
+ * these checks instead of re-deriving them inline.
+ */
+
+/**
+ * LI.FI contracts on Base (8453), verified 2026-12-28 against the live
+ * https://li.quest/v1/chains response for chain 8453: diamondAddress,
+ * permit2 and permit2Proxy are exactly these three addresses. That is
+ * the whole allowlist: a quote whose transaction destination is not
+ * the diamond, or whose approval spender is not one of the three, is
+ * rejected outright — arbitrary calldata to an unknown router is
+ * never trusted, disclosed-and-signed, or approved. If LI.FI ever
+ * routes through another contract, it must be added here explicitly
+ * with the li.quest evidence, not waved through at runtime.
+ */
+export const LIFI_DIAMOND_BASE = "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE";
+export const LIFI_PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+export const LIFI_PERMIT2_PROXY_BASE = "0x8eEd5E28216C0Bc6F817df40Ae6CA11C2294CC1c";
+export const LIFI_ROUTER_ALLOWLIST: ReadonlySet<string> = new Set([
+  LIFI_DIAMOND_BASE.toLowerCase(),
+]);
+export const LIFI_SPENDER_ALLOWLIST: ReadonlySet<string> = new Set([
+  LIFI_DIAMOND_BASE.toLowerCase(),
+  LIFI_PERMIT2.toLowerCase(),
+  LIFI_PERMIT2_PROXY_BASE.toLowerCase(),
+]);
+
+function lower(value: string | null | undefined): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+/** True only for the verified LI.FI diamond — the sole swap destination. */
+export function isAllowlistedLifiRouter(address: string | null | undefined): boolean {
+  return LIFI_ROUTER_ALLOWLIST.has(lower(address));
+}
+
+/** True only for diamond / Permit2 / Permit2Proxy — the sole spenders. */
+export function isAllowlistedLifiSpender(address: string | null | undefined): boolean {
+  return LIFI_SPENDER_ALLOWLIST.has(lower(address));
+}
+
+/**
+ * A token is verified only when a source explicitly said so. Missing,
+ * unknown or any other status is unverified and needs acknowledgement;
+ * "not flagged" is never treated as verified.
+ */
+export function isExplicitlyVerified(status: string | null | undefined): boolean {
+  return status === "verified";
+}
+
+export type QuoteSnapshot = {
+  account: string | null;
+  fromAddress: string;
+  toAddress: string;
+  /** Raw input amount, decimal string of smallest units. */
+  rawAmount: string;
+  slippageBps: number;
+  /** Unverified-token acknowledgement captured when the quote was taken. */
+  acknowledgeUnverified: boolean;
+};
+
+/** Exact snapshot equality (addresses/account case-insensitive). */
+export function quoteSnapshotMatches(a: QuoteSnapshot, b: QuoteSnapshot): boolean {
+  return (
+    lower(a.account) === lower(b.account) &&
+    lower(a.fromAddress) === lower(b.fromAddress) &&
+    lower(a.toAddress) === lower(b.toAddress) &&
+    a.rawAmount === b.rawAmount &&
+    a.slippageBps === b.slippageBps &&
+    a.acknowledgeUnverified === b.acknowledgeUnverified
+  );
+}
+
+export type QuoteTerms = {
+  router: string;
+  spender: string | null;
+  toAmount: bigint;
+  toAmountMin: bigint;
+};
+
+/**
+ * A silently refreshed quote is materially worse when the router or
+ * spender changed, or the expected/minimum output dropped at all.
+ * Such a quote must never replace the reviewed one without a fresh
+ * review flag.
+ */
+export function materiallyWorseQuote(previous: QuoteTerms, next: QuoteTerms): boolean {
+  return (
+    lower(previous.router) !== lower(next.router) ||
+    lower(previous.spender) !== lower(next.spender) ||
+    next.toAmount < previous.toAmount ||
+    next.toAmountMin < previous.toAmountMin
+  );
+}
+
+export type ImpactGate = {
+  /** Loss versus reference value, percent. Null when no reference. */
+  impactPct: number | null;
+  level: "ok" | "warn" | "confirm" | "no-reference";
+};
+
+export const PRICE_IMPACT_CONFIRM_PCT = 5;
+export const PRICE_IMPACT_WARN_PCT = 3;
+
+/**
+ * Price-impact / deviation gate versus a reference valuation of the
+ * input and output. Above 5% loss requires a separate confirmation;
+ * with no usable reference the caller must warn (illiquid/discovered
+ * tokens) and require that same separate confirmation.
+ */
+export function priceImpactGate(
+  inUsd: number | null | undefined,
+  outUsd: number | null | undefined
+): ImpactGate {
+  if (
+    inUsd === null || inUsd === undefined || outUsd === null || outUsd === undefined ||
+    !Number.isFinite(inUsd) || !Number.isFinite(outUsd) || inUsd <= 0 || outUsd < 0
+  ) {
+    return { impactPct: null, level: "no-reference" };
+  }
+  const impactPct = (1 - outUsd / inUsd) * 100;
+  if (impactPct > PRICE_IMPACT_CONFIRM_PCT) return { impactPct, level: "confirm" };
+  if (impactPct > PRICE_IMPACT_WARN_PCT) return { impactPct, level: "warn" };
+  return { impactPct, level: "ok" };
+}
+
+/** Round-trip deviation (legacy swap): value back versus value in. */
+export function deviationGate(amountIn: bigint, valueBack: bigint | null): ImpactGate {
+  if (amountIn <= 0n || valueBack === null || valueBack < 0n) {
+    return { impactPct: null, level: "no-reference" };
+  }
+  // Basis-point precision via bigint, then to percent.
+  const lossBps = ((amountIn - valueBack) * 10_000n) / amountIn;
+  const impactPct = Number(lossBps) / 100;
+  if (impactPct > PRICE_IMPACT_CONFIRM_PCT) return { impactPct, level: "confirm" };
+  if (impactPct > PRICE_IMPACT_WARN_PCT) return { impactPct, level: "warn" };
+  return { impactPct, level: "ok" };
+}
+
+export type RankableToken = { symbol: string; name: string; address: string };
+
+/**
+ * Picker ranking: exact contract address first, then exact symbol,
+ * symbol prefix, exact name, then substring matches. A scam token
+ * reusing a symbol can never outrank the exact symbol/address match.
+ */
+export function rankTokenMatches<T extends RankableToken>(tokens: T[], query: string): T[] {
+  const term = query.trim().toLowerCase();
+  if (!term) return [...tokens];
+  const score = (token: T): number | null => {
+    const symbol = token.symbol.toLowerCase();
+    const name = token.name.toLowerCase();
+    const address = token.address.toLowerCase();
+    if (address === term) return 0;
+    if (symbol === term) return 1;
+    if (symbol.startsWith(term)) return 2;
+    if (name === term) return 3;
+    if (name.startsWith(term)) return 4;
+    if (symbol.includes(term)) return 5;
+    if (name.includes(term)) return 6;
+    if (address.includes(term)) return 7;
+    return null;
+  };
+  return tokens
+    .map((token, index) => ({ token, index, rank: score(token) }))
+    .filter((row): row is { token: T; index: number; rank: number } => row.rank !== null)
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((row) => row.token);
+}
+
+/**
+ * Onchain name/symbol are attacker-controlled strings: strip control
+ * and bidi/format characters, collapse whitespace, cap length. Empty
+ * after sanitising stays empty so callers can reject the token.
+ */
+export function sanitizeTokenText(value: unknown, maxLength: number): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength)
+    .trim();
+}
+
+export const MAX_TOKEN_NAME_LENGTH = 64;
+export const MAX_TOKEN_SYMBOL_LENGTH = 24;
+
+/**
+ * Truncate (never round) a decimal string to `precision` fraction
+ * digits for balance/receive display: showing more than held, even
+ * by rounding, misstates what can be sent.
+ */
+export function truncateDecimal(value: string, precision = 6): string {
+  const trimmed = value.trim().replace(/,/g, "");
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
+  if (!match) return value;
+  const [, sign, whole, fraction = ""] = match;
+  const cut = fraction.slice(0, Math.max(0, precision)).replace(/0+$/, "");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return sign + grouped + (cut ? "." + cut : "");
+}
+
+/** Known burn sinks: sending here destroys the asset. */
+export const BURN_ADDRESSES: ReadonlySet<string> = new Set([
+  "0x0000000000000000000000000000000000000000",
+  "0x000000000000000000000000000000000000dead",
+  "0xdead000000000000000042069420694206942069",
+]);
+
+export type RecipientWarning = "burn" | "known-contract" | "self" | null;
+
+/**
+ * Warn before sending to a burn address, a known contract (router,
+ * token contract, marketplace… — funds sent there are usually
+ * unrecoverable), or the sender itself.
+ */
+export function recipientWarning(
+  recipient: string,
+  options: { self?: string | null; knownContracts?: Iterable<string> } = {}
+): RecipientWarning {
+  const target = lower(recipient);
+  if (!target) return null;
+  if (BURN_ADDRESSES.has(target)) return "burn";
+  if (options.self && lower(options.self) === target) return "self";
+  if (options.knownContracts) {
+    for (const known of options.knownContracts) {
+      if (lower(known) === target) return "known-contract";
+    }
+  }
+  return null;
+}
+
+/** Tether on Base: approve() reverts when changing a non-zero allowance. */
+export const USDT_BASE = "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2";
+
+/**
+ * USDT-style tokens require resetting a non-zero allowance to zero
+ * before approving a different amount. Applies to USDT on Base.
+ */
+export function approvalNeedsZeroFirst(
+  tokenAddress: string,
+  currentAllowance: bigint,
+  required: bigint
+): boolean {
+  return (
+    lower(tokenAddress) === USDT_BASE.toLowerCase() &&
+    currentAllowance > 0n &&
+    currentAllowance < required
+  );
+}
+
+/** Dedupe (case-insensitive) and cap a saved-token address list. */
+export function dedupeCapAddresses(addresses: string[], cap = 50): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const address of addresses) {
+    if (typeof address !== "string" || !/^0x[a-fA-F0-9]{40}$/.test(address.trim())) continue;
+    const key = address.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(address.trim());
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+export const MAX_SAVED_TOKENS = 50;
+
+/**
+ * Chainlink round freshness: positive answer, complete round
+ * (answeredInRound >= roundId), updated within the heartbeat window
+ * and not from the future. A stale feed must not price a portfolio.
+ */
+export function chainlinkRoundFresh(
+  round: { roundId: bigint; answer: bigint; startedAt: bigint; updatedAt: bigint; answeredInRound: bigint },
+  nowSeconds: number,
+  maxAgeSeconds = 3_600
+): boolean {
+  if (round.answer <= 0n) return false;
+  if (round.answeredInRound < round.roundId) return false;
+  const updatedAt = Number(round.updatedAt);
+  if (!Number.isFinite(updatedAt) || updatedAt <= 0) return false;
+  if (updatedAt > nowSeconds + 60) return false;
+  return nowSeconds - updatedAt <= maxAgeSeconds;
+}
+
+/** True when a cached pair list is older than its refresh interval. */
+export function pairCacheStale(fetchedAtMs: number, nowMs: number, intervalMs: number): boolean {
+  return !Number.isFinite(fetchedAtMs) || fetchedAtMs <= 0 || nowMs - fetchedAtMs >= intervalMs;
+}

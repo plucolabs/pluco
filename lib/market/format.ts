@@ -56,6 +56,42 @@ export function walletErrorMessage(error: unknown, fallback: string, rejected = 
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+export type FormatUsdValueOptions = {
+  /** Compact notation ("$1.2M") for market-cap style figures. */
+  compact?: boolean;
+  minimumFractionDigits?: number;
+  maximumFractionDigits?: number;
+};
+
+/**
+ * The one USD formatter for every surface (wallet totals, token prices,
+ * market caps, ETH-price labels). en-US is pinned so grouping/decimals do
+ * not change with the visitor's locale. Returns null for missing/invalid
+ * input so callers render a dash or nothing, never an invented figure.
+ * A non-zero amount below one cent reads "<$0.01", never "$0.00".
+ * Defaults: whole dollars at $1,000+, cents below; pass fraction-digit
+ * options where exact cents matter at any magnitude.
+ */
+export function formatUsdValue(
+  value: number | null | undefined,
+  options: FormatUsdValueOptions = {}
+): string | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  if (value !== 0 && Math.abs(value) < 0.01) {
+    return (value < 0 ? "-<" : "<") + "$0.01";
+  }
+  const digits = Math.abs(value) >= 1000 ? 0 : 2;
+  const maximumFractionDigits = options.maximumFractionDigits ?? (options.compact ? 2 : digits);
+  const minimumFractionDigits = options.minimumFractionDigits ?? (options.compact ? 0 : maximumFractionDigits);
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    ...(options.compact ? { notation: "compact" as const } : {}),
+    minimumFractionDigits: Math.min(minimumFractionDigits, maximumFractionDigits),
+    maximumFractionDigits,
+  }).format(value);
+}
+
 export function ethLabel(value: number | null | undefined): string {
   return value === null || value === undefined ? "—" : formatEth(value) + " ETH";
 }

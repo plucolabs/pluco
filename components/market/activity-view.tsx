@@ -82,7 +82,7 @@ export function ActivityView() {
 
   return (
     <div>
-      {page ? <p className="mb-4 flex items-start gap-1.5 text-[11px] leading-5 text-faint"><ShieldCheck size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>Marketplace deployment checked against its contract address · showing blocks {page.fromBlock.toLocaleString()}–{page.toBlock.toLocaleString()} (each read covers the {ACTIVITY_WINDOW_LABEL}; use “Load older events” for earlier windows back to deployment block {page.deploymentBlock.toLocaleString()}) · {events.length.toLocaleString()} events loaded, newest first by block and log index. Events outside the loaded range are not shown.</span></p> : null}
+      {page ? <p className="mb-4 flex items-start gap-1.5 text-[11px] leading-5 text-faint"><ShieldCheck size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>Marketplace deployment checked against its contract address · showing blocks {page.fromBlock.toLocaleString("en-US")}–{page.toBlock.toLocaleString("en-US")} (each read covers the {ACTIVITY_WINDOW_LABEL}; use “Load older events” for earlier windows back to deployment block {page.deploymentBlock.toLocaleString("en-US")}) · {events.length.toLocaleString("en-US")} events loaded, newest first by block and log index. Events outside the loaded range are not shown.</span></p> : null}
       {error ? (
         <p role="alert" className="mb-4 flex flex-wrap items-center gap-2.5 border border-line bg-surface px-4 py-3 text-[12.5px] text-body">
           <TriangleAlert size={16} aria-hidden="true" className="shrink-0" />

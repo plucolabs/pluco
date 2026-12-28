@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, ChevronDown, Layers, Minus, RotateCcw, Search, Shapes, ShoppingBag, SlidersHorizontal, Sparkles, Tag, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, Layers, Minus, RotateCcw, Shapes, ShoppingBag, SlidersHorizontal, Sparkles, Tag, X, type LucideIcon } from "lucide-react";
 import { categoryIcon } from "@/components/ui/market-icons";
 import { activeFilterCount, toggle, toggleTrait, TraitFacet } from "@/lib/market/filters";
 import { compact, formatEth } from "@/lib/market/format";

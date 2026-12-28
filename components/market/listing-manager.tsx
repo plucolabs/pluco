@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BrowserProvider, Contract, formatEther, parseEther } from "ethers";
 import { Ban, ExternalLink, Loader2, Pencil, RefreshCw, ShieldOff, Tag } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
@@ -8,10 +8,14 @@ import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { waitForReceipt } from "@/lib/rpc";
 import { invalidateCatalog } from "@/lib/market/use-catalog";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace } from "@/lib/tx-errors";
+import { marketplaceVersionFor, saleBreakdown } from "@/lib/market/sale-math";
+import { getBaseProvider } from "@/lib/rpc";
+import { loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE } from "@/components/creator/batch-c-core";
 
 const ABI = [
   "function updatePrice(uint256 listingId,uint256 price)",
   "function cancel(uint256 listingId)",
+  "function feeBps() view returns(uint96)",
   "function listings(uint256 listingId) view returns(address seller,address collection,uint256 tokenId,uint256 price,bool active)",
 ];
 const NFT_ABI = [
@@ -19,6 +23,8 @@ const NFT_ABI = [
   "function getApproved(uint256 tokenId) view returns(address)",
   "function isApprovedForAll(address owner,address operator) view returns(bool)",
   "function setApprovalForAll(address operator,bool approved)",
+  "function royaltyInfo(uint256 tokenId,uint256 salePrice) view returns(address receiver,uint256 amount)",
+  "function supportsInterface(bytes4 interfaceId) view returns(bool)",
 ];
 const ZERO = "0x0000000000000000000000000000000000000000";
 
@@ -37,6 +43,65 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
   const [revoked, setRevoked] = useState(false);
   const inFlight = useRef(false);
   const [unknownOutcome, setUnknownOutcome] = useState<string | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [freshPriceWei, setFreshPriceWei] = useState<string | null>(null);
+  const [breakdown, setBreakdown] = useState<{ key: string; feeWei: bigint; royaltyWei: bigint; netWei: bigint | null; wouldRevert: boolean } | null>(null);
+  const lockScope = "listing:" + marketplaceAddress.toLowerCase() + ":" + listingId;
+
+  useEffect(() => {
+    const locks = loadUnknownLocks(lockScope);
+    if (!locks.length) return;
+    const lock = locks[locks.length - 1];
+    queueMicrotask(() => setUnknownOutcome(lock.hash));
+    void getBaseProvider().getTransactionReceipt(lock.hash).then((receipt) => {
+      if (!receipt) return;
+      clearUnknownLock(lockScope);
+      setUnknownOutcome(null);
+      setNotice(receipt.status === 1
+        ? "Your earlier " + lock.action + " transaction confirmed on Base, so listing actions are unlocked. Refresh to see the current listing state."
+        : "Your earlier " + lock.action + " transaction reverted, so listing actions are unlocked.");
+    }).catch(() => { /* keep locked */ });
+  }, [lockScope]);
+
+  // Fresh listing price + fee/royalty/net preview for the entered price.
+  useEffect(() => {
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const read = getBaseProvider();
+          const market = new Contract(marketplaceAddress, ABI, read);
+          const row = await market.listings(listingId);
+          if (!live) return;
+          setFreshPriceWei(BigInt(row[3]).toString());
+          let nextPrice: bigint | null = null;
+          try { nextPrice = parseEther(price.trim()); } catch { nextPrice = null; }
+          if (nextPrice === null || nextPrice <= BigInt(0)) { setBreakdown(null); return; }
+          const collection = String(row[1]); const tokenId = BigInt(row[2]);
+          const nft = new Contract(collection, NFT_ABI, read);
+          const [feeBps, supportsRoyalty] = await Promise.all([
+            market.feeBps().then((v: bigint) => BigInt(v)).catch(() => null),
+            nft.supportsInterface("0x2a55205a").then(Boolean).catch(() => null),
+          ]);
+          if (!live || feeBps === null || supportsRoyalty === null) { setBreakdown(null); return; }
+          let royaltyWei = BigInt(0);
+          if (supportsRoyalty) {
+            const royalty = await nft.royaltyInfo(tokenId, nextPrice).catch(() => null);
+            if (!royalty) { setBreakdown(null); return; }
+            royaltyWei = String(royalty[0]).toLowerCase() === ZERO ? BigInt(0) : BigInt(royalty[1]);
+          }
+          // Reprice preview follows this listing's own marketplace version.
+          const config = await loadChainConfig().catch(() => null);
+          const math = saleBreakdown(
+            marketplaceVersionFor(marketplaceAddress, config ?? {}),
+            nextPrice, feeBps, royaltyWei
+          );
+          if (live) setBreakdown({ key: nextPrice.toString(), feeWei: math.feeWei, royaltyWei: math.royaltyWei, netWei: math.sellerWei, wouldRevert: math.wouldRevert });
+        } catch { if (live) setBreakdown(null); }
+      })();
+    }, 400);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [price, listingId, marketplaceAddress]);
 
   if (!account || account.toLowerCase() !== seller.toLowerCase()) return null;
 
@@ -82,12 +147,16 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
           throw new Error("Enter a valid ETH price.");
         }
         if (nextPrice <= BigInt(0)) throw new Error("Enter a price greater than zero.");
+        if (breakdown?.key === nextPrice.toString() && breakdown.wouldRevert) {
+          throw new Error("At this price a sale would revert: the creator royalty exceeds the price minus the marketplace fee. Raise the price or lower the royalty — nothing was sent.");
+        }
       }
       const { signer: walletSigner, assertNow } = await signer();
       const market = new Contract(marketplaceAddress, ABI, walletSigner);
       const fresh = await market.listings(listingId);
       if (!Boolean(fresh[4])) throw new Error("This listing is no longer active on Base, so it cannot be updated or cancelled again. Refresh the page.");
       if (String(fresh[0]).toLowerCase() !== seller.toLowerCase()) throw new Error("This listing's seller changed since the page loaded. Refresh before acting.");
+      setFreshPriceWei(BigInt(fresh[3]).toString());
       if (action === "price") {
         await market.updatePrice.staticCall(listingId, nextPrice);
         await assertNow();
@@ -115,7 +184,11 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
       }
     } catch (error) {
       const classified = classifyTxError(error, "Listing update failed. Check BaseScan before retrying.");
-      if (classified.kind === "receipt-timeout") setUnknownOutcome(classified.txHash ?? sentHash);
+      if (classified.kind === "receipt-timeout") {
+        const hash = classified.txHash ?? sentHash;
+        setUnknownOutcome(hash);
+        if (hash) storeUnknownLock({ hash, action, scope: lockScope, createdAt: Date.now() });
+      }
       setNotice(classified.message);
     } finally {
       inFlight.current = false;
@@ -190,7 +263,11 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
       setNotice("Marketplace approval revoked (per-token and approval-for-all checked). The marketplace can no longer transfer this token; relisting will ask for a fresh approval.");
     } catch (error) {
       const classified = classifyTxError(error, "Approval revoke failed. Check BaseScan before retrying.");
-      if (classified.kind === "receipt-timeout") setUnknownOutcome(classified.txHash ?? sentHash);
+      if (classified.kind === "receipt-timeout") {
+        const hash = classified.txHash ?? sentHash;
+        setUnknownOutcome(hash);
+        if (hash) storeUnknownLock({ hash, action: "revoke", scope: lockScope, createdAt: Date.now() });
+      }
       setNotice(classified.message);
     } finally {
       inFlight.current = false;
@@ -208,15 +285,52 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
             <input id="pluco-listing-price" inputMode="decimal" value={price} disabled={busy !== "" || unknownOutcome !== null}
               onChange={(event) => setPrice(event.target.value)}
               className="min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper outline-none focus:border-paper/40 disabled:opacity-50" />
-            <button type="button" onClick={() => void submit("price")} disabled={busy !== "" || unknownOutcome !== null} className="btn-secondary disabled:opacity-50">
+            <button type="button" onClick={() => void submit("price")} disabled={busy !== "" || unknownOutcome !== null || Boolean(breakdown?.wouldRevert)} className="btn-secondary disabled:opacity-50">
               {busy === "price" ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Pencil size={14} aria-hidden="true" />} Update
             </button>
           </div>
-          <button type="button" onClick={() => void submit("cancel")} disabled={busy !== "" || unknownOutcome !== null}
-            className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-mute transition hover:text-paper disabled:opacity-50">
-            {busy === "cancel" ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Ban size={14} aria-hidden="true" />} Cancel listing
-          </button>
-          <p className="num mt-2 break-all text-[11px] leading-5 text-faint">Current listing price: exactly {formatEther(BigInt(priceWei))} ETH.</p>
+          {breakdown ? (
+            <dl className="num mt-3 space-y-1 border border-line bg-ink/40 p-3 text-[11px] leading-5">
+              <div className="flex justify-between gap-3"><dt className="text-faint">Marketplace fee at new price</dt><dd className="text-paper">−{formatEther(breakdown.feeWei)} ETH</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-faint">Creator royalty (credited to receiver, withdrawable)</dt><dd className="text-paper">−{formatEther(breakdown.royaltyWei)} ETH</dd></div>
+              <div className="flex justify-between gap-3 border-t border-line pt-1"><dt className="text-paper">You receive if sold (credited, withdrawable)</dt><dd className="font-semibold text-paper">{breakdown.wouldRevert ? "— sale would revert at this price" : breakdown.netWei === null ? "— unknown" : formatEther(breakdown.netWei) + " ETH"}</dd></div>
+            </dl>
+          ) : (
+            <p className="mt-3 text-[11px] leading-5 text-faint">Fee/royalty/net preview unavailable for this price (read failed or invalid price) — it is re-checked before signing.</p>
+          )}
+          <p className="mt-2 text-[11px] leading-5 text-faint">{PROCEEDS_CREDIT_NOTE}</p>
+          {confirmCancel ? (
+            <div role="alert" className="mt-3 border border-line bg-ink/40 p-3 text-[11.5px] leading-5 text-body">
+              <p>Cancel this listing at {formatEther(BigInt(freshPriceWei ?? priceWei))} ETH? The token stays in your wallet; the marketplace approval remains until you revoke it.</p>
+              <div className="mt-2 flex gap-2">
+                <button type="button" onClick={() => { setConfirmCancel(false); void submit("cancel"); }} disabled={busy !== "" || unknownOutcome !== null}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50">
+                  {busy === "cancel" ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Ban size={14} aria-hidden="true" />} Confirm cancel listing
+                </button>
+                <button type="button" onClick={() => setConfirmCancel(false)} disabled={busy !== ""}
+                  className="inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-mute disabled:opacity-50">Keep listing</button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" onClick={() => setConfirmCancel(true)} disabled={busy !== "" || unknownOutcome !== null}
+              className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-[11.5px] text-mute transition hover:text-paper disabled:opacity-50">
+              <Ban size={14} aria-hidden="true" /> Cancel listing
+            </button>
+          )}
+          {!revoked ? (
+            <div className="mt-2">
+              <button type="button" onClick={() => void revokeApproval()} disabled={busy !== "" || unknownOutcome !== null}
+                className="inline-flex min-h-11 items-center gap-1.5 text-[11.5px] text-mute transition hover:text-paper disabled:opacity-50">
+                {busy === "revoke" ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <ShieldOff size={14} aria-hidden="true" />}
+                {busy === "revoke" ? "Revoking…" : "Revoke marketplace approval"}
+              </button>
+              <p className="text-[11px] leading-5 text-faint">Reachable any time, not only after cancelling. Revoking while this listing is active makes it unbuyable until you approve again.</p>
+            </div>
+          ) : null}
+          <p className="num mt-2 break-all text-[11px] leading-5 text-faint">
+            Current listing price: exactly {formatEther(BigInt(freshPriceWei ?? priceWei))} ETH
+            {freshPriceWei !== null && freshPriceWei !== priceWei ? " (refreshed from Base — it changed since this page loaded)" : " (refreshed from Base)"}.
+          </p>
           <p className="mt-2 text-[11px] leading-5 text-faint">
             Cancelling removes the listing but not the marketplace approval for this token — that approval
             persists until the token moves or you revoke it. You will be offered a revoke right after cancelling.
@@ -242,7 +356,7 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
         <p role="alert" className="mt-3 break-all text-[11px] leading-5 text-gold">
           Transaction submitted, outcome unknown — check BaseScan before retrying. Listing actions stay locked until you confirm you checked.
           {unknownOutcome ? <a href={"https://basescan.org/tx/" + unknownOutcome} target="_blank" rel="noreferrer" className="ml-1 underline">View transaction</a> : null}
-          <button type="button" onClick={() => setUnknownOutcome(null)} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button>
+          <button type="button" onClick={() => { clearUnknownLock(lockScope); setUnknownOutcome(null); }} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button>
         </p>
       ) : null}
       {notice ? <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">{notice}{txHash ? <a className="ml-1 inline-flex items-center gap-1 underline text-paper" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}</p> : null}

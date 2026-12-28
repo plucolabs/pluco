@@ -10,9 +10,15 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isTokenId, loadChainConfig, short } from "@/lib/chain-config";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
-import { v1SaleBreakdown } from "@/lib/market/sale-math";
+import { marketplaceVersionFor, saleBreakdown, type MarketplaceVersion } from "@/lib/market/sale-math";
+import { GatewayImg } from "@/components/ui/gateway-img";
 import { invalidateCatalog } from "@/lib/market/use-catalog";
 import { assertBaseAndAccount, classifyTxError } from "@/lib/tx-errors";
+import { priceOutlier, loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE } from "@/components/creator/batch-c-core";
+import { useEthUsd, formatUsd } from "@/lib/eth-price";
+import { useCatalog } from "@/lib/market/use-catalog";
+import { readOwnedItems } from "@/lib/market/owned";
+import { fetchMetadataJson, parseTokenMetadata } from "@/lib/market/uri";
 
 const ERC721 = [
   "function ownerOf(uint256 tokenId) view returns(address)",
@@ -22,6 +28,7 @@ const ERC721 = [
   "function supportsInterface(bytes4 interfaceId) view returns(bool)",
   "function royaltyInfo(uint256 tokenId,uint256 salePrice) view returns(address receiver,uint256 amount)",
   "function name() view returns(string)",
+  "function tokenURI(uint256 tokenId) view returns(string)",
 ];
 const MARKET = [
   "function list(address collection,uint256 tokenId,uint256 price) returns(uint256)",
@@ -58,6 +65,13 @@ type Preview = {
   /** Duplicate-listing check could not be read: listing must block. */
   duplicateUnknown: boolean;
   supportsRoyalty: boolean | null;
+  legacyListingId: string | null;
+  legacyPriceWei: bigint | null;
+  legacyDuplicateUnknown: boolean;
+  tokenName: string;
+  tokenImage: string | null;
+  /** Sale math of the marketplace a new listing would settle on. */
+  marketplaceVersion: MarketplaceVersion;
 };
 
 export default function SellPage() {
@@ -73,6 +87,12 @@ export default function SellPage() {
   const [previewNonce, setPreviewNonce] = useState(0);
   const inFlight = useRef(false);
   const [unknownOutcome, setUnknownOutcome] = useState<string | null>(null);
+  const [outlierAck, setOutlierAck] = useState("");
+  const [owned, setOwned] = useState<{ collection: string; tokenId: number; name: string; image: string | null; collectionName: string }[] | null>(null);
+  const [ownedBusy, setOwnedBusy] = useState(false);
+  const [ownedNote, setOwnedNote] = useState("");
+  const { rate: ethUsd } = useEthUsd();
+  const { catalog } = useCatalog();
 
   // Prefill from profile "Sell" links: /sell?collection=0x…&tokenId=1
   useEffect(() => {
@@ -83,6 +103,23 @@ export default function SellPage() {
       if (/^0x[0-9a-fA-F]{40}$/.test(requestedCollection)) setCollection(requestedCollection);
       if (isTokenId(requestedToken)) setTokenId(requestedToken);
     });
+  }, []);
+
+  // Persisted unknown-outcome lock: resolve its receipt on load.
+  useEffect(() => {
+    const locks = loadUnknownLocks("sell");
+    if (!locks.length) return;
+    const lock = locks[locks.length - 1];
+    queueMicrotask(() => setUnknownOutcome(lock.hash));
+    void getBaseProvider().getTransactionReceipt(lock.hash).then((receipt) => {
+      if (!receipt) return;
+      clearUnknownLock("sell");
+      setUnknownOutcome(null);
+      setStatus(receipt.status === 1
+        ? "Your earlier " + lock.action + " transaction confirmed on Base, so listing is unlocked. Check the item page before listing again — it may already be listed."
+        : "Your earlier " + lock.action + " transaction reverted, so listing is unlocked and can be retried.");
+      setPreviewNonce((v) => v + 1);
+    }).catch(() => { /* keep locked: unknown is not resolved */ });
   }, []);
 
   const collectionValid = /^0x[0-9a-fA-F]{40}$/.test(collection.trim());
@@ -108,6 +145,7 @@ export default function SellPage() {
           owner: null, registry: "unknown", existingListingId: null, existingSeller: null,
           existingPriceWei: null, feeBps: null, royaltyReceiver: null, royaltyWei: null, approved: null,
           ownerUnknown: false, duplicateUnknown: false, supportsRoyalty: null,
+          legacyListingId: null, legacyPriceWei: null, legacyDuplicateUnknown: false, tokenName: "", tokenImage: null, marketplaceVersion: "v1",
         });
         try {
           const config = await loadChainConfig();
@@ -134,6 +172,29 @@ export default function SellPage() {
               nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
             ]);
           const owner = ownerResult.owner;
+          // Duplicate check on BOTH marketplaces + token name/image preview.
+          let legacyListingId: string | null = null;
+          let legacyPriceWei: bigint | null = null;
+          let legacyDuplicateUnknown = false;
+          if (config.legacyMarketplace && config.legacyMarketplace.toLowerCase() !== config.marketplace.toLowerCase()) {
+            const legacy = new Contract(config.legacyMarketplace, MARKET, read);
+            const legacyActive = await legacy.activeListing(collection.trim(), id)
+              .then((v: bigint) => BigInt(v)).catch(() => null);
+            if (legacyActive === null) legacyDuplicateUnknown = true;
+            else if (legacyActive > BigInt(0)) {
+              const row = await legacy.listings(legacyActive - BigInt(1)).catch(() => null);
+              if (!row) legacyDuplicateUnknown = true;
+              else if (Boolean(row[4])) { legacyListingId = (legacyActive - BigInt(1)).toString(); legacyPriceWei = BigInt(row[3]); }
+            }
+          }
+          let tokenName = "";
+          let tokenImage: string | null = null;
+          try {
+            const uri = String(await nft.tokenURI(id));
+            const meta = parseTokenMetadata(await fetchMetadataJson(uri, { timeoutMs: 5_000 }));
+            tokenName = meta.name ?? "";
+            tokenImage = meta.image;
+          } catch { /* name/image preview is best-effort; owner read above is authoritative */ }
           let existingListingId: string | null = null;
           let existingSeller: string | null = null;
           let existingPriceWei: bigint | null = null;
@@ -169,6 +230,8 @@ export default function SellPage() {
             ownerUnknown: ownerResult.unknown,
             duplicateUnknown,
             supportsRoyalty,
+            legacyListingId, legacyPriceWei, legacyDuplicateUnknown, tokenName, tokenImage,
+            marketplaceVersion: marketplaceVersionFor(config.marketplace, config),
           });
         } catch (error) {
           if (!live) return;
@@ -179,6 +242,7 @@ export default function SellPage() {
             existingListingId: null, existingSeller: null, existingPriceWei: null,
             feeBps: null, royaltyReceiver: null, royaltyWei: null, approved: null,
             ownerUnknown: false, duplicateUnknown: false, supportsRoyalty: null,
+            legacyListingId: null, legacyPriceWei: null, legacyDuplicateUnknown: false, tokenName: "", tokenImage: null, marketplaceVersion: "v1",
           });
         }
       })();
@@ -191,16 +255,16 @@ export default function SellPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewKey, collectionValid, tokenValid]);
 
-  // Deployed V1 caps royalty at the gross price, then
-  // seller = price - royalty - fee underflows (buy reverts) when
-  // royalty > price - fee. Preview and block exactly that case.
+  // Version-aware preview: V1 caps royalty at gross then underflows
+  // (buy reverts) past price - fee; unified caps royalty at price - fee
+  // and settles. Preview and block exactly the reverting case.
   const royaltyRawWei = currentPreview?.supportsRoyalty === false
     ? BigInt(0)
     : currentPreview?.royaltyReceiver?.toLowerCase() === ZERO
       ? BigInt(0)
       : currentPreview?.royaltyWei ?? null;
   const saleMath = priceWei !== null && currentPreview?.feeBps != null && royaltyRawWei !== null
-    ? v1SaleBreakdown(priceWei, currentPreview.feeBps, royaltyRawWei)
+    ? saleBreakdown(currentPreview.marketplaceVersion, priceWei, currentPreview.feeBps, royaltyRawWei)
     : null;
   const feeWei = saleMath?.feeWei ?? (priceWei !== null && currentPreview?.feeBps != null
     ? (priceWei * currentPreview.feeBps) / BigInt(10_000)
@@ -208,6 +272,12 @@ export default function SellPage() {
   const royaltyWei = saleMath?.royaltyWei ?? royaltyRawWei;
   const netWei = saleMath ? saleMath.sellerWei : null;
   const royaltyBlocksSale = saleMath?.wouldRevert ?? false;
+  const floorEth = collectionValid
+    ? catalog?.collections.find((c) => c.key === collection.trim().toLowerCase())?.floorEth ?? null
+    : null;
+  const floorWei = floorEth !== null && floorEth > 0 ? parseEther(String(floorEth)) : null;
+  const outlier = priceOutlier(priceWei, floorWei);
+  const outlierKey = (priceWei?.toString() ?? "") + ":" + (floorWei?.toString() ?? "");
   const blockedReason = !currentPreview || currentPreview.state !== "ready"
     ? "Wait for the onchain preview to finish reading this token from Base before listing."
     : currentPreview.isErc721 === null
@@ -228,10 +298,16 @@ export default function SellPage() {
         ? "The token owner could not be read from Base right now — that is unknown, not proof the token does not exist. Retry in a moment before listing."
         : currentPreview.owner === null
         ? "That token could not be found on this contract (ownerOf reverted). Check the collection address and token ID."
-        : currentPreview.duplicateUnknown
-          ? "Whether this token already has an active listing could not be read from Base, so listing is blocked until that check succeeds. Retry in a moment."
+        : currentPreview.duplicateUnknown || currentPreview.legacyDuplicateUnknown
+          ? "Whether this token already has an active listing (current or legacy marketplace) could not be read from Base, so listing is blocked until that check succeeds. Retry in a moment."
+          : currentPreview.legacyListingId !== null
+            ? "This token already has an active listing on the legacy PLUCO marketplace" +
+              (currentPreview.legacyPriceWei !== null ? " at " + formatEther(currentPreview.legacyPriceWei) + " ETH" : "") +
+              ". Cancel it from the item page before listing again — listing on both marketplaces could sell the same token twice."
+            : outlier && outlierAck !== outlierKey
+              ? "This price is an outlier versus the collection floor (" + (outlier === "high" ? "more than 10× the floor" : "less than a tenth of the floor") + "). Tick the outlier confirmation below if it is really intended — nothing was sent."
           : royaltyBlocksSale
-            ? "This listing could never settle: the creator royalty at this price exceeds the price minus the marketplace fee, so a purchase on the deployed marketplace would revert. Raise the price or lower the collection royalty first."
+            ? "This listing could never settle: the creator royalty and marketplace fee at this price leave the seller share negative, so a purchase on the deployed marketplace would revert. Raise the price or lower the collection royalty first."
         : account && currentPreview.owner.toLowerCase() !== account.toLowerCase()
           ? "This wallet does not own that token (owner is " + short(currentPreview.owner) + ")."
           : currentPreview.registry === "unregistered"
@@ -299,7 +375,17 @@ export default function SellPage() {
         if (!row) throw new Error("The existing listing for this token could not be read from Base, so listing is blocked until that check succeeds.");
         if (Boolean(row[4])) throw new Error("This token already has an active listing. Update or cancel it from the item page instead of listing twice.");
       }
-      // V1 royalty check at signing time (ERC-2981 only when supported).
+      if (config.legacyMarketplace && config.legacyMarketplace.toLowerCase() !== config.marketplace.toLowerCase()) {
+        const legacy = new Contract(config.legacyMarketplace, MARKET, signer);
+        const legacyExisting = await legacy.activeListing(collection.trim(), id).catch(() => null);
+        if (legacyExisting === null) throw new Error("Whether this token is listed on the legacy marketplace could not be read (unknown), so listing is blocked. Retry in a moment.");
+        if (BigInt(legacyExisting) > BigInt(0)) {
+          const row = await legacy.listings(BigInt(legacyExisting) - BigInt(1)).catch(() => null);
+          if (!row) throw new Error("The legacy listing for this token could not be read (unknown), so listing is blocked.");
+          if (Boolean(row[4])) throw new Error("This token already has an active legacy-marketplace listing. Cancel it from the item page before listing again.");
+        }
+      }
+      // Version-aware royalty check at signing time (ERC-2981 only when supported).
       const [feeNow, supportsRoyaltyNow] = await Promise.all([
         market.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
         nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
@@ -310,9 +396,9 @@ export default function SellPage() {
         const royaltyNow = await nft.royaltyInfo(id, priceWei).catch(() => null);
         if (!royaltyNow) throw new Error("The creator royalty could not be re-read from Base (unknown). Listing blocked — retry in a moment.");
         if (String(royaltyNow[0]).toLowerCase() !== ZERO) {
-          const math = v1SaleBreakdown(priceWei, feeNow, BigInt(royaltyNow[1]));
+          const math = saleBreakdown(marketplaceVersionFor(config.marketplace, config), priceWei, feeNow, BigInt(royaltyNow[1]));
           if (math.wouldRevert) {
-            throw new Error("This listing could never settle: the creator royalty at this price exceeds the price minus the marketplace fee, so a purchase would revert. Raise the price or lower the royalty first.");
+            throw new Error("This listing could never settle: the creator royalty and marketplace fee at this price leave the seller share negative, so a purchase would revert. Raise the price or lower the royalty first.");
           }
         }
       }
@@ -362,10 +448,14 @@ export default function SellPage() {
       invalidateCatalog();
       setPreviewNonce((value) => value + 1);
       setListedItem({ collection: collection.trim(), tokenId: tokenId.trim(), listingId });
-      setStatus("Listing confirmed on Base" + (listingId ? " (listing #" + listingId + ")" : "") + ".");
+      setStatus("Listing confirmed on Base" + (listingId ? " (listing #" + listingId + ")" : "") + ". " + PROCEEDS_CREDIT_NOTE);
     } catch (err) {
       const classified = classifyTxError(err, "Listing failed. Check BaseScan before retrying.");
-      if (classified.kind === "receipt-timeout") setUnknownOutcome(classified.txHash ?? sentHash);
+      if (classified.kind === "receipt-timeout") {
+        const hash = classified.txHash ?? sentHash;
+        setUnknownOutcome(hash);
+        if (hash) storeUnknownLock({ hash, action: "listing", scope: "sell", createdAt: Date.now() });
+      }
       const base = classified.message;
       // Refresh the approval preview so it reflects whatever did confirm,
       // and remind that a confirmed approval persists without a listing.
@@ -403,6 +493,48 @@ export default function SellPage() {
           ) : (
             <p className="mb-6 break-all font-mono text-[12px] text-mute">Listing from {account}</p>
           )}
+          {account ? (
+            <div className="mb-6">
+              <button type="button" disabled={ownedBusy} onClick={() => void (async () => {
+                  setOwnedBusy(true); setOwnedNote("");
+                  try {
+                    const result = await readOwnedItems(account);
+                    setOwned(result.items.map((i) => ({
+                      collection: i.collectionKey, tokenId: i.tokenId, name: i.name,
+                      image: i.image, collectionName: i.collectionName,
+                    })));
+                    setOwnedNote(result.error
+                      ? "Owned pieces could not be read (" + result.error + ") — enter the collection and token ID manually below."
+                      : result.items.length === 0
+                        ? "No owned pieces found in PLUCO-registered collections for this wallet. Enter details manually below if yours is elsewhere."
+                        : result.partial ? "Showing owned pieces found; the scan was partial, so some may be missing." : "");
+                  } catch { setOwnedNote("Owned pieces could not be read — enter the collection and token ID manually below."); }
+                  finally { setOwnedBusy(false); }
+                })()}
+                className="btn-secondary disabled:opacity-50">
+                {ownedBusy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Tag size={14} aria-hidden="true" />}
+                {ownedBusy ? "Reading your pieces…" : "Pick a piece you own"}
+              </button>
+              {ownedNote ? <p className="mt-2 text-[11px] leading-5 text-faint">{ownedNote}</p> : null}
+              {owned && owned.length ? (
+                <div className="mt-3 grid max-h-64 gap-2 overflow-y-auto">
+                  {owned.map((item) => (
+                    <button key={item.collection + ":" + item.tokenId} type="button"
+                      onClick={() => { setCollection(item.collection); setTokenId(String(item.tokenId)); }}
+                      className="focus-ring flex min-h-11 items-center gap-3 border border-line px-3 py-2 text-left text-[12px] text-paper hover:border-paper/40">
+                      {item.image ? (
+                        <GatewayImg src={item.image} alt="" width={36} height={36} className="size-9 shrink-0 rounded object-cover" />
+                      ) : <span className="grid size-9 shrink-0 place-items-center border border-line text-faint">#</span>}
+                      <span className="min-w-0">
+                        <span className="block truncate">{item.name || item.collectionName + " #" + item.tokenId}</span>
+                        <span className="block truncate text-[11px] text-faint">{item.collectionName} · #{item.tokenId} · {short(item.collection)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <form onSubmit={(event) => { event.preventDefault(); void list(); }}>
             <fieldset disabled={busy} className="min-w-0">
               <label htmlFor="sell-collection" className="block text-xs text-mute">Collection contract address</label>
@@ -445,12 +577,18 @@ export default function SellPage() {
                   <p role="alert" className="text-gold">Could not verify this token: {currentPreview.error}</p>
                 ) : (
                   <>
-                    <p className="text-body">
+                    <div className="flex items-center gap-3">
+                      {currentPreview.tokenImage ? (
+                        <GatewayImg src={currentPreview.tokenImage} alt="" width={56} height={56} className="size-14 shrink-0 rounded-lg object-cover" />
+                      ) : null}
+                      <p className="text-body">
+                      {currentPreview.tokenName ? currentPreview.tokenName + " · " : ""}
                       {currentPreview.collectionName || short(collection.trim())} #{tokenId.trim()}
                       {" · "}{currentPreview.isErc721 === true ? "ERC-721 verified" : currentPreview.isErc721 === false ? "not ERC-721" : "ERC-721 status unknown"}
                       {" · "}owner {currentPreview.owner ? short(currentPreview.owner) : "unknown"}
                       {" · "}registry {currentPreview.registry}
-                    </p>
+                      </p>
+                    </div>
                     {blockedReason ? (
                       <p role="alert" className="mt-2 flex items-start gap-1.5 text-gold">
                         <TriangleAlert size={13} aria-hidden="true" className="mt-1 shrink-0" />{blockedReason}
@@ -461,7 +599,12 @@ export default function SellPage() {
                     ) : null}
                     {priceWei !== null && priceWei > BigInt(0) ? (
                       <dl className="mt-3 space-y-1 border-t border-line pt-3">
-                        <div className="flex justify-between gap-3"><dt className="text-faint">Listing price</dt><dd className="num text-paper">{formatEther(priceWei)} ETH</dd></div>
+                        <div className="flex justify-between gap-3"><dt className="text-faint">Listing price</dt><dd className="num text-paper">{formatEther(priceWei)} ETH{formatUsd(Number(formatEther(priceWei)), ethUsd) ? " · ≈ " + formatUsd(Number(formatEther(priceWei)), ethUsd) : ""}</dd></div>
+                        {floorEth !== null ? (
+                          <div className="flex justify-between gap-3"><dt className="text-faint">Collection floor (catalog)</dt><dd className="num text-paper">{floorEth} ETH{formatUsd(floorEth, ethUsd) ? " · ≈ " + formatUsd(floorEth, ethUsd) : ""} · your price is {(Number(formatEther(priceWei)) / floorEth).toFixed(2)}× floor</dd></div>
+                        ) : (
+                          <div className="flex justify-between gap-3"><dt className="text-faint">Collection floor</dt><dd className="num text-faint">unknown — no catalog floor</dd></div>
+                        )}
                         <div className="flex justify-between gap-3">
                           <dt className="text-faint">Marketplace fee{currentPreview.feeBps !== null ? " (" + Number(currentPreview.feeBps) / 100 + "%)" : ""}</dt>
                           <dd className="num text-paper">{feeWei === null ? "— unknown" : "−" + formatEther(feeWei) + " ETH"}</dd>
@@ -478,6 +621,15 @@ export default function SellPage() {
                     ) : (
                       <p className="mt-2 text-faint">Enter a price to preview the marketplace fee, royalty and your net proceeds.</p>
                     )}
+                    {outlier ? (
+                      <label className="mt-3 flex items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                        <input type="checkbox" disabled={busy} className="mt-1"
+                          checked={outlierAck === outlierKey}
+                          onChange={(e) => setOutlierAck(e.target.checked ? outlierKey : "")} />
+                        <span>This price is {outlier === "high" ? "more than 10×" : "less than a tenth of"} the collection floor ({floorEth} ETH). I confirm this exact price is intended{outlier === "low" ? " — a too-low price can sell instantly below value" : ""}.</span>
+                      </label>
+                    ) : null}
+                    <p className="mt-3 text-[11px] leading-5 text-faint">{PROCEEDS_CREDIT_NOTE}</p>
                     <p className="mt-3 text-[11px] leading-5 text-faint">
                       {currentPreview.approved
                         ? "The marketplace is already approved for this token, so only the listing transaction is needed."
@@ -499,7 +651,7 @@ export default function SellPage() {
               <p role="alert" className="mt-2 break-all text-xs leading-5 text-gold">
                 Transaction submitted, outcome unknown — check BaseScan before retrying. Listing stays locked until you confirm you checked.
                 {unknownOutcome ? <a href={"https://basescan.org/tx/" + unknownOutcome} target="_blank" rel="noreferrer" className="ml-1 underline">View transaction</a> : null}
-                <button type="button" onClick={() => setUnknownOutcome(null)} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button>
+                <button type="button" onClick={() => { clearUnknownLock("sell"); setUnknownOutcome(null); }} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button>
               </p>
             ) : null}
           </form>
