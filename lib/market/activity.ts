@@ -33,10 +33,41 @@ export type MarketActivityPage = {
 };
 
 export async function readMarketActivity(toBlock?: number): Promise<MarketActivityPage> {
-  return withTimeout(readMarketActivityInner(toBlock), 25_000, "Reading marketplace activity timed out. Retry in a moment.");
+  return withTimeout(readMarketActivityInner(undefined, toBlock), 25_000, "Reading marketplace activity timed out. Retry in a moment.");
 }
 
-async function readMarketActivityInner(toBlock?: number): Promise<MarketActivityPage> {
+/**
+ * Read one explicit block range (indexer-lite backfill). Same decoding and
+ * deployment verification as the recent window; the caller owns chunking
+ * so free-RPC log-range limits are respected adaptively.
+ */
+export async function readMarketActivityRange(fromBlock: number, toBlock: number): Promise<MarketActivityPage> {
+  return withTimeout(readMarketActivityInner(fromBlock, toBlock), 60_000, "Reading marketplace activity range timed out.");
+}
+
+/** Latest block + earliest marketplace deployment block, no log scan. */
+export async function readMarketHead(): Promise<{ latestBlock: number; deploymentBlock: number }> {
+  const config = await loadChainConfig();
+  const deployments = [
+    { address: config.marketplace, tx: config.marketplaceDeploymentTx },
+    { address: config.legacyMarketplace, tx: config.legacyMarketplaceDeploymentTx },
+  ].filter((item): item is { address: string; tx: string } => Boolean(item.address && item.tx));
+  if (!deployments.length) throw new Error("Marketplace deployment details are not configured.");
+  const provider = getBaseProvider();
+  const [latestBlock, receipts] = await Promise.all([
+    provider.getBlockNumber(),
+    Promise.all(deployments.map((d) => provider.getTransactionReceipt(d.tx))),
+  ]);
+  const blocks = receipts.map((r, i) => {
+    if (!r || r.status !== 1 || r.contractAddress?.toLowerCase() !== deployments[i].address.toLowerCase()) {
+      throw new Error("A configured marketplace deployment transaction could not be verified against its contract address.");
+    }
+    return r.blockNumber;
+  });
+  return { latestBlock, deploymentBlock: Math.min(...blocks) };
+}
+
+async function readMarketActivityInner(rangeFrom: number | undefined, toBlock?: number): Promise<MarketActivityPage> {
   const config = await loadChainConfig();
   const deployments = [
     { address: config.marketplace, tx: config.marketplaceDeploymentTx },
@@ -76,7 +107,7 @@ async function readMarketActivityInner(toBlock?: number): Promise<MarketActivity
     if (!receipt || receipt.status !== 1 || receipt.contractAddress?.toLowerCase() !== deployment.address.toLowerCase()) {
       throw new Error("A configured marketplace deployment transaction could not be verified against its contract address.");
     }
-    const fromBlock = Math.max(receipt.blockNumber, end - WINDOW_SIZE + 1);
+    const fromBlock = Math.max(receipt.blockNumber, rangeFrom ?? end - WINDOW_SIZE + 1);
     if (fromBlock > end) {
       return { events: [] as { blockNumber: number; logIndex: number; event: ActivityEvent }[], fromBlock, deploymentBlock: receipt.blockNumber };
     }

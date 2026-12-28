@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, ChevronsUpDown, Hash, Layers, Loader2, Shapes, Trophy, type LucideIcon } from "lucide-react";
 import { CategoryIcon, EmptyState, STAT_ICONS } from "@/components/ui/market-icons";
@@ -10,6 +10,7 @@ import { CollectionSummary } from "@/lib/market/types";
 import { cn } from "@/lib/cn";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
+import { useLifetimeIndex } from "@/lib/market/indexer";
 import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE, listedPercent } from "@/lib/market/collection-stats";
 
 type SortField = "floor" | "volume" | "sales" | "listed" | "items" | "owners" | "name";
@@ -48,6 +49,8 @@ function avatarFor(key: string): string {
 export function RankingsView() {
   const { loading, catalog, error, reload } = useCatalog();
   const activityStats = useActivityStats();
+  const lifetime = useLifetimeIndex();
+  const lifetimeFor = useCallback((key: string) => lifetime.cache.events.length ? lifetime.stats.byCollection.get(key.toLowerCase()) ?? null : null, [lifetime]);
   // Default: recent-window volume, not floor — a high floor alone is not activity.
   const [field, setField] = useState<SortField>("volume");
   const [descending, setDescending] = useState(true);
@@ -55,8 +58,8 @@ export function RankingsView() {
   const rows = useMemo(() => {
     const list = [...(catalog?.collections ?? [])];
     const value = (row: CollectionSummary): number | null => {
-      if (field === "volume") return statsFor(activityStats, row.key)?.volumeEth ?? numeric(row, field);
-      if (field === "sales") return statsFor(activityStats, row.key)?.sales ?? null;
+      if (field === "volume") return lifetimeFor(row.key)?.volumeEth ?? statsFor(activityStats, row.key)?.volumeEth ?? numeric(row, field);
+      if (field === "sales") return lifetimeFor(row.key)?.sales ?? statsFor(activityStats, row.key)?.sales ?? null;
       return numeric(row, field);
     };
     list.sort((a, b) => {
@@ -71,13 +74,13 @@ export function RankingsView() {
       return (diff === 0 ? a.name.localeCompare(b.name) : diff) * (descending ? -1 : 1);
     });
     return list;
-  }, [catalog, field, descending, activityStats]);
+  }, [catalog, field, descending, activityStats, lifetimeFor]);
 
   // Tie-aware ranks: equal sort values share a rank (1, 2, 2, 4).
   const ranks = useMemo(() => {
     const value = (row: CollectionSummary): number | null => {
-      if (field === "volume") return statsFor(activityStats, row.key)?.volumeEth ?? numeric(row, field);
-      if (field === "sales") return statsFor(activityStats, row.key)?.sales ?? null;
+      if (field === "volume") return lifetimeFor(row.key)?.volumeEth ?? statsFor(activityStats, row.key)?.volumeEth ?? numeric(row, field);
+      if (field === "sales") return lifetimeFor(row.key)?.sales ?? statsFor(activityStats, row.key)?.sales ?? null;
       return numeric(row, field);
     };
     return rows.map((row, index) => {
@@ -87,7 +90,7 @@ export function RankingsView() {
       acc.push(rank === -1 ? acc[index - 1] : rank);
       return acc;
     }, []);
-  }, [rows, field, activityStats]);
+  }, [rows, field, activityStats, lifetimeFor]);
 
   if (loading) {
     return <div className="flex items-center gap-3 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Ranking collections…</div>;
@@ -103,8 +106,8 @@ export function RankingsView() {
   const headers: { key: SortField; label: string; numeric?: boolean; icon: LucideIcon; sortable?: boolean }[] = [
     { key: "name", label: "Collection", icon: Layers },
     { key: "floor", label: "Floor", numeric: true, icon: STAT_ICONS.floor },
-    { key: "volume", label: "Volume (window)", numeric: true, icon: STAT_ICONS.volume },
-    { key: "sales", label: "Sales (window)", numeric: true, icon: STAT_ICONS.sales },
+    { key: "volume", label: lifetime.complete ? "Volume (lifetime)" : lifetime.cache.events.length ? "Volume (found so far)" : "Volume (window)", numeric: true, icon: STAT_ICONS.volume },
+    { key: "sales", label: lifetime.complete ? "Sales (lifetime)" : lifetime.cache.events.length ? "Sales (found so far)" : "Sales (window)", numeric: true, icon: STAT_ICONS.sales },
     { key: "listed", label: "Listed", numeric: true, icon: STAT_ICONS.listed },
     { key: "items", label: "Items", numeric: true, icon: STAT_ICONS.items },
     { key: "owners", label: "Owners", numeric: true, icon: STAT_ICONS.owners, sortable: false },
@@ -186,8 +189,8 @@ export function RankingsView() {
                     <span className="inline-flex items-center gap-1.5"><EthIcon size={9} className="text-accent-2" />{formatEth(row.floorEth)}</span>
                   )}
                 </td>
-                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{(() => { const volume = statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? "—" : formatEth(volume); })()}</td>
-                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{statsFor(activityStats, row.key) === null ? "—" : compact(statsFor(activityStats, row.key)!.sales)}</td>
+                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{(() => { const volume = lifetimeFor(row.key)?.volumeEth ?? statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? "—" : formatEth(volume); })()}</td>
+                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{(lifetimeFor(row.key)?.sales ?? statsFor(activityStats, row.key)?.sales) == null ? "—" : compact(lifetimeFor(row.key)?.sales ?? statsFor(activityStats, row.key)!.sales)}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{compact(row.listedCount)}{listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercent(row.listedCount, row.itemCount)!.toFixed(0)}%</span> : null}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.itemCount === null ? "—" : compact(row.itemCount)}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.ownerCount == null ? "—" : compact(row.ownerCount)}</td>

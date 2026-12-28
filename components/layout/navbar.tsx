@@ -13,6 +13,7 @@ import {
   Compass,
   Copy,
   Gift,
+  Heart,
   Info,
   LayoutGrid,
   LogIn,
@@ -29,6 +30,7 @@ import {
 } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { WalletButton } from "../account/wallet-button";
+import { AlertsButton } from "./alerts-button";
 import { WalletAvatar } from "../account/wallet-avatar";
 import { useWallet } from "../account/wallet-provider";
 import { supabaseBrowser } from "@/lib/supabase";
@@ -54,6 +56,7 @@ const accountLinks = [
   { label: "Profile", href: "/profile/view", icon: CircleUser },
   { label: "Creator Studio", href: "/studio", icon: Brush },
   { label: "Portfolio", href: "/app/wallet", icon: Wallet },
+  { label: "Watchlist", href: "/watchlist", icon: Heart },
   { label: "Community", href: "/community", icon: Gift },
   { label: "Account", href: "/connect", icon: Settings },
 ];
@@ -227,6 +230,7 @@ export function Navbar() {
                 >
                   {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
                 </button>
+            <AlertsButton account={address} />
             {address ? (
               <button
                 type="button"

@@ -12,6 +12,7 @@ import { ethLabel, formatEth, shortAddress } from "@/lib/market/format";
 import { traitShare } from "@/lib/market/rarity";
 import { ActivityEvent, MarketItem } from "@/lib/market/types";
 import { readMarketActivity } from "@/lib/market/activity";
+import { priceHistoryFor, useLifetimeIndex } from "@/lib/market/indexer";
 import { OwnershipHistory } from "@/components/market/ownership-history";
 import { ActivityTable } from "@/components/market/activity-table";
 import { PriceSpark } from "@/components/market/price-chart";
@@ -94,6 +95,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         [catalog, item]
       );
   const [events, setEvents] = useState<ActivityEvent[]>([]);
+  const lifetime = useLifetimeIndex();
   const [activityError, setActivityError] = useState("");
   const [activityNonce, setActivityNonce] = useState(0);
   const [activityLoadedKey, setActivityLoadedKey] = useState("");
@@ -302,6 +304,35 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                 </>
               )}
             </div>
+          </div>
+
+          <div className="mt-8">
+            <h2 className="flex items-center gap-2 text-[15px] font-medium"><Activity size={16} aria-hidden="true" className="text-mute" />Price history</h2>
+            <p className="mt-1 text-[11px] leading-5 text-faint">
+              {lifetime.complete
+                ? "Every list, price change and sale for this token since marketplace deployment, read from Base in this browser."
+                : lifetime.cache.scannedTo >= lifetime.cache.scannedFrom
+                  ? `List, price-change and sale events found in blocks ${lifetime.cache.scannedFrom.toLocaleString()}–${lifetime.cache.scannedTo.toLocaleString()} so far; older history fills in over visits (free RPC limits).`
+                  : "Reading price history from Base…"}
+            </p>
+            {(() => {
+              const points = itemId ? priceHistoryFor(lifetime.cache.events, itemId) : [];
+              if (!points.length) return <p className="mt-3 border border-line bg-surface px-4 py-6 text-[12.5px] text-faint">No list or sale events for this token in the history read so far.</p>;
+              return (
+                <div className="mt-3 border border-line bg-surface px-4 py-4">
+                  <PriceSpark points={points} width={320} height={64} />
+                  <ul className="mt-3 divide-y divide-line">
+                    {[...points].reverse().slice(0, 12).map((point, i) => (
+                      <li key={point.t + "-" + i} className="num flex min-h-11 items-center justify-between gap-3 py-1 text-[12.5px] text-body">
+                        <span className="capitalize">{point.kind === "update" ? "Price change" : point.kind}</span>
+                        <span>{point.p} ETH</span>
+                        <span className="text-faint">{new Date(point.t * 1000).toLocaleDateString()}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })()}
           </div>
         </div>
 

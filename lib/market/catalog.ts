@@ -259,6 +259,22 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
         const uri = String(await token.tokenURI(tokenId));
         const meta = uri ? await readMetadata(uri) : { name: null, image: null, traits: [] };
         const registered = (await readCollection(collectionKey)).data;
+        // Cheapest active listing for this token, so item pages and their
+        // JSON-LD offer carry the real price. A failed listings read keeps
+        // price null (unknown), never an invented offer.
+        let listing: { priceEth: number; priceWei: string; listingId: number; marketplace: string; seller: string } | null = null;
+        try {
+          const { data } = await readListings(220);
+          for (const row of data) {
+            if (row.collection.toLowerCase() !== collectionKey || row.tokenId !== tokenId) continue;
+            const priceEth = Number(row.priceEth);
+            if (!listing || priceEth < listing.priceEth) {
+              listing = { priceEth, priceWei: row.priceWei, listingId: row.listingId, marketplace: row.marketplace, seller: row.seller };
+            }
+          }
+        } catch {
+          listing = null;
+        }
         const baseName = registered?.name || collectionKey.slice(0, 10) + "…";
         return {
           id: collectionKey + ":" + tokenId,
@@ -268,11 +284,11 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
           tokenId,
           name: meta.name ?? baseName + " #" + tokenId,
           image: meta.image,
-          priceEth: null,
-          priceWei: null,
-          listingId: null,
-          listingMarketplace: null,
-          seller: null,
+          priceEth: listing?.priceEth ?? null,
+          priceWei: listing?.priceWei ?? null,
+          listingId: listing?.listingId ?? null,
+          listingMarketplace: listing?.marketplace ?? null,
+          seller: listing?.seller ?? null,
           traits: meta.traits,
           rarityRank: null,
           source: "chain",

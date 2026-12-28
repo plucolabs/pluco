@@ -20,6 +20,7 @@ export default function robots(): MetadataRoute.Robots {
         "/mint/",
         "/sell/",
         "/claims/",
+        "/watchlist/",
       ],
     },
     sitemap: "https://pluco.vectolith.workers.dev/sitemap.xml",

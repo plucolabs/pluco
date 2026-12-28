@@ -10,6 +10,7 @@ import {
   type ProtocolEarnings,
 } from "@/lib/market/collection-stats";
 import { formatEth } from "@/lib/market/format";
+import { useLifetimeIndex } from "@/lib/market/indexer";
 
 type EarningsState =
   | { status: "loading" }
@@ -26,6 +27,7 @@ type EarningsState =
  */
 export function ProtocolEarningsSection() {
   const [state, setState] = useState<EarningsState>({ status: "loading" });
+  const lifetime = useLifetimeIndex();
 
   useEffect(() => {
     let live = true;
@@ -104,6 +106,36 @@ export function ProtocolEarningsSection() {
                 ? `Covering the ${ACTIVITY_WINDOW_LABEL} (blocks ${ready.fromBlock.toLocaleString()}–${ready.toBlock.toLocaleString()}). ${PROTOCOL_EARNINGS_NOTE}`
                 : null}
       </p>
+
+      <div className="mt-10 border-t border-line pt-8">
+        <p className="eyebrow">{lifetime.complete ? "Lifetime totals" : "Lifetime totals (building)"}</p>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { value: lifetime.cache.events.length ? lifetime.stats.sales.toLocaleString() : "—", label: lifetime.complete ? "Lifetime sales" : "Sales found so far", icon: ShoppingBag },
+            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.volumeEth) + " ETH" : "—", label: lifetime.complete ? "Lifetime volume" : "Volume found so far", icon: TrendingUp },
+            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.feesEth) + " ETH" : "—", label: "Marketplace fees credited", icon: Percent },
+            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.royaltiesEth) + " ETH" : "—", label: "Royalties credited to creators", icon: Coins },
+          ].map((item) => (
+            <div key={item.label} className="lift card px-6 py-6 text-left sm:text-center">
+              <p className="num text-[28px] font-semibold leading-none tracking-[-0.04em] sm:text-[34px]">{item.value}</p>
+              <p className="mt-3 flex items-center gap-1.5 text-[11px] uppercase leading-5 tracking-[.18em] text-mute sm:justify-center">
+                <item.icon size={14} aria-hidden="true" className="shrink-0" />
+                {item.label}
+              </p>
+            </div>
+          ))}
+        </div>
+        <p className="mt-4 max-w-[720px] text-[12px] leading-6 text-faint" role="status">
+          {lifetime.complete
+            ? `Complete: every marketplace sale event from deployment block ${lifetime.cache.deploymentBlock?.toLocaleString()} to block ${lifetime.cache.scannedTo.toLocaleString()} has been read in this browser.`
+            : lifetime.cache.scannedTo >= lifetime.cache.scannedFrom
+              ? `Partial coverage: blocks ${lifetime.cache.scannedFrom.toLocaleString()}–${lifetime.cache.scannedTo.toLocaleString()} read${lifetime.coverage !== null ? ` (${lifetime.coverage.toFixed(1)}% of the way back to deployment)` : ""}. Free RPC log limits mean the rest fills in over visits; figures above are found-so-far, not lifetime totals.${lifetime.scanning ? " Scanning now…" : ""}`
+              : lifetime.error
+                ? lifetime.error
+                : "Reading sale history from Base in chunks; recent-window figures above paint first."}
+          {lifetime.error && lifetime.cache.scannedTo >= lifetime.cache.scannedFrom ? " " + lifetime.error : ""}
+        </p>
+      </div>
     </div>
   );
 }

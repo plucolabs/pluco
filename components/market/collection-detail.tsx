@@ -61,6 +61,7 @@ import {
   type OwnersResult,
 } from "@/lib/market/collection-chain";
 import { readMarketActivity } from "@/lib/market/activity";
+import { useLifetimeIndex } from "@/lib/market/indexer";
 import { loadOffers } from "@/lib/market/offers";
 import type { ActivityEvent, MarketItem, Offer } from "@/lib/market/types";
 import { ItemGrid } from "@/components/market/item-card";
@@ -267,6 +268,8 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
     () => (events ? activityStatsByCollection(events).get(key) ?? null : null),
     [events, key]
   );
+  const lifetime = useLifetimeIndex();
+  const lifetimeStats = lifetime.stats.byCollection.get(key.toLowerCase()) ?? null;
 
   const facets = useMemo(() => traitFacetsFor(items), [items]);
   const visibleItems = useMemo(() => {
@@ -495,6 +498,13 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
             hint={saleStats ? compact(saleStats.sales) + " sales in window" : "indexed window"}
           >
             {saleStats === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(saleStats.volumeEth)} ETH</>}
+          </Stat>
+          <Stat
+            label={lifetime.complete ? "Lifetime volume" : "Volume found so far"}
+            icon={STAT_ICONS.volume}
+            hint={lifetimeStats ? compact(lifetimeStats.sales) + (lifetime.complete ? " lifetime sales" : " sales in scanned history") : lifetime.complete ? "no sales since deployment" : "history still scanning"}
+          >
+            {lifetimeStats === null ? (lifetime.complete ? <><EthIcon size={12} className="text-accent-2" />0 ETH</> : "—") : <><EthIcon size={12} className="text-accent-2" />{formatEth(lifetimeStats.volumeEth)} ETH</>}
           </Stat>
         </dl>
 
