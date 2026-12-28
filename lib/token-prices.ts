@@ -69,6 +69,49 @@ for (let i = 0; i < ERC20_ADDRESSES.length; i += 30) {
 }
 export const DEXSCREENER_ENDPOINT = DEXSCREENER_ENDPOINTS[0];
 
+/**
+ * tokens/v1 returns ONE pair per token, chosen by DexScreener — and it
+ * is often a shallow pool (verified 2026-12-27: USDC came back as a
+ * $62K alien-base USDC/USDbC pool, WETH was missing from the batch
+ * entirely). For the tokens whose pool stats anchor the site, also
+ * fetch the full pair list so selection can pick the real deep pool.
+ */
+export const PRIORITY_PAIR_ADDRESSES = [
+  "0x4200000000000000000000000000000000000006", // WETH
+  "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", // USDC
+  "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2", // USDT
+  "0x50c5725949a6f0c72e6c4a641f24049a917db0cb", // DAI
+  "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", // cbBTC
+];
+export const DEXSCREENER_PAIR_ENDPOINTS = PRIORITY_PAIR_ADDRESSES.map(
+  (address) => "https://api.dexscreener.com/token-pairs/v1/base/" + address
+);
+
+/** Counterparts that mark a canonical deep pool. */
+const CANONICAL_COUNTERPARTS = new Set([
+  NATIVE_ETH,
+  "0x4200000000000000000000000000000000000006", // WETH
+  "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", // USDC
+  "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2", // USDT
+  "0x50c5725949a6f0c72e6c4a641f24049a917db0cb", // DAI
+]);
+
+/** Sanity bounds for stablecoins: a pool pricing USDC at $2 is broken
+ *  or manipulated, whatever its reported liquidity says. */
+const STABLE_PRICE_BOUNDS: Record<string, [number, number]> = {
+  "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": [0.85, 1.15], // USDC
+  "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2": [0.85, 1.15], // USDT
+  "0x50c5725949a6f0c72e6c4a641f24049a917db0cb": [0.85, 1.15], // DAI
+  "0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca": [0.85, 1.15], // USDbC
+  "0x820c137fa70c8691f0e44dc420a5e53c168921dc": [0.85, 1.15], // USDS
+  "0x6bb7a212910682dcfdbd5bcbb3e28fb4e8da10ee": [0.85, 1.15], // GHO
+  "0x5d3a1ff2b6bab83b63cd9ad0787074081a52ef34": [0.85, 1.15], // USDe
+  "0x368181499736d0c0cc614dbb145e2ec1ac86b8c6": [0.85, 1.15], // LUSD
+  "0x03569cc076654f82679c4ba2124d64774781b01d": [0.85, 1.15], // BOLD
+  "0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42": [0.85, 1.45], // EURC
+  "0x211cc4dd073734da055fbf44a2b4667d5e5fe5d2": [0.9, 1.8], // sUSDe (yield-bearing)
+};
+
 /** CoinGecko ids for gap-filling, keyed by lowercase address. USDbC has
  *  no CoinGecko market (verified 2026-12-27) and is intentionally absent. */
 export const COINGECKO_ID_BY_ADDRESS: Record<string, string> = {
@@ -99,19 +142,61 @@ function finiteOrNull(value: unknown): number | null {
 }
 
 /**
- * Parse a DexScreener tokens/v1 payload into prices keyed by lowercase
- * address. When several pairs match a token, the deepest-liquidity
- * direct pair wins; quote-side matches are inverted only when no
- * direct pair exists. Native ETH mirrors the WETH pool price/change.
+ * Parse a DexScreener payload (tokens/v1 batches and/or token-pairs/v1
+ * lists, flattened) into prices keyed by lowercase address.
+ *
+ * Pool selection is liquidity-first: a deep pool where the token is
+ * the QUOTE side (e.g. WETH/USDC, $72M) beats a shallow direct pool
+ * (USDC/USDbC on alien-base, $62K) — the old direct-always-wins rule
+ * is exactly how USDC stats ended up coming from that shallow pool.
+ * Canonical counterparts (WETH/USDC/USDT/DAI) get a score bonus,
+ * direct pairs a small tiebreak bonus, and stablecoin candidates
+ * outside sanity bounds are rejected outright. Market cap/FDV are
+ * only carried for direct pairs (they describe the base token), and
+ * an FDV below market cap is dropped as inconsistent. Native ETH
+ * mirrors the WETH pool price/change.
  */
 export function parseDexScreenerPrices(json: unknown): Record<string, TokenPrice> {
   const out: Record<string, TokenPrice> = {};
   if (!Array.isArray(json)) return out;
   const wanted = new Set(ERC20_ADDRESSES.map((a) => a.toLowerCase()));
-  type Candidate = { price: number; change: number | null; liquidity: number; direct: boolean;
+  type Candidate = { price: number; change: number | null; liquidity: number; score: number;
     volume24h?: number; marketCap?: number; fdv?: number; pairUrl?: string;
     pairAddress?: string; dexId?: string; txns24h?: { buys: number; sells: number } };
   const best = new Map<string, Candidate>();
+  const consider = (address: unknown, counterpart: unknown, direct: boolean,
+                    price: number, pair: Record<string, unknown>) => {
+    if (typeof address !== "string") return;
+    const key = address.toLowerCase();
+    if (!wanted.has(key)) return;
+    const bounds = STABLE_PRICE_BOUNDS[key];
+    if (bounds && (price < bounds[0] || price > bounds[1])) return;
+    const liquidity = positive((pair.liquidity as Record<string, unknown> | undefined)?.usd) ?? 0;
+    const canonical = typeof counterpart === "string" &&
+      CANONICAL_COUNTERPARTS.has(counterpart.toLowerCase());
+    const score = liquidity * (canonical ? 1.5 : 1) * (direct ? 1.1 : 1);
+    const existing = best.get(key);
+    if (existing && existing.score >= score) return;
+    const marketCap = direct ? positive(pair.marketCap) ?? undefined : undefined;
+    let fdv = direct ? positive(pair.fdv) ?? undefined : undefined;
+    if (fdv !== undefined && marketCap !== undefined && fdv < marketCap) fdv = undefined;
+    const h24 = (pair.txns as Record<string, unknown> | undefined)?.h24 as
+      Record<string, unknown> | undefined;
+    best.set(key, {
+      price,
+      change: direct
+        ? finiteOrNull((pair.priceChange as Record<string, unknown> | undefined)?.h24)
+        : null,
+      liquidity, score,
+      volume24h: positive((pair.volume as Record<string, unknown> | undefined)?.h24) ?? undefined,
+      marketCap, fdv,
+      pairUrl: typeof pair.url === "string" && pair.url.startsWith("https://dexscreener.com/") ? pair.url : undefined,
+      pairAddress: typeof pair.pairAddress === "string" && /^0x[a-fA-F0-9]{40}$/.test(pair.pairAddress) ? pair.pairAddress : undefined,
+      dexId: typeof pair.dexId === "string" ? pair.dexId : undefined,
+      txns24h: h24 && typeof h24.buys === "number" && typeof h24.sells === "number"
+        ? { buys: h24.buys, sells: h24.sells } : undefined,
+    });
+  };
   for (const raw of json) {
     if (!raw || typeof raw !== "object") continue;
     const pair = raw as Record<string, unknown>;
@@ -120,32 +205,9 @@ export function parseDexScreenerPrices(json: unknown): Record<string, TokenPrice
     const quote = (pair.quoteToken as Record<string, unknown> | undefined)?.address;
     const priceUsd = positive(pair.priceUsd);
     if (priceUsd === null) continue;
-    const liquidity = positive((pair.liquidity as Record<string, unknown> | undefined)?.usd) ?? 0;
-    const change = finiteOrNull((pair.priceChange as Record<string, unknown> | undefined)?.h24);
-    const consider = (address: unknown, candidate: Candidate) => {
-      if (typeof address !== "string") return;
-      const key = address.toLowerCase();
-      if (!wanted.has(key)) return;
-      const existing = best.get(key);
-      if (!existing || (candidate.direct && !existing.direct) ||
-          (candidate.direct === existing.direct && candidate.liquidity > existing.liquidity)) {
-        best.set(key, candidate);
-      }
-    };
-    consider(base, { price: priceUsd, change, liquidity, direct: true,
-      volume24h: positive((pair.volume as Record<string, unknown> | undefined)?.h24) ?? undefined,
-      marketCap: positive(pair.marketCap) ?? undefined,
-      fdv: positive(pair.fdv) ?? undefined,
-      pairUrl: typeof pair.url === "string" && pair.url.startsWith("https://dexscreener.com/") ? pair.url : undefined,
-      pairAddress: typeof pair.pairAddress === "string" && /^0x[a-fA-F0-9]{40}$/.test(pair.pairAddress) ? pair.pairAddress : undefined,
-      dexId: typeof pair.dexId === "string" ? pair.dexId : undefined,
-      txns24h: (() => { const h24 = (pair.txns as Record<string, unknown> | undefined)?.h24 as Record<string, unknown> | undefined;
-        return h24 && typeof h24.buys === "number" && typeof h24.sells === "number" ? { buys: h24.buys, sells: h24.sells } : undefined; })(),
-    });
+    consider(base, quote, true, priceUsd, pair);
     const priceNative = positive(pair.priceNative);
-    if (priceNative !== null) {
-      consider(quote, { price: priceUsd / priceNative, change: null, liquidity, direct: false });
-    }
+    if (priceNative !== null) consider(quote, base, false, priceUsd / priceNative, pair);
   }
   for (const [address, candidate] of best) {
     out[address] = { priceUsd: candidate.price, change24h: candidate.change, source: "dexscreener",
@@ -181,10 +243,15 @@ export function parseCoinGeckoPrices(json: unknown): Record<string, TokenPrice> 
 }
 
 /**
- * Merge gap-fill prices into primary prices: primary always wins for
- * price; a missing 24h change is filled from the fallback; tokens the
- * primary missed entirely take the fallback row whole.
+ * Merge gap-fill prices into primary prices: primary wins for price,
+ * a missing 24h change is filled from the fallback, and tokens the
+ * primary missed entirely take the fallback row whole. One exception:
+ * when the primary price deviates from CoinGecko by more than 20%
+ * (wrong/shallow pool — cbBTC swung $49K vs $87K this way), the
+ * fallback price wins and the pool stats are dropped rather than
+ * shown next to a price they don't describe.
  */
+export const PRICE_DEVIATION_LIMIT = 0.2;
 export function mergePrices(
   primary: Record<string, TokenPrice>,
   fallback: Record<string, TokenPrice>
@@ -193,7 +260,9 @@ export function mergePrices(
   for (const [address, fill] of Object.entries(fallback)) {
     const existing = out[address];
     if (!existing) out[address] = fill;
-    else if (existing.change24h === null && fill.change24h !== null) {
+    else if (Math.abs(existing.priceUsd - fill.priceUsd) / fill.priceUsd > PRICE_DEVIATION_LIMIT) {
+      out[address] = fill;
+    } else if (existing.change24h === null && fill.change24h !== null) {
       out[address] = { ...existing, change24h: fill.change24h };
     }
   }
@@ -271,7 +340,17 @@ async function fetchJson(url: string): Promise<unknown> {
 async function poll(): Promise<void> {
   try {
     const batches = await Promise.all(DEXSCREENER_ENDPOINTS.map((url) => fetchJson(url)));
-    const primary = parseDexScreenerPrices(batches.flatMap((b) => (Array.isArray(b) ? b : [])));
+    // Full pair lists for the anchor tokens, best-effort: selection
+    // needs the deep pools tokens/v1 doesn't return. A failure here
+    // degrades to batch-only selection, never to no prices.
+    const pairLists = await Promise.allSettled(
+      DEXSCREENER_PAIR_ENDPOINTS.map((url) => fetchJson(url))
+    );
+    const primary = parseDexScreenerPrices([
+      ...batches.flatMap((b) => (Array.isArray(b) ? b : [])),
+      ...pairLists.flatMap((r) =>
+        r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []),
+    ]);
     if (!Object.keys(primary).length) throw new Error("DexScreener returned no curated prices");
     let prices = primary;
     if (hasPriceGaps(prices) && Date.now() - lastCoinGeckoAt >= COINGECKO_MIN_INTERVAL_MS) {
