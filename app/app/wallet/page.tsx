@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Interface, formatUnits } from "ethers";
-import { AlertTriangle, Check, Copy, ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, Copy, ExternalLink, Loader2, QrCode, RefreshCw } from "lucide-react";
 import { WalletPanel } from "@/components/account/wallet-panel";
 import { EmbeddedWalletSetup } from "@/components/account/embedded-wallet-setup";
 import { WalletButtons } from "@/components/account/wallet-buttons";
@@ -20,6 +20,7 @@ import { CURATED_TOKENS, NATIVE_ETH, tokenPagePath } from "@/lib/tokens";
 import { TokenIcon } from "@/components/ui/token-icon";
 import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
 import { LiveIndicator, LivePrice } from "@/components/market/live-price";
+import { AddressQr } from "@/components/account/address-qr";
 import Link from "next/link";
 import { filterSortPortfolio, parseBalance, parsePortfolioPrefs, PORTFOLIO_PREFS_KEY, type PortfolioSort } from "@/lib/portfolio-core";
 import { truncateDecimal } from "@/lib/wallet/trader-safety";
@@ -32,6 +33,7 @@ export default function AppWallet() {
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
+  const [showQr, setShowQr] = useState(false);
   const [tokenBalances, setTokenBalances] = useState<Record<string, string>>({});
   const priceFeed = useTokenPrices();
   const [heldOnly, setHeldOnly] = useState(true);
@@ -85,6 +87,7 @@ export default function AppWallet() {
         setBalance(null);
         setBalanceError(null);
         setCopied(false);
+        setShowQr(false);
       });
     }
   }, [account]);
@@ -211,6 +214,15 @@ export default function AppWallet() {
                 {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                 {copied ? "Copied" : "Copy address"}
               </button>
+              <button
+                type="button"
+                onClick={() => setShowQr((value) => !value)}
+                aria-expanded={showQr}
+                aria-controls="wallet-address-qr"
+                className="btn-secondary"
+              >
+                <QrCode size={13} aria-hidden="true" /> {showQr ? "Hide QR" : "Show QR"}
+              </button>
               <a
                 className="btn-secondary"
                 href={"https://basescan.org/address/" + account}
@@ -233,6 +245,11 @@ export default function AppWallet() {
                 </button>
               ) : null}
             </div>
+            {showQr ? (
+              <div id="wallet-address-qr" className="mt-4 border-t border-line pt-4">
+                <AddressQr value={account} label="Scan to send on Base" />
+              </div>
+            ) : null}
             <div className="mt-5 border-t border-line pt-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-[11px] text-faint">Tokens on Base</p>
