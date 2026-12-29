@@ -9,15 +9,17 @@
 
 import { useEffect, useState } from "react";
 
+type QrData = { value: string; path: string; size: number };
+
 export function AddressQr({ value, label, size = 168 }: { value: string; label: string; size?: number }) {
-  const [qrPath, setQrPath] = useState<string | null>(null);
-  const [qrSize, setQrSize] = useState(0);
-  const [failed, setFailed] = useState(false);
+  const [qr, setQr] = useState<QrData | null>(null);
+  const [failedFor, setFailedFor] = useState<string | null>(null);
+
+  const ready = qr && qr.value === value ? qr : null;
+  const failed = failedFor === value;
 
   useEffect(() => {
     let live = true;
-    setFailed(false);
-    setQrPath(null);
     void import("qr").then(({ default: encodeQR }) => {
       if (!live) return;
       const raw = encodeQR(value, "raw") as boolean[][];
@@ -28,10 +30,9 @@ export function AddressQr({ value, label, size = 168 }: { value: string; label: 
           if (cell) path += "M" + (x + quiet) + " " + (y + quiet) + "h1v1h-1z";
         });
       });
-      setQrSize(raw.length + quiet * 2);
-      setQrPath(path);
+      setQr({ value, path, size: raw.length + quiet * 2 });
     }).catch(() => {
-      if (live) setFailed(true);
+      if (live) setFailedFor(value);
     });
     return () => { live = false; };
   }, [value]);
@@ -42,17 +43,17 @@ export function AddressQr({ value, label, size = 168 }: { value: string; label: 
         className="grid place-items-center overflow-hidden rounded-2xl border border-line bg-white p-2"
         style={{ width: size, height: size }}
       >
-        {qrPath && qrSize ? (
+        {ready ? (
           <svg
-            viewBox={"0 0 " + qrSize + " " + qrSize}
+            viewBox={"0 0 " + ready.size + " " + ready.size}
             width={size - 16}
             height={size - 16}
             role="img"
             aria-label={label}
             shapeRendering="crispEdges"
           >
-            <rect width={qrSize} height={qrSize} fill="#ffffff" />
-            <path d={qrPath} fill="#000000" />
+            <rect width={ready.size} height={ready.size} fill="#ffffff" />
+            <path d={ready.path} fill="#000000" />
           </svg>
         ) : (
           <p className="px-3 text-center text-[11px] leading-4 text-black" role="status">
