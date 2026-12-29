@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-CONTRACT_DIR="$ROOT_DIR/contracts"
+CONTRACT_DIR="${PLUCO_CORE_DIR:-$ROOT_DIR/pluco-core}"
 MANIFEST="$CONTRACT_DIR/art/deployments/unified-marketplace-base.json"
 RPC_URL="${BASE_RPC_URL:-https://mainnet.base.org}"
 

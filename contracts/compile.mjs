@@ -1,10 +1,16 @@
-// Compile the VECTOLITH art protocol with solc-js and write ABI + bytecode to ./artifacts.
+// Compile the PLUCO contracts from pluco-core with solc-js and write ABI + bytecode to ./artifacts.
+// Source lives in plucolabs/pluco-core; check it out at ../pluco-core or set PLUCO_CORE_DIR.
 import solc from "solc";
 import fs from "node:fs";
 import path from "node:path";
 
 const root = path.dirname(new URL(import.meta.url).pathname);
-const srcDir = path.join(root, "src");
+const coreDir = process.env.PLUCO_CORE_DIR ?? path.join(root, "..", "pluco-core");
+const srcDir = path.join(coreDir, "src");
+if (!fs.existsSync(srcDir)) {
+  console.error("pluco-core sources not found at " + srcDir + ". Clone plucolabs/pluco-core to ../pluco-core or set PLUCO_CORE_DIR.");
+  process.exit(1);
+}
 const sources = {};
 for (const f of fs.readdirSync(srcDir).filter((f) => f.endsWith(".sol"))) {
   sources["src/" + f] = { content: fs.readFileSync(path.join(srcDir, f), "utf8") };
@@ -14,6 +20,8 @@ function findImports(importPath) {
   const candidates = [
     path.join(root, "node_modules", importPath),
     path.join(root, "node_modules", "@openzeppelin/contracts", importPath.replace("@openzeppelin/contracts/", "")),
+    path.join(coreDir, importPath),
+    path.join(coreDir, "node_modules", importPath),
     path.join(root, importPath),
   ];
   for (const c of candidates) if (fs.existsSync(c)) return { contents: fs.readFileSync(c, "utf8") };
