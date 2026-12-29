@@ -5,7 +5,24 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    rebase-strategy: auto
+    commit-message:
+      prefix: deps
+      include: scope
     groups:
+      react:
+        patterns:
+          - next
+          - react
+          - react-dom
+          - "@types/react"
+          - "@types/react-dom"
+          - eslint-config-next
+      tailwind:
+        patterns:
+          - tailwindcss
+          - "@tailwindcss/postcss"
+          - postcss
       minor-and-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
@@ -20,10 +37,26 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 5
+    rebase-strategy: auto
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: npm
     directory: /contracts
     schedule:
       interval: weekly
+    rebase-strategy: auto
+    commit-message:
+      prefix: deps
+      include: scope
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
       # V1 is deployed and immutable; keep its npm compiler and OZ source aligned.
       # Upgrade them only with a separately reviewed successor-contract release.
@@ -34,6 +67,7 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    rebase-strategy: auto
     ignore:
       # This submodule is part of the deployed V1 source and must remain pinned.
       - dependency-name: "contracts/lib/openzeppelin-contracts"
