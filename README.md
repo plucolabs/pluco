@@ -74,6 +74,10 @@ Foundry configuration is in `contracts/foundry.toml`: Solidity 0.8.26, Cancun EV
 - `supabase/`: Supabase project files.
 - `tests/`: tests.
 
+## Deploy
+
+Production deploys run on Cloudflare Workers through the repository's Workers Builds trigger: build command `npm run build:workers` (OpenNext), deploy command `npx wrangler deploy`.
+
 ## Fees and royalties
 
 Applicable fees and registry rules are disclosed before a transaction. Creators earn royalties on resales, handled onchain. Review the collection and transaction details before confirming; this README does not specify fee or royalty amounts.
