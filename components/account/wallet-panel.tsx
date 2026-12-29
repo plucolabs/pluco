@@ -58,6 +58,7 @@ import { checkedRecipient } from "@/lib/wallet/assets";
 import { assertSignerOnBase, classifyTxError } from "@/lib/tx-errors";
 import { readEthUsd, tokenUsdValue } from "@/lib/wallet/portfolio";
 import { TokenIcon } from "@/components/ui/token-icon";
+import { AddressQr } from "@/components/account/address-qr";
 import { PortfolioChart } from "@/components/ui/portfolio-chart";
 import { formatUsdValue } from "@/lib/market/format";
 import { loadHistory, recordValue, type ValuePoint } from "@/lib/wallet/history";
@@ -925,16 +926,21 @@ export function WalletPanel() {
             not appear in your connected account. Only receive here to recover or withdraw — send ETH or
             tokens on Base to this address, then move them out below.
           </p>
-          <p className="mt-2 break-all font-mono text-[13px] text-paper">{address}</p>
-          <button
-            type="button"
-            onClick={() => void copyAddress()}
-            aria-label="Copy wallet address"
-            className="btn btn-secondary mt-3 inline-flex items-center gap-1.5 text-[12px]"
-          >
-            {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-            {copied ? "Copied" : "Copy address"}
-          </button>
+          <div className="mt-3 flex flex-wrap items-start gap-4">
+            <AddressQr value={address} label="Scan to send on Base" size={148} />
+            <div className="min-w-0 flex-1">
+              <p className="break-all font-mono text-[13px] text-paper">{address}</p>
+              <button
+                type="button"
+                onClick={() => void copyAddress()}
+                aria-label="Copy wallet address"
+                className="btn btn-secondary mt-3 inline-flex items-center gap-1.5 text-[12px]"
+              >
+                {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                {copied ? "Copied" : "Copy address"}
+              </button>
+            </div>
+          </div>
         </section>
       ) : null}
 
