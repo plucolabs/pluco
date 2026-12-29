@@ -70,7 +70,7 @@ const sections = [
   },
   {
     h: "Contact",
-    p: "Questions, bugs and take-down requests go through the contact page (/contact) and the project repository on GitHub: github.com/vectolith/pluco. There is no support email address — GitHub issues are the channel that is actually read, and private matters should start with a minimal issue asking for a private channel (see Takedowns above).",
+    p: "Questions, bugs and take-down requests go through the contact page (/contact) and the project repository on GitHub: github.com/plucolabs/pluco. There is no support email address — GitHub issues are the channel that is actually read, and private matters should start with a minimal issue asking for a private channel (see Takedowns above).",
   },
 ];
 
@@ -89,12 +89,12 @@ export default function LegalPage() {
             {sections.length} points, effective {EFFECTIVE_DATE}. No longer than it needs to be.
           </p>
           <a
-            href="https://github.com/vectolith/pluco"
+            href="https://github.com/plucolabs/pluco"
             target="_blank"
             rel="noreferrer"
             className="focus-ring mt-4 inline-flex min-h-11 items-center break-all text-[13px] text-paper underline decoration-white/30 underline-offset-4 hover:decoration-white/60"
           >
-            github.com/vectolith/pluco
+            github.com/plucolabs/pluco
           </a>
         </div>
         <div className="border-t border-line">

@@ -3,7 +3,7 @@
 ## Setup
 
 ```sh
-git clone https://github.com/vectolith/pluco.git
+git clone https://github.com/plucolabs/pluco.git
 cd pluco
 npm ci
 npm run dev

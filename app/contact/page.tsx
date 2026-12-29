@@ -16,7 +16,7 @@ const channels = [
   {
     label: "GitHub issues",
     detail: "Bugs, questions and take-down requests — the channel that is actually read",
-    href: "https://github.com/vectolith/pluco/issues",
+    href: "https://github.com/plucolabs/pluco/issues",
     icon: GitHubIcon,
     external: true,
   },
