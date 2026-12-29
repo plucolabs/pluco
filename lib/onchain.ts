@@ -11,6 +11,7 @@ import { Contract, Interface, formatEther } from "ethers";
 import { loadChainConfig } from "./chain-config";
 import { BASE_RPC_URL, getBaseProvider } from "./rpc";
 import { isTransientRpcError, mapBounded } from "./market/format";
+import { listingScanWindow } from "./market/listing-scan";
 
 export { isTransientRpcError, mapBounded };
 
@@ -327,7 +328,10 @@ export async function readListings(max = 24): Promise<ListingsResult> {
       if (totalRaw > 1_000_000n) throw new Error("Marketplace listing history exceeds the browser safety limit.");
       const count = Number(totalRaw);
       total += count;
-      return { address, end: count, scanned: 0, kept: 0 };
+      // Listing ids are 0-based (activeListing returns listingId + 1), so
+      // the highest valid id for `count` listings is count - 1 — never 0
+      // skipped, never id == count scanned.
+      return { address, end: count - 1, scanned: 0, kept: 0 };
     });
 
     const bound = listingScanBound(max);
@@ -338,18 +342,19 @@ export async function readListings(max = 24): Promise<ListingsResult> {
     // Newest-first windows, each window one Multicall3 eth_call instead of
     // one eth_call per listing. A window full of stale rows advances the
     // cursor instead of silently shrinking the catalog.
-    while (cursors.some((cursor) => cursor.end > 0 && cursor.kept < max)) {
+    while (cursors.some((cursor) => cursor.end >= 0 && cursor.kept < max)) {
       let progressed = false;
       for (const cursor of cursors) {
-        if (cursor.end <= 0 || cursor.kept >= max) continue;
+        if (cursor.end < 0 || cursor.kept >= max) continue;
         if (cursor.scanned >= bound) {
           scanBoundHit = true;
           continue;
         }
         progressed = true;
-        const first = Math.max(1, cursor.end - windowSize + 1);
-        const ids = Array.from({ length: cursor.end - first + 1 }, (_, i) => cursor.end - i);
-        cursor.end = first - 1;
+        const window = listingScanWindow(cursor.end, windowSize);
+        if (!window) continue;
+        const ids = window.ids;
+        cursor.end = window.nextEnd;
         cursor.scanned += ids.length;
         const rows = await multicall(ids.map((id) => ({ target: cursor.address, iface: marketIface, fragment: "listings", args: [id] })));
         const candidates: ListingCandidate[] = [];
@@ -368,7 +373,7 @@ export async function readListings(max = 24): Promise<ListingsResult> {
       }
       if (!progressed) break;
     }
-    if (cursors.some((cursor) => cursor.end > 0 && cursor.kept < max && cursor.scanned >= bound)) {
+    if (cursors.some((cursor) => cursor.end >= 0 && cursor.kept < max && cursor.scanned >= bound)) {
       scanBoundHit = true;
     }
     const notes: string[] = [];
@@ -481,4 +486,3 @@ export function basescanAddress(address: string) {
 export function shortAddress(address: string) {
   return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
-
