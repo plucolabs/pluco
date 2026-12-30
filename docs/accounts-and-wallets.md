@@ -1,10 +1,15 @@
 # Accounts and wallets
 
-PLUCO has an automatically created account wallet (Privy embedded) and
-external wallets, plus PLUCO email/password accounts.
-They are separate identities: signing in does not by itself prove ownership
-of an external wallet, and every transaction is signed by the wallet the
-user chooses. PLUCO never holds user keys or funds in any of them.
+PLUCO has ONE kind of account: the wallet. Anyone who signs in with a wallet
+can collect AND create at will — there is no account type or role, no separate
+creator signup, and no approval gate. A Privy sign-in (email, Google or
+passkey) creates the account's embedded wallet automatically; external wallets
+(MetaMask, Coinbase Wallet, WalletConnect) connect the same way. One wallet
+per account: its address works on every EVM chain the app supports, and the
+same account collects and creates. Embedded accounts also get ONE Bitcoin
+wallet (a separate address), created with the account.
+
+PLUCO never holds user keys or funds in any of them.
 
 ## Privy embedded wallet (email / Google / passkey)
 
@@ -25,13 +30,15 @@ embedded EVM wallet for the account.
 - External wallet apps are untouched: a wallet app the user connected (or
   the one remembered in this browser) is not replaced by the embedded
   wallet on a background session restore. An explicit "Disconnect wallet"
-  signs out of the embedded wallet; the next sign-in brings the same wallet
-  back.
+  signs out of the embedded wallet and ends the upload session it was
+  linked to; the next sign-in brings the same wallet back.
 - Recovery phrase and private key: when the user wants them, the wallet
   settings (the connected wallet on the Connect page) have a guarded
   export section — risk warning, confirmation checkbox, then "Reveal
   recovery phrase" opens Privy's secure export window, where the user can
-  view or copy the recovery phrase or private key. The key material is
+  view or copy the recovery phrase or private key. The same guarded export
+  exists for the account's Bitcoin wallet (its own recovery phrase/private
+  key). The key material is
   assembled in a separate secure window: PLUCO never receives it, never
   shows it in its own page, never logs it and never stores it. The
   confirmation clears when the window closes or the wallet changes.
@@ -46,11 +53,40 @@ embedded EVM wallet for the account.
   another wallet client). Losing access to all sign-in methods and the
   exported phrase means losing access to the wallet; PLUCO cannot reset it
   for you.
-- The user funds the wallet themselves on Base (ETH for gas and purchases)
-  and pays their own gas. No sponsored gas: PLUCO pays nothing for user
-  transactions.
+- The user funds the wallet themselves and pays their own gas. No sponsored
+  gas: PLUCO pays nothing for user transactions.
+- Multi-chain, one address: the embedded wallet is one EVM key, so its single
+  address is valid on every supported EVM chain — Base (8453), Ethereum (1),
+  Arbitrum One (42161), OP Mainnet (10), Polygon (137), BNB Smart Chain (56)
+  and Avalanche C-Chain (43114). Holding tokens on any of them needs no bridge
+  or second wallet; a transaction is sent on whichever chain the wallet is
+  switched to. The supported chain list, each chain's RPC/explorer and the
+  verified token list per chain live in `lib/chains.ts`.
+- Trading across chains: the token market (`components/market/base-token-market.tsx`)
+  gets live quotes from LI.FI for same-chain swaps and cross-chain transfers
+  between any of those EVM chains, and can send to Bitcoin. Before signing, the
+  transaction destination must be the verified LI.FI diamond for the pay chain
+  and any approval spender must be diamond/Permit2/Permit2Proxy (the same three
+  addresses on all seven chains, checked from https://li.quest/v1/chains on
+  2026-12-30); anything else is rejected. Quotes are bound to the account,
+  chains, tokens, amount, slippage and unverified-token acknowledgement, and
+  expire after 30 seconds. Gas is paid in the pay chain's own native token
+  (ETH, POL, BNB or AVAX).
+- Bitcoin wallet: a signed-in embedded account gets one Bitcoin wallet (Privy
+  extended-chain `bitcoin-segwit`) created silently once and restored from the
+  account's linked wallets on every login — never a second one. Its address
+  can receive BTC and its confirmed balance is read from mempool.space; buying
+  BTC with tokens from any supported EVM chain is available from the trade
+  page (the payout goes to this Bitcoin address). Sending out of the Bitcoin
+  wallet and selling BTC from it are not available in the browser yet — the
+  recovery phrase/private key can be exported (below) to a Bitcoin wallet app.
+- Official logos: every chain shows its own mark (`public/chains/*.svg`, from
+  the LI.FI chain list, which republishes each chain's brand asset) and
+  curated tokens show their official logo (self-hosted in `public/tokens` or
+  the verified token list's `logoURI`). Unverified tokens never show a remote
+  logo — a monogram with a warning badge instead.
 - The bridge is dynamically imported only when a Privy App ID is
-  configured, so the SDK stays out of the initial bundle otherwise.
+  configured, so the SDK stays out of the initial bundle.
 
 ## External wallets (direct SDKs)
 
@@ -61,6 +97,35 @@ own pairing modal in `components/account/walletconnect-modal.tsx`). There
 is no Reown/AppKit integration. The connected wallet is used for the
 session and signs its own transactions; custody and recovery are entirely
 that wallet's — PLUCO cannot export an external wallet's phrase or key.
+
+## PLUCO wallet account (uploads)
+
+The wallet is the account on every surface: the gate, Creator Studio,
+launch, mint and sell all read the connected wallet address. Artwork and
+collection-profile uploads are stored in Supabase Storage under the same
+wallet's account. The browser bridges to it with Sign-In with Ethereum
+(EIP-4361): the first upload asks the wallet for one free signature (no
+transaction, no gas), Supabase Auth (`supabase.auth.signInWithWeb3`)
+verifies it against the wallet address and issues a normal session whose
+`web3` identity is keyed by that wallet address — no password and no email.
+`lib/wallet-session.ts` holds the bridge; `lib/account-identity.ts` holds
+the pure message and link rules.
+
+- The Supabase project must have the **Web3 (Ethereum)** provider enabled
+  (Authentication → Providers → Web3 Wallet, or
+  `[auth.web3.ethereum] enabled = true` in `config.toml`). Without it,
+  uploads fail with a clear "wallet sign-in is not switched on" message
+  and nothing else is affected.
+- Storage rules (`supabase/migrations/20261230000100_pluco_wallet_account.sql`):
+  only the caller's own uid folder, and only for a wallet account
+  (`web3` identity). A legacy email/password Supabase user cannot write.
+- Disconnecting the wallet signs out of this upload session on that
+  browser; the next wallet starts its own.
+- Legacy creator accounts (email/password) are not deleted. Their uploaded
+  files stay public at their existing URLs. They sign in with the wallet
+  login using the same email (or Google): a wallet is created, it becomes
+  their account, and Studio shows the collections tied to their wallet
+  address. There is no separate creator login anymore.
 
 ## Legacy device wallet (recovery only)
 
@@ -81,16 +146,14 @@ a recovery path, not how new wallets are created:
 - Never enter that seed phrase anywhere except this restore flow, and never
   share it; nobody from PLUCO will ever ask for it.
 
-## PLUCO accounts (Supabase Auth)
-
-Email/password accounts run through Supabase Auth (`lib/supabase.ts`,
-`components/account/account-gate.tsx`) and gate creator uploads. See
-`auth/README.md`. An account is not a wallet: it does not hold funds or
-authorize transactions.
-
 ## Security rules
 
 - No private key, seed phrase or session key in the database, logs or email.
 - No silent signing: value-moving transactions prompt in the wallet.
 - The site is server-rendered on Cloudflare Workers (see `hosting.md`);
   wallet connections and signing happen browser-side.
+- Optional per-chain RPC overrides (`NEXT_PUBLIC_ETHEREUM_RPC_URL`,
+  `NEXT_PUBLIC_ARBITRUM_RPC_URL`, `NEXT_PUBLIC_OPTIMISM_RPC_URL`,
+  `NEXT_PUBLIC_POLYGON_RPC_URL`, `NEXT_PUBLIC_BSC_RPC_URL`,
+  `NEXT_PUBLIC_AVALANCHE_RPC_URL`) must be public https URLs; otherwise the
+  chain's public fallback endpoints are used.

@@ -18,8 +18,8 @@ const steps = [
   {
     n: "01",
     icon: CircleUserRound,
-    title: "Create your account",
-    body: "Continue with email, Google or a passkey and a wallet is created for you, synced across devices — or connect the wallet you already use. Launching and uploads also need a separate PLUCO account (email and password); the gate walks you through both.",
+    title: "Connect your wallet",
+    body: "Continue with email, Google or a passkey and a wallet is created for you, synced across devices — or connect the wallet you already use. That one account collects and creates: there is no separate creator signup or approval.",
   },
   {
     n: "02",
