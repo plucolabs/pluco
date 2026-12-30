@@ -1,4 +1,2 @@
-line a
-line b
-
-line c
+alpha
+beta
