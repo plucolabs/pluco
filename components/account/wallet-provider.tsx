@@ -18,6 +18,7 @@ import type { PrivyControls, PrivyLoginMethod, PrivySession } from "@/components
 import type { WalletAppId } from "@/lib/wallet-apps";
 import { WalletConnectModal } from "@/components/account/walletconnect-modal";
 import { shouldAttachEmbeddedSession } from "@/lib/wallet/account-wallet";
+import { setActiveWalletContext } from "@/lib/wallet-session";
 
 // Privy loads only when a public App ID is configured; it renders no UI itself
 // here (the login modal is Privy's), so children stay outside and never remount.
@@ -172,6 +173,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const accountRef = useRef<string | null>(null);
   useEffect(() => { selectedRef.current = selected; }, [selected]);
   useEffect(() => { accountRef.current = account; }, [account]);
+  // Publish the connected wallet (account + provider) for upload helpers that
+  // are plain functions rather than components (collection profile publish).
+  useEffect(() => {
+    setActiveWalletContext({ account, provider: selected?.provider ?? null });
+  }, [account, selected]);
   useEffect(() => () => {
     if (privyTimeout.current !== null) window.clearTimeout(privyTimeout.current);
   }, []);
@@ -687,6 +693,7 @@ export function useWallet() {
   return ctx;
 }
 
+/** Truncate an address for display: 0x1234…abcd. */
 export function shortAddress(address: string | null) {
   return address ? address.slice(0, 6) + "…" + address.slice(-4) : "";
 }
