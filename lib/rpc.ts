@@ -32,11 +32,11 @@ export const BASE_RPC_URLS: string[] = [
 
 export const BASE_RPC_URL = BASE_RPC_URLS[0];
 
-export const RPC_TIMEOUT_MS = 8_000;
+export const RPC_TIMEOUT_MS = 15_000;
 
 let fallback: FallbackProvider | null = null;
 
-/** Shared read provider: quorum 1, first healthy endpoint wins, 8s timeouts. */
+/** Shared read provider: quorum 1, first healthy endpoint wins, 15s timeouts. */
 export function getBaseProvider(): FallbackProvider {
   if (!fallback) {
     fallback = new FallbackProvider(
@@ -50,7 +50,7 @@ export function getBaseProvider(): FallbackProvider {
           // chain data as if it were Base.
           provider: new JsonRpcProvider(request, BASE_CHAIN_ID),
           priority: index + 1,
-          stallTimeout: 2_500,
+          stallTimeout: 4_000,
           weight: 1,
         };
       }),
@@ -85,7 +85,7 @@ export function getChainProvider(chainId: number): FallbackProvider {
       return {
         provider: new JsonRpcProvider(request, chain.chainId),
         priority: index + 1,
-        stallTimeout: 2_500,
+        stallTimeout: 4_000,
         weight: 1,
       };
     }),

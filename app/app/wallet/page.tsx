@@ -41,6 +41,7 @@ import {
 } from "@/lib/chains";
 import {
   formatBtc,
+  mapWithConcurrency,
   readBitcoinBalance,
   readChainHoldings,
   readChainTokenBalances,
@@ -144,7 +145,7 @@ export default function AppWallet() {
       for (const chain of EVM_CHAINS) next[chain.chainId] = { state: "loading" };
       return next;
     });
-    await Promise.all(EVM_CHAINS.map(async (chain) => {
+    await mapWithConcurrency(EVM_CHAINS, 4, async (chain) => {
       try {
         const data = await readChainHoldings(account, chain.chainId);
         if (generation.current !== current) return;
@@ -156,7 +157,7 @@ export default function AppWallet() {
           [chain.chainId]: { state: "failed", error: cause instanceof Error ? cause.message : "Could not read " + chain.name + " balances." },
         }));
       }
-    }));
+    });
     if (generation.current === current) setRefreshing(false);
   }, [account]);
 

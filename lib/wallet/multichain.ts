@@ -72,7 +72,20 @@ export async function readChainTokenBalances(
     callData: ERC20_BALANCE_ABI.encodeFunctionData("balanceOf", [owner]),
   }));
   const multicall = new Contract(chain.multicallAddress, MULTICALL_ABI, provider);
-  const rows = (await multicall.aggregate3(calls)) as [boolean, string][];
+  let rows: [boolean, string][];
+  try {
+    rows = (await multicall.aggregate3(calls)) as [boolean, string][];
+  } catch {
+    // Multicall itself unreachable (some public RPCs reject large eth_calls
+    // under load): fall back to individual balanceOf reads, sequentially,
+    // so token rows still resolve instead of all reading unknown.
+    const singles: (bigint | null)[] = [];
+    for (const token of tokens) {
+      singles.push(await readChainTokenBalance(chainId, token.address, owner).catch(() => null));
+    }
+    if (singles.every((value) => value === null)) throw new Error("Token balances unreadable on " + chain.name + ".");
+    return singles;
+  }
   return rows.map((row) => {
     if (!row[0] || row[1] === "0x") return null;
     try {
@@ -95,22 +108,37 @@ export async function readChainHoldings(owner: string, chainId: number): Promise
   const nativeToken = curated.find((token) => token.address.toLowerCase() === nativeAddress);
   const erc20s = curated.filter((token) => token.address.toLowerCase() !== nativeAddress);
   const provider = getChainProvider(chainId);
+  // One retry per part after a short pause: under the wallet page's
+  // 23-chain burst, public RPCs transiently time out / rate-limit, and a
+  // single attempt left whole chains reading unknown. Native and token
+  // reads retry (and fail) independently so labels stay honest.
+  const retryOnce = async <T,>(read: () => Promise<T>): Promise<T> => {
+    try {
+      return await read();
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      return read();
+    }
+  };
   const [nativeResult, tokenResult] = await Promise.allSettled([
-    provider.getBalance(owner),
-    readChainTokenBalances(chainId, erc20s, owner),
+    retryOnce(() => provider.getBalance(owner)),
+    retryOnce(() => readChainTokenBalances(chainId, erc20s, owner)),
   ]);
   const native = nativeResult.status === "fulfilled" ? BigInt(nativeResult.value) : null;
   const balances = tokenResult.status === "fulfilled" ? tokenResult.value : erc20s.map(() => null);
   const tokens: TokenHolding[] = [];
   if (nativeToken) tokens.push({ token: nativeToken, raw: native });
   erc20s.forEach((token, index) => tokens.push({ token, raw: balances[index] ?? null }));
-  const failed = nativeResult.status === "rejected" || tokenResult.status === "rejected";
-  return {
-    chain,
-    native,
-    tokens,
-    error: failed ? "Some " + chain.name + " balances could not be read right now." : null,
-  };
+  const nativeFailed = nativeResult.status === "rejected";
+  const tokenFailed = tokenResult.status === "rejected";
+  const error = nativeFailed && tokenFailed
+    ? chain.name + " native and token balances could not be read right now."
+    : nativeFailed
+      ? chain.name + " native balance could not be read right now."
+      : tokenFailed
+        ? chain.name + " token balances could not be read right now."
+        : null;
+  return { chain, native, tokens, error };
 }
 
 export type BitcoinAddressStats = {
@@ -201,4 +229,28 @@ export function formatBtc(sats: bigint): string {
   const whole = digits.slice(0, -8).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   const frac = digits.slice(-8).replace(/0+$/, "");
   return (negative ? "-" : "") + whole + (frac ? "." + frac : "");
+}
+
+/**
+ * Map with bounded concurrency. The wallet reads 23 chains; firing every
+ * chain (native + multicall + network detection, each with fallback
+ * duplicates) at once saturates public RPCs and browser connections, and
+ * whole chains timed out. A small pool resolves every chain reliably
+ * while still updating the UI progressively.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
 }

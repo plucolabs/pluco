@@ -259,23 +259,26 @@ img { display: block; }
    into black. No curves, no glow ovals — text stays fully readable. */
 .circuitry {
   z-index: 0;
+  /* The source traces are near-black (mean luminance ~17/255): without a
+     decisive brightness lift they read as plain black at any opacity. */
+  filter: brightness(2.6) contrast(1.12);
   background-repeat: no-repeat;
   background-size: cover;
   background-position: center right;
 }
 .circuitry-hero {
-  opacity: .85;
+  opacity: 1;
   -webkit-mask-image:
-    linear-gradient(90deg, rgba(0,0,0,.45) 0%, rgba(0,0,0,.65) 42%, #000 78%),
+    linear-gradient(90deg, rgba(0,0,0,.72) 0%, rgba(0,0,0,.88) 42%, #000 78%),
     linear-gradient(180deg, #000 0%, #000 72%, transparent 100%);
   -webkit-mask-composite: source-in;
   mask-image:
-    linear-gradient(90deg, rgba(0,0,0,.45) 0%, rgba(0,0,0,.65) 42%, #000 78%),
+    linear-gradient(90deg, rgba(0,0,0,.72) 0%, rgba(0,0,0,.88) 42%, #000 78%),
     linear-gradient(180deg, #000 0%, #000 72%, transparent 100%);
   mask-composite: intersect;
 }
 .circuitry-soft {
-  opacity: .62;
+  opacity: .9;
   background-position: center;
   -webkit-mask-image:
     linear-gradient(90deg, #000 0%, rgba(0,0,0,.45) 30%, rgba(0,0,0,.45) 70%, #000 100%),
@@ -287,13 +290,13 @@ img { display: block; }
   mask-composite: intersect;
 }
 .circuitry-footer {
-  opacity: .34;
+  opacity: .55;
   background-position: center bottom;
   -webkit-mask-image: linear-gradient(180deg, transparent 0%, rgba(0,0,0,.45) 45%, #000 100%);
   mask-image: linear-gradient(180deg, transparent 0%, rgba(0,0,0,.45) 45%, #000 100%);
 }
 .circuitry-gate {
-  opacity: .68;
+  opacity: .95;
   background-position: center;
   -webkit-mask-image:
     linear-gradient(90deg, #000 0%, rgba(0,0,0,.4) 32%, rgba(0,0,0,.4) 68%, #000 100%),
@@ -307,9 +310,9 @@ img { display: block; }
 @media (max-width: 640px) {
   /* On a phone the text column is the whole width: keep traces present at
      the edges but well under the headline and buttons. */
-  .circuitry-hero { opacity: .62; background-position: 88% center; }
-  .circuitry-soft { opacity: .5; }
-  .circuitry-gate { opacity: .55; }
+  .circuitry-hero { opacity: .9; background-position: 88% center; }
+  .circuitry-soft { opacity: .8; }
+  .circuitry-gate { opacity: .85; }
 }
 
 .text-shine {

@@ -56,12 +56,62 @@ test("catalog cover falls back to collection then token metadata", () => {
 
 test("background circuitry is visibly present and view is centered", () => {
   const css = read("app/globals.css");
-  assert.match(css, /\.circuitry-hero \{\n  opacity: \.85;/);
-  assert.match(css, /\.circuitry-hero \{ opacity: \.62;/);
+  assert.match(css, /filter: brightness\(2\.6\) contrast\(1\.12\);/);
+  assert.match(css, /\.circuitry-hero \{\n  opacity: 1;/);
+  assert.match(css, /\.circuitry-hero \{ opacity: \.9;/);
   assert.match(css, /main \{\n    display: block;\n    width: 100%;\n    margin-inline: auto;/);
   assert.match(css, /\.wrap \{ width: 100%; max-width: 1440px; margin-inline: auto;/);
   const home = read("components/marketing/market-home.tsx");
   assert.match(home, /mx-auto max-w-\[720px\] text-center/);
   const wallet = read("app/app/wallet/page.tsx");
   assert.match(wallet, /mx-auto w-full max-w-\[620px\]/);
+});
+
+test("failing chains use official RPC primaries, wallet reads are pooled", async () => {
+  const { EVM_CHAINS } = await import("../lib/chains.ts");
+  const primary = (id) => EVM_CHAINS.find((c) => c.chainId === id).rpcUrls[0];
+  assert.equal(primary(59144), "https://rpc.linea.build");
+  assert.equal(primary(324), "https://mainnet.era.zksync.io");
+  assert.equal(primary(57073), "https://rpc-gel.inkonchain.com");
+  assert.equal(primary(1329), "https://evm-rpc.sei-apis.com");
+  assert.equal(primary(14), "https://flare-api.flare.network/ext/C/rpc");
+  assert.equal(primary(747474), "https://rpc.katana.network");
+  assert.equal(primary(137), "https://polygon-bor-rpc.publicnode.com");
+  const wallet = read("app/app/wallet/page.tsx");
+  assert.match(wallet, /mapWithConcurrency\(EVM_CHAINS, 4,/);
+  const rpc = read("lib/rpc.ts");
+  assert.match(rpc, /RPC_TIMEOUT_MS = 15_000/);
+  const multi = read("lib/wallet/multichain.ts");
+  assert.match(multi, /native balance could not be read/);
+  assert.match(multi, /token balances could not be read/);
+});
+
+test("mapWithConcurrency bounds parallelism and preserves order", async () => {
+  const { mapWithConcurrency } = await import("../lib/wallet/multichain.ts");
+  let active = 0;
+  let peak = 0;
+  const out = await mapWithConcurrency([1, 2, 3, 4, 5, 6, 7, 8], 3, async (n) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active -= 1;
+    return n * 2;
+  });
+  assert.deepEqual(out, [2, 4, 6, 8, 10, 12, 14, 16]);
+  assert.ok(peak <= 3, "peak " + peak);
+});
+
+test("every curated chain/token address has a valid checksum", async () => {
+  const { EVM_CHAINS, CHAIN_TOKENS } = await import("../lib/chains.ts");
+  const { getAddress } = await import("ethers");
+  for (const chain of EVM_CHAINS) {
+    for (const address of [chain.wrappedNative, chain.multicallAddress]) {
+      if (address) assert.equal(getAddress(address), address, chain.name);
+    }
+  }
+  for (const tokens of Object.values(CHAIN_TOKENS)) {
+    for (const token of tokens) {
+      if (token.address.startsWith("0x")) assert.equal(getAddress(token.address), token.address, token.symbol);
+    }
+  }
 });
