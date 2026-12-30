@@ -84,3 +84,18 @@ test("every static sitemap route resolves to a real page", () => {
     assert.ok(statSync(page).isFile(), `sitemap route ${path} has no page at ${relative(root, page)}`);
   }
 });
+
+
+test("root layout reuses OG_IMAGE and keeps its Twitter title on the default title", () => {
+  const layout = readFileSync(join(appDir, "layout.tsx"), "utf8");
+  assert.match(layout, /import \{[^}]*\bOG_IMAGE\b[^}]*\} from "@\/lib\/seo"/, "app/layout.tsx should import OG_IMAGE from lib/seo");
+  assert.match(layout, /openGraph:\s*\{[\s\S]*?images:\s*\[OG_IMAGE\]/, "openGraph should reuse OG_IMAGE");
+  assert.match(layout, /twitter:\s*\{[\s\S]*?images:\s*\[OG_IMAGE\.url\]/, "twitter should reuse OG_IMAGE.url");
+  const defaultTitle = /default:\s*"([^"]+)"/.exec(layout);
+  assert.ok(defaultTitle, "layout should set a default title");
+  const twitter = /twitter:\s*\{([\s\S]*?)\n  \}/.exec(layout);
+  assert.ok(twitter, "layout should set twitter metadata");
+  const twitterTitle = /title:\s*"([^"]+)"/.exec(twitter[1]);
+  assert.ok(twitterTitle, "twitter metadata should set a title");
+  assert.equal(twitterTitle[1], defaultTitle[1]);
+});

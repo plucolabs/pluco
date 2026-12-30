@@ -701,7 +701,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="Search by name or token ID"
                   aria-label="Search items in this collection"
-                  className="h-11 w-full rounded-full border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-faint focus:border-line-strong"
+                  className="h-11 w-full rounded-full border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-mute focus:border-line-strong"
                 />
               </label>
               <div className="flex flex-wrap items-center gap-2">

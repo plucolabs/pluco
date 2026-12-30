@@ -7,7 +7,7 @@ import { SiteFooter } from "@/components/layout/site-footer";
 import { WalletProvider } from "@/components/account/wallet-provider";
 import { AccountGate } from "@/components/account/account-gate";
 import { asset } from "@/lib/asset";
-import { SITE_ORIGIN } from "@/lib/seo";
+import { OG_IMAGE, SITE_ORIGIN } from "@/lib/seo";
 
 const body = localFont({
   src: "../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
@@ -40,21 +40,14 @@ export const metadata: Metadata = {
     title: "PLUCO | Discover, collect and sell art on Base",
     description:
       "Discover digital art, explore collections, and collect or sell artwork on Base.",
-    images: [
-      {
-            url: asset("/og/pluco-v6.png"),
-        width: 1200,
-        height: 630,
-        alt: "PLUCO — discover and collect art on Base",
-      },
-    ],
+    images: [OG_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
-    title: "PLUCO | Mint, buy and sell art on Base",
+    title: "PLUCO | Discover, collect and sell art on Base",
     description:
       "Discover digital art, explore collections, and collect or sell artwork on Base.",
-        images: [asset("/og/pluco-v6.png")],
+    images: [OG_IMAGE.url],
   },
       icons: {
         icon: [

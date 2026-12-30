@@ -49,7 +49,7 @@ export function Toolbar({
           onChange={(event) => onQuery(event.target.value)}
           placeholder="Search by name, collection, or token"
           aria-label="Search the marketplace"
-          className="h-11 w-full rounded-full border border-line bg-surface pl-10 pr-11 text-[13px] text-paper outline-none transition placeholder:text-faint focus:border-accent/60"
+          className="h-11 w-full rounded-full border border-line bg-surface pl-10 pr-11 text-[13px] text-paper outline-none transition placeholder:text-mute focus:border-accent/60"
         />
         {query ? (
           <button

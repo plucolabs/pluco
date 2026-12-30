@@ -125,7 +125,7 @@ export function FilterRail({
             onKeyDown={(event) => { if (event.key === "Enter") commitPrices(); }}
             placeholder="Min"
             aria-label="Minimum price in ETH"
-className="num h-11 w-full min-w-0 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper placeholder:text-faint focus:border-accent/60 focus:outline-none"
+className="num h-11 w-full min-w-0 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper placeholder:text-mute focus:border-accent/60 focus:outline-none"
               />
               <Minus size={14} aria-hidden="true" className="shrink-0 text-faint" />
           <input
@@ -136,7 +136,7 @@ className="num h-11 w-full min-w-0 rounded-lg border border-line bg-ink px-3 py-
             onKeyDown={(event) => { if (event.key === "Enter") commitPrices(); }}
             placeholder="Max"
             aria-label="Maximum price in ETH"
-className="num h-11 w-full min-w-0 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper placeholder:text-faint focus:border-accent/60 focus:outline-none"
+className="num h-11 w-full min-w-0 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper placeholder:text-mute focus:border-accent/60 focus:outline-none"
               />
             </div>
         {priceError ? <p role="alert" className="mt-2 text-[11px] text-gold">{priceError}</p> : null}
