@@ -1,6 +1,6 @@
 /**
  * Account wallet lifecycle rules for the automatically created embedded
- * (Privy) wallet.
+ * (Privy) wallets.
  *
  * Pure decisions shared by the Privy bridge and the wallet provider:
  * - which wallet on a Privy account is "the" embedded wallet (one per
@@ -8,7 +8,10 @@
  * - when an authenticated account still has no wallet and one must be
  *   created silently (idempotent, never a duplicate);
  * - whether an authenticated embedded wallet should be attached to the
- *   session automatically, so a login brings the same wallet back.
+ *   session automatically, so a login brings the same wallet back;
+ * - the account's ONE Bitcoin wallet (Privy extended-chain
+ *   bitcoin-segwit): detected from the account's linked accounts and
+ *   created silently once when missing — never a second one.
  *
  * No React and no Privy SDK import: everything here is unit tested.
  */
@@ -29,6 +32,7 @@ export type SelectedWalletLike = {
 const EMBEDDED_WALLET_CLIENTS = ["privy", "privy-v2"];
 
 const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const BITCOIN_ADDRESS_PATTERN = /^(bc1[a-zA-HJ-NP-Z0-9]{11,71}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/;
 
 /** True when a wallet client type is Privy's own embedded wallet. */
 export function isEmbeddedWalletClient(value: unknown): boolean {
@@ -45,6 +49,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 function isEthereum(record: Record<string, unknown>): boolean {
   const chainType = record.chainType ?? record.chain_type;
   if (typeof chainType === "string" && chainType.toLowerCase() === "solana") return false;
+  if (typeof chainType === "string" && chainType.toLowerCase().startsWith("bitcoin")) return false;
   const chainId = record.chainId ?? record.chain_id;
   if (typeof chainId === "string" && /^solana/i.test(chainId)) return false;
   return true;
@@ -52,9 +57,9 @@ function isEthereum(record: Record<string, unknown>): boolean {
 
 /**
  * The account's embedded wallet from Privy's connected list. External
- * wallets and Solana wallets are ignored, and when several embedded
- * wallets exist the primary (non-imported, lowest index) one wins, so the
- * address stays stable across logins.
+ * wallets, Solana wallets and Bitcoin wallets are ignored, and when
+ * several embedded wallets exist the primary (non-imported, lowest
+ * index) one wins, so the address stays stable across logins.
  */
 export function primaryEmbeddedWallet<T extends EmbeddedWalletLike>(
   wallets: readonly T[] | null | undefined,
@@ -80,9 +85,9 @@ export function primaryEmbeddedWallet<T extends EmbeddedWalletLike>(
 }
 
 /**
- * True when the authenticated Privy user already has an embedded Ethereum
- * wallet on the account (even if the connected-wallet list has not caught
- * up yet). Used to avoid ever creating a second wallet.
+ * True when the authenticated Privy user already has an embedded
+ * Ethereum wallet on the account (even if the connected-wallet list has
+ * not caught up yet). Used to avoid ever creating a second wallet.
  */
 export function hasEmbeddedWalletOnUser(
   linkedAccounts: readonly unknown[] | null | undefined,
@@ -98,6 +103,31 @@ export function hasEmbeddedWalletOnUser(
       isEthereum(record)
     );
   });
+}
+
+/**
+ * The account's ONE Bitcoin wallet (Privy extended-chain SegWit wallet)
+ * from the user's linked accounts. Bitcoin wallets are a different chain
+ * type from the EVM embedded wallet and never replace it.
+ */
+export function bitcoinWalletAddressFromUser(
+  linkedAccounts: readonly unknown[] | null | undefined,
+): string | null {
+  if (!Array.isArray(linkedAccounts)) return null;
+  for (const account of linkedAccounts) {
+    const record = asRecord(account);
+    if (!record || record.type !== "wallet") continue;
+    const chainType = String(record.chainType ?? record.chain_type ?? "").toLowerCase();
+    if (chainType !== "bitcoin-segwit" && chainType !== "bitcoin-taproot") continue;
+    if (typeof record.address === "string" && BITCOIN_ADDRESS_PATTERN.test(record.address)) {
+      return record.address;
+    }
+  }
+  return null;
+}
+
+export function hasBitcoinWalletOnUser(linkedAccounts: readonly unknown[] | null | undefined): boolean {
+  return bitcoinWalletAddressFromUser(linkedAccounts) !== null;
 }
 
 export type CreateEmbeddedWalletInput = {
@@ -119,10 +149,29 @@ export function shouldCreateEmbeddedWallet(input: CreateEmbeddedWalletInput): bo
   return !input.alreadyAttempted;
 }
 
+export type CreateBitcoinWalletInput = {
+  ready: boolean;
+  authenticated: boolean;
+  walletsReady: boolean;
+  hasBitcoinOnUser: boolean;
+  alreadyAttempted: boolean;
+};
+
 /**
- * The "user already has an embedded wallet" race (automatic creation and a
- * manual create both ran): that is success, not an error — the existing
- * wallet is kept.
+ * The same idempotent rule for the account's ONE Bitcoin wallet: create
+ * it silently once for a signed-in account that has none, never a second.
+ */
+export function shouldCreateBitcoinWallet(input: CreateBitcoinWalletInput): boolean {
+  if (!input.ready || !input.authenticated || !input.walletsReady) return false;
+  if (input.hasBitcoinOnUser) return false;
+  return !input.alreadyAttempted;
+}
+
+/**
+ * The "user already has an embedded wallet" race (automatic creation and
+ * a manual create both ran): that is success, not an error — the
+ * existing wallet is kept. Covers the Bitcoin wallet's "already exists"
+ * errors from the extended-chain creation too.
  */
 export function isEmbeddedWalletAlreadyExistsError(error: unknown): boolean {
   const record = asRecord(error);
