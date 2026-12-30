@@ -1,2 +1,2 @@
-first real line
-second real line
+literal line 1
+literal line 2
