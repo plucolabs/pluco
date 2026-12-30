@@ -2,7 +2,9 @@
 
 PLUCO runs as a server-rendered Next.js app on Cloudflare Workers
 (https://pluco.vectolith.workers.dev, via OpenNext; see `docs/hosting.md`).
-Two sign-in systems are live, and they are separate identities:
+PLUCO has ONE kind of account: the wallet. There is no account type or role,
+no separate creator account and no approval gate — the same account collects
+and creates at will.
 
 ## Privy embedded wallet (email / Google / passkey)
 
@@ -16,16 +18,36 @@ Two sign-in systems are live, and they are separate identities:
 - The bridge is dynamically imported only when a public Privy App ID is
   configured, keeping the SDK out of the initial bundle.
 
-## Supabase Auth (PLUCO email/password accounts)
+## Uploads: the same wallet, via Sign-In with Ethereum
 
-- Email/password accounts use Supabase Auth. The browser client is
-  `lib/supabase.ts` (public URL and publishable key only — no service-role
-  key belongs in browser code), and `components/account/account-gate.tsx`
-  restores sessions, signs users in, and creates accounts.
-- Configure email confirmation, password policy, leaked-password protection,
-  SMTP, and recovery behavior in the Supabase project. Test sign-up,
-  confirmation, sign-in, session restoration, recovery, and sign-out before
-  changing account flows.
+- The gate (`components/account/account-gate.tsx`), Creator Studio, launch,
+  mint and sell all gate on the connected wallet account — there is no
+  separate email/password sign-in screen.
+- Artwork and collection-profile uploads need a Supabase Storage session.
+  `lib/wallet-session.ts` obtains one for the SAME wallet: the wallet signs
+  one EIP-4361 message (no transaction, no gas) and
+  `supabase.auth.signInWithWeb3` verifies it, creating/using a Supabase user
+  whose `web3` identity is keyed by the wallet address. No password, no
+  email. `lib/account-identity.ts` holds the message and link rules.
+- Enable the **Web3 (Ethereum)** provider on the Supabase project
+  (Authentication → Providers → Web3 Wallet, or
+  `[auth.web3.ethereum] enabled = true`). Without it, uploads fail with a
+  clear message and everything else still works.
+- `supabase/migrations/20261230000100_pluco_wallet_account.sql` restricts
+  storage writes to wallet accounts in their own uid folder
+  (`public.pluco_is_wallet_account()`), so a legacy email/password Supabase
+  session can no longer write.
+- The Supabase client in `lib/supabase.ts` carries the public URL and
+  publishable key only — no service-role key belongs in browser code.
+- Logging (privacy): see `app/legal/page.tsx`.
+
+## Legacy creator accounts
+
+Email/password Supabase accounts from before this change are not deleted,
+and every file they uploaded stays public at its existing URL. There is no
+separate creator login anymore; those users sign in with the wallet login
+using the same email (or Google) and a wallet is created — Studio then shows
+the collections tied to their wallet address.
 
 ## External wallets
 
@@ -36,11 +58,10 @@ there is no Reown/AppKit integration. A legacy device wallet
 unlocked or restored from its seed phrase for recovery; new wallets come
 from Privy sign-in instead.
 
-A PLUCO account and a connected wallet are separate identities. Signing in
-does not by itself prove ownership of an external wallet or authorize
-marketplace transactions; every transaction is signed by the wallet the user
-chooses. Any future wallet linking must verify a one-time wallet signature
-challenge rather than trusting a connected address alone.
+A connected wallet is used for the session and signs its own transactions;
+the upload session is bound to that wallet by the signed Sign-In with
+Ethereum message, never by trusting a connected address alone.
+Disconnecting the wallet signs out of the upload session on that browser.
 
 ## Optional self-hosted Keycloak scaffold
 
@@ -59,5 +80,5 @@ publicly, and never put provider credentials or administrator passwords in
 `NEXT_PUBLIC_*`.
 
 Before switching providers, document the migration and account-linking plan
-and prove that existing Supabase and Privy users can retain access without
-accidental account duplication or takeover.
+and prove that existing wallets retain access without accidental account
+duplication or takeover.
