@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CONTRACT_DIR="${PLUCO_CORE_DIR:-$ROOT_DIR/pluco-core}"
-MANIFEST="$CONTRACT_DIR/art/deployments/unified-marketplace-base.json"
+MANIFEST="$CONTRACT_DIR/deployments/unified-marketplace-base.json"
 RPC_URL="${BASE_RPC_URL:-https://mainnet.base.org}"
 
 for command in forge cast jq python3; do
@@ -35,7 +35,7 @@ actual_block="$(cast to-dec "$(jq -er '.blockNumber' <<<"$receipt")")"
 code="$(cast code "$address" --rpc-url "$RPC_URL")"
 [[ "$code" != "0x" ]] || { echo "No runtime code at $address." >&2; exit 1; }
 python3 "$ROOT_DIR/contracts/scripts/verify-runtime-bytecode.py" \
-  "$CONTRACT_DIR/out/PLUCOMarketplace.sol/PLUCOMarketplace.json" "$code" "PLUCOMarketplace"
+  "$CONTRACT_DIR/out/PlucoMarketplace.sol/PlucoMarketplace.json" "$code" "PlucoMarketplace"
 
 assert_equal() {
   local label="$1" actual="$2" expected="$3"

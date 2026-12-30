@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CORE_DIR="${PLUCO_CORE_DIR:-$ROOT_DIR/pluco-core}"
-MANIFEST="$CORE_DIR/art/deployments/base.json"
+MANIFEST="$CORE_DIR/legacy/deployments/base.json"
 BASE_RPC_URL="${BASE_RPC_URL:-https://mainnet.base.org}"
 
 if ! command -v jq >/dev/null 2>&1; then
@@ -108,6 +108,9 @@ verify_transaction "mint" "$(manifest_value '.transactions.mint')" "$originals"
 verify_transaction "list" "$(manifest_value '.transactions.list')" "$marketplace"
 verify_transaction "buy" "$(manifest_value '.transactions.buy')" "$marketplace"
 verify_transaction "withdraw" "$(manifest_value '.transactions.withdraw')" "$marketplace"
+
+# Legacy deployed sources live outside forge src; build their artifacts explicitly.
+(cd "$CORE_DIR" && forge build --contracts legacy/VectolithRegistry.sol legacy/VectolithMarketplace.sol)
 
 verify_runtime_bytecode() {
   local label="$1"

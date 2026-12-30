@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const coreDir = process.env.PLUCO_CORE_DIR ?? resolve(root, "pluco-core");
-const deployment = JSON.parse(readFileSync(resolve(coreDir, "art/deployments/base.json"), "utf8"));
+const deployment = JSON.parse(readFileSync(resolve(coreDir, "legacy/deployments/base.json"), "utf8"));
 const config = JSON.parse(readFileSync(resolve(root, "public/config.json"), "utf8"));
 
 const sameAddress = (actual, expected, label) => {

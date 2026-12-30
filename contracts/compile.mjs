@@ -47,7 +47,7 @@ if (errors.length) {
 }
 
 fs.mkdirSync(path.join(root, "artifacts"), { recursive: true });
-const wanted = ["VectolithOriginals", "VectolithRegistry", "VectolithMarketplace", "PLUCOMarketplace", "PLUCOUSDCMarketplace"];
+const wanted = ["PlucoCollection", "PlucoRegistry", "PlucoMarketplace", "PlucoFactory", "PlucoStorefront", "PlucoCreatorAttestation"];
 let written = 0;
 for (const [file, contracts] of Object.entries(out.contracts)) {
   for (const [name, c] of Object.entries(contracts)) {
