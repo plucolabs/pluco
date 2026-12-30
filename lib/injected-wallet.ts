@@ -1,3 +1,5 @@
+import { addChainParams, evmChainById, type EvmChain } from "./chains.ts";
+
 export type InjectedProvider = {
   request: (args: { method: string; params?: unknown[] | object }) => Promise<unknown>;
   on?: (event: string, listener: (...args: unknown[]) => void) => void;
@@ -71,27 +73,30 @@ export async function readChainId(provider: InjectedProvider): Promise<number> {
   return Number(BigInt(value));
 }
 
-export async function switchToBase(provider: InjectedProvider): Promise<void> {
-  if (await readChainId(provider) === BASE_CHAIN_ID) return;
+/**
+ * Switch the wallet to any supported EVM chain (lib/chains.ts): asks
+ * wallet_switchEthereumChain first and only adds the chain (EIP-3085)
+ * when the wallet says it is unknown (4902). No transaction is sent.
+ */
+export async function switchToChain(provider: InjectedProvider, target: EvmChain): Promise<void> {
+  if (await readChainId(provider) === target.chainId) return;
+  const hex = "0x" + target.chainId.toString(16);
   try {
-    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BASE_CHAIN_HEX }] });
+    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
   } catch (error) {
     if ((error as { code?: number } | null)?.code !== 4902) throw error;
-    await provider.request({
-      method: "wallet_addEthereumChain",
-      params: [{
-        chainId: BASE_CHAIN_HEX,
-        chainName: "Base",
-        nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-            rpcUrls: [process.env.NEXT_PUBLIC_BASE_RPC_URL || "https://mainnet.base.org"],
-        blockExplorerUrls: ["https://basescan.org"],
-      }],
-    });
-    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BASE_CHAIN_HEX }] });
+    await provider.request({ method: "wallet_addEthereumChain", params: [addChainParams(target)] });
+    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
   }
-  if (await readChainId(provider) !== BASE_CHAIN_ID) {
-    throw new Error("The wallet did not switch to Base. No transaction was sent.");
+  if (await readChainId(provider) !== target.chainId) {
+    throw new Error("The wallet did not switch to " + target.name + ". No transaction was sent.");
   }
+}
+
+export async function switchToBase(provider: InjectedProvider): Promise<void> {
+  const base = evmChainById(BASE_CHAIN_ID);
+  if (!base) throw new Error("Base is not configured.");
+  await switchToChain(provider, base);
 }
 
 export type RawSdkProvider = {

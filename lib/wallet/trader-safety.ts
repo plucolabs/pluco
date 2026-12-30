@@ -8,13 +8,17 @@
 /**
  * LI.FI contracts on Base (8453), verified 2026-12-28 against the live
  * https://li.quest/v1/chains response for chain 8453: diamondAddress,
- * permit2 and permit2Proxy are exactly these three addresses. That is
- * the whole allowlist: a quote whose transaction destination is not
- * the diamond, or whose approval spender is not one of the three, is
- * rejected outright — arbitrary calldata to an unknown router is
- * never trusted, disclosed-and-signed, or approved. If LI.FI ever
- * routes through another contract, it must be added here explicitly
- * with the li.quest evidence, not waved through at runtime.
+ * permit2 and permit2Proxy are exactly these three addresses. The same
+ * three addresses are reported for every supported EVM chain (Ethereum,
+ * Base, Arbitrum, Optimism, Polygon, BNB Smart Chain, Avalanche) in the
+ * 2026-12-30 https://li.quest/v1/chains response — that shared set is
+ * LIFI_EVM_CHAIN_IDS below. That is the whole allowlist per chain: a
+ * quote whose transaction destination is not the diamond, or whose
+ * approval spender is not one of the three, is rejected outright —
+ * arbitrary calldata to an unknown router is never trusted, disclosed-
+ * and-signed, or approved. If LI.FI ever routes through another
+ * contract, it must be added here explicitly with the li.quest
+ * evidence, not waved through at runtime.
  */
 export const LIFI_DIAMOND_BASE = "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE";
 export const LIFI_PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
@@ -26,6 +30,17 @@ export const LIFI_SPENDER_ALLOWLIST: ReadonlySet<string> = new Set([
   LIFI_DIAMOND_BASE.toLowerCase(),
   LIFI_PERMIT2.toLowerCase(),
   LIFI_PERMIT2_PROXY_BASE.toLowerCase(),
+]);
+
+/** EVM chains whose LI.FI diamond/Permit2/Permit2Proxy match the allowlist above (li.quest/v1/chains, 2026-12-30). */
+export const LIFI_EVM_CHAIN_IDS: ReadonlySet<number> = new Set([
+  1, // Ethereum
+  8453, // Base
+  42161, // Arbitrum One
+  10, // OP Mainnet
+  137, // Polygon
+  56, // BNB Smart Chain
+  43114, // Avalanche C-Chain
 ]);
 
 function lower(value: string | null | undefined): string {
@@ -40,6 +55,24 @@ export function isAllowlistedLifiRouter(address: string | null | undefined): boo
 /** True only for diamond / Permit2 / Permit2Proxy — the sole spenders. */
 export function isAllowlistedLifiSpender(address: string | null | undefined): boolean {
   return LIFI_SPENDER_ALLOWLIST.has(lower(address));
+}
+
+/** Chain-aware router allowlist: the chain must be in the supported set and the router must be the diamond. */
+export function isAllowlistedLifiRouterOnChain(chainId: number | null | undefined, address: string | null | undefined): boolean {
+  return (
+    typeof chainId === "number" &&
+    LIFI_EVM_CHAIN_IDS.has(chainId) &&
+    isAllowlistedLifiRouter(address)
+  );
+}
+
+/** Chain-aware spender allowlist: the chain must be in the supported set and the spender one of the three contracts. */
+export function isAllowlistedLifiSpenderOnChain(chainId: number | null | undefined, address: string | null | undefined): boolean {
+  return (
+    typeof chainId === "number" &&
+    LIFI_EVM_CHAIN_IDS.has(chainId) &&
+    isAllowlistedLifiSpender(address)
+  );
 }
 
 /**
@@ -60,9 +93,13 @@ export type QuoteSnapshot = {
   slippageBps: number;
   /** Unverified-token acknowledgement captured when the quote was taken. */
   acknowledgeUnverified: boolean;
+  /** Chain the input token lives on (EVM chain id or the Bitcoin LI.FI id). */
+  fromChainId?: number;
+  /** Chain the output token lands on. */
+  toChainId?: number;
 };
 
-/** Exact snapshot equality (addresses/account case-insensitive). */
+/** Exact snapshot equality (addresses/account case-insensitive, chains when present). */
 export function quoteSnapshotMatches(a: QuoteSnapshot, b: QuoteSnapshot): boolean {
   return (
     lower(a.account) === lower(b.account) &&
@@ -70,7 +107,9 @@ export function quoteSnapshotMatches(a: QuoteSnapshot, b: QuoteSnapshot): boolea
     lower(a.toAddress) === lower(b.toAddress) &&
     a.rawAmount === b.rawAmount &&
     a.slippageBps === b.slippageBps &&
-    a.acknowledgeUnverified === b.acknowledgeUnverified
+    a.acknowledgeUnverified === b.acknowledgeUnverified &&
+    (a.fromChainId === undefined || b.fromChainId === undefined || a.fromChainId === b.fromChainId) &&
+    (a.toChainId === undefined || b.toChainId === undefined || a.toChainId === b.toChainId)
   );
 }
 
@@ -237,20 +276,32 @@ export function recipientWarning(
 /** Tether on Base: approve() reverts when changing a non-zero allowance. */
 export const USDT_BASE = "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2";
 
+/** Tether-family tokens that require resetting a non-zero allowance to zero first, keyed by chain + address. */
+const ZERO_FIRST_TOKENS: ReadonlySet<string> = new Set([
+  (8453 + ":" + USDT_BASE).toLowerCase(),
+  (1 + ":" + "0xdAC17F958D2ee523a2206206994597C13D831ec7").toLowerCase(),
+  (42161 + ":" + "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9").toLowerCase(),
+  (10 + ":" + "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58").toLowerCase(),
+  (137 + ":" + "0xc2132D05D31c914a87C6611C10748AEb04B58e8F").toLowerCase(),
+  (56 + ":" + "0x55d398326f99059fF775485246999027B3197955").toLowerCase(),
+  (43114 + ":" + "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7").toLowerCase(),
+]);
+
 /**
  * USDT-style tokens require resetting a non-zero allowance to zero
- * before approving a different amount. Applies to USDT on Base.
+ * before approving a different amount. Defaults to USDT on Base when no
+ * chain id is given (the original behaviour); pass chainId for any
+ * other chain.
  */
 export function approvalNeedsZeroFirst(
   tokenAddress: string,
   currentAllowance: bigint,
-  required: bigint
+  required: bigint,
+  chainId: number = 8453
 ): boolean {
-  return (
-    lower(tokenAddress) === USDT_BASE.toLowerCase() &&
-    currentAllowance > 0n &&
-    currentAllowance < required
-  );
+  if (currentAllowance <= 0n || currentAllowance >= required) return false;
+  const key = (String(chainId) + ":" + lower(tokenAddress)).toLowerCase();
+  return ZERO_FIRST_TOKENS.has(key);
 }
 
 /** Dedupe (case-insensitive) and cap a saved-token address list. */
