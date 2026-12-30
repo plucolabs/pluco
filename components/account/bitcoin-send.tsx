@@ -122,7 +122,7 @@ export function BitcoinSend({
         throw new Error("Enter a valid mainnet Bitcoin address (bc1…, 1… or 3…). Testnet and unsupported address types are not accepted.");
       }
       if (recipient.toLowerCase() === address.toLowerCase()) {
-        throw new Error("That recipient is this same Bitcoin wallet. Enter a different destination address.");
+        throw new Error("That recipient is this same wallet. Enter a different destination address.");
       }
       const recipientScript = bitcoinAddressScript(recipient);
       const amountSats = parseBtcToSats(amount);
@@ -217,7 +217,7 @@ export function BitcoinSend({
       {!usable ? (
         <p role="status" className="mt-3 max-w-[520px] rounded-lg border border-line bg-ink px-3 py-2 text-[12px] leading-5 text-body">
           {unavailable
-            ? "Bitcoin actions are unavailable right now: the sign-in project does not have Bitcoin extended-chain wallets enabled for this account. Your EVM wallet is unaffected."
+            ? "Bitcoin actions are unavailable right now: the sign-in project does not have Bitcoin extended-chain wallets enabled for this account. Your EVM Wallet's other assets are unaffected."
             : "Bitcoin sending is unavailable for this wallet right now because its signing key is not available on the account. Nothing can be sent; your BTC stays at this address."}
         </p>
       ) : null}

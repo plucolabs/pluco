@@ -198,6 +198,7 @@ export function Navbar() {
         // Slide-over drawer: lock body scroll, move focus inside, trap Tab,
         // close on Escape, and return focus to the menu button on close.
         menuOpenerRef.current = document.activeElement as HTMLElement | null;
+        const menuButton = menuButtonRef.current;
         const previousOverflow = document.body.style.overflow;
         document.body.style.overflow = "hidden";
         const drawer = menuRef.current;
@@ -228,7 +229,7 @@ export function Navbar() {
           document.body.style.overflow = previousOverflow;
           document.removeEventListener("keydown", onKeyDown);
           if (menuOpenerRef.current?.isConnected) menuOpenerRef.current.focus();
-          else menuButtonRef.current?.focus();
+          else menuButton?.focus();
         };
       }, [menuOpen]);
 

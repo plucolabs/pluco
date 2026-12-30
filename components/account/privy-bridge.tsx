@@ -318,7 +318,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
       bitcoinUnavailable: bitcoinUnavailable && !bitcoinAddress,
       signBitcoinHash: async (hash: string) => {
         if (!authenticated || !bitcoinAddress) {
-          throw new Error("Your Bitcoin wallet is not ready yet.");
+          throw new Error("The wallet's Bitcoin address is not ready yet.");
         }
         if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
           throw new Error("Invalid Bitcoin signature hash.");
@@ -332,7 +332,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
       },
       exportBitcoin: async (address?: string) => {
         if (!authenticated || !bitcoinAddress) {
-          throw new Error("Your Bitcoin wallet is not ready to export yet.");
+          throw new Error("The wallet's Bitcoin address is not ready to export yet.");
         }
         await exportExtendedWallet({ address: address || bitcoinAddress });
       },
@@ -419,7 +419,7 @@ export default function PrivyBridge({ appId, onControls, onSession, onLoginError
       accentColor: "#ffffff",
       logo: window.location.origin + basePath + "/brand/pluco-wordmark-white.png",
       landingHeader: "Log in or sign up",
-      loginMessage: "Your wallet is created automatically — one EVM wallet for every supported chain and one Bitcoin wallet, synced across devices.",
+      loginMessage: "Your EVM Wallet is created automatically — one wallet for every supported EVM chain and Bitcoin, synced across devices.",
     },
     embeddedWallets: {
       // Creates the wallet on first sign-in for accounts that have none;

@@ -65,7 +65,7 @@ const features = [
   {
     icon: ShieldCheck,
     title: "A wallet for every chain",
-    body: "One EVM wallet address works on Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche, plus a Bitcoin wallet — created with your account or brought from any wallet app.",
+    body: "One EVM Wallet: its address works on every supported EVM chain, and it holds Bitcoin too — created with your account or brought from any wallet app.",
   },
   {
     icon: Layers,
@@ -98,7 +98,7 @@ const faqs = [
   },
   {
     q: "Which chain is PLUCO on?",
-    a: "The marketplace runs on Base mainnet: gas is paid in ETH, and prices and sales are denominated in ETH. Your wallet is one EVM address that works on Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche — plus a Bitcoin wallet.",
+    a: "The marketplace runs on Base mainnet: gas is paid in ETH, and prices and sales are denominated in ETH. Your EVM Wallet is one EVM address that works on every supported EVM chain, and it holds Bitcoin too.",
   },
   {
     q: "How do collectors pay?",

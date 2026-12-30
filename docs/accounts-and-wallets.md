@@ -3,11 +3,12 @@
 PLUCO has ONE kind of account: the wallet. Anyone who signs in with a wallet
 can collect AND create at will — there is no account type or role, no separate
 creator signup, and no approval gate. A Privy sign-in (email, Google or
-passkey) creates the account's embedded wallet automatically; external wallets
-(MetaMask, Coinbase Wallet, WalletConnect) connect the same way. One wallet
-per account: its address works on every EVM chain the app supports, and the
-same account collects and creates. Embedded accounts also get ONE Bitcoin
-wallet (a separate address), created with the account.
+passkey) creates the account's embedded EVM Wallet automatically; external
+wallets (MetaMask, Coinbase Wallet, WalletConnect) connect the same way. One
+wallet per account, named EVM Wallet in the account's wallet surfaces: its
+single EVM address works on every EVM chain the app supports, and the same
+wallet holds Bitcoin at its Bitcoin address. The same account collects and
+creates.
 
 PLUCO never holds user keys or funds in any of them.
 
@@ -33,15 +34,15 @@ embedded EVM wallet for the account.
   signs out of the embedded wallet and ends the upload session it was
   linked to; the next sign-in brings the same wallet back.
 - Recovery phrase and private key: when the user wants them, the wallet
-  settings (the connected wallet on the Connect page) have a guarded
-  export section — risk warning, confirmation checkbox, then "Reveal
-  recovery phrase" opens Privy's secure export window, where the user can
-  view or copy the recovery phrase or private key. The same guarded export
-  exists for the account's Bitcoin wallet (its own recovery phrase/private
-  key). The key material is
-  assembled in a separate secure window: PLUCO never receives it, never
-  shows it in its own page, never logs it and never stores it. The
-  confirmation clears when the window closes or the wallet changes.
+  settings (the connected wallet on the Connect page and the EVM Wallet
+  section) have one guarded export section covering the whole wallet — risk
+  warning, confirmation checkbox, then reveal buttons for the EVM recovery
+  phrase and the wallet's Bitcoin recovery phrase. Each opens Privy's
+  secure export window, where the user can view or copy the recovery phrase
+  or private key. The key material is assembled in a separate secure window:
+  PLUCO never receives it, never shows it in its own page, never logs it
+  and never stores it. The confirmation clears when the window closes or
+  the wallet changes.
 - Custody: the wallet is Privy's embedded wallet, controlled through the
   user's Privy sign-in. PLUCO never sees or holds its keys, and only the
   public Privy App ID is configured in the browser
@@ -55,29 +56,37 @@ embedded EVM wallet for the account.
   for you.
 - The user funds the wallet themselves and pays their own gas. No sponsored
   gas: PLUCO pays nothing for user transactions.
-- Multi-chain, one address: the embedded wallet is one EVM key, so its single
-  address is valid on every supported EVM chain — Base (8453), Ethereum (1),
-  Arbitrum One (42161), OP Mainnet (10), Polygon (137), BNB Smart Chain (56)
-  and Avalanche C-Chain (43114). Holding tokens on any of them needs no bridge
-  or second wallet; a transaction is sent on whichever chain the wallet is
-  switched to. The supported chain list, each chain's RPC/explorer and the
-  verified token list per chain live in `lib/chains.ts`.
+- One wallet, one EVM address: the embedded wallet is one EVM key, so its
+  single address is valid on every supported EVM chain — Base (8453) first,
+  then Ethereum (1), Arbitrum One (42161), OP Mainnet (10), Polygon (137),
+  BNB Smart Chain (56), Avalanche C-Chain (43114), Linea (59144), Scroll
+  (534352), zkSync Era (324), Mantle (5000), Gnosis (100), Celo (42220),
+  Sonic (146), Berachain (80094), Unichain (130), Ink (57073), World Chain
+  (480), HyperEVM (999), Monad (143), Sei (1329), Flare (14) and Katana
+  (747474). Holding tokens on any of them needs no bridge or second wallet;
+  a transaction is sent on whichever chain the wallet is switched to. Each
+  chain carries its own native token identity (Celo's native CELO is an
+  ERC-20, Gnosis is xDAI), Multicall3 address, RPC/explorer and verified
+  curated token list in `lib/chains.ts`.
 - Trading across chains: the token market (`components/market/base-token-market.tsx`)
   gets live quotes from LI.FI for same-chain swaps and cross-chain transfers
   between any of those EVM chains, can send to Bitcoin, and can sell native BTC
-  from the account's Bitcoin wallet for an EVM token (or ETH) on any supported
-  EVM chain. Before signing an EVM transaction, the transaction destination
-  must be the verified LI.FI diamond for the pay chain and any approval spender
-  must be diamond/Permit2/Permit2Proxy (the same three addresses on all seven
-  chains, checked from https://li.quest/v1/chains on 2026-12-30); anything else
-  is rejected. Quotes are bound to the account, chains, tokens, amount,
+  from the account's EVM Wallet for an EVM token (or ETH) on any supported
+  EVM chain. BTC is one asset of the same wallet. Before signing an EVM
+  transaction, the transaction destination must be the chain's verified LI.FI
+  diamond and any approval spender must be that chain's diamond, Permit2 or
+  Permit2 proxy (a per-chain allowlist, each set read from
+  https://li.quest/v1/chains on 2026-12-30); anything else is rejected. Quotes are bound to the account, chains, tokens, amount,
   slippage and unverified-token acknowledgement, and expire after 30 seconds.
   Gas is paid in the pay chain's own native token (ETH, POL, BNB or AVAX).
-- Bitcoin wallet: a signed-in embedded account gets one Bitcoin wallet (Privy
-  extended-chain `bitcoin-segwit`, native SegWit P2WPKH) created silently once
-  and restored from the account's linked wallets on every login — never a
-  second one. Its address can receive BTC and its confirmed balance is read
-  from mempool.space. Sending BTC to any mainnet Bitcoin address and selling
+- Bitcoin in the EVM Wallet: a signed-in embedded account's EVM Wallet holds
+  Bitcoin at its Bitcoin address (Privy extended-chain `bitcoin-segwit`,
+  native SegWit P2WPKH), created silently once and restored from the
+  account's linked wallets on every login — never a second wallet. Its
+  address can receive BTC and its confirmed balance is read from
+  mempool.space. It is shown as one asset of the EVM Wallet (balance list,
+  Receive network picker, Send asset picker and the one recovery section),
+  never as a separate Bitcoin wallet. Sending BTC to any mainnet Bitcoin address and selling
   BTC for an EVM token are available in the app:
   - The Privy web SDK (`@privy-io/react-auth/extended-chains`) exposes no
     sendTransaction/signPSBT for Bitcoin; it only signs raw hashes
@@ -105,9 +114,9 @@ embedded EVM wallet for the account.
     mempool.space rather than retrying.
   - If the Privy app does not have Bitcoin extended chains enabled (the wallet
     cannot be created or its public key/signer is unavailable), the UI shows a
-    plain unavailable message instead of failing silently; the EVM wallet is
-    unaffected. The recovery phrase/private key can still be exported (below)
-    to a Bitcoin wallet app.
+    plain unavailable message instead of failing silently; the EVM Wallet's
+    other assets are unaffected. The recovery phrase/private key can still be
+    exported (below) to a Bitcoin wallet app.
 - Official logos: every chain shows its own mark (`public/chains/*.svg`, from
   the LI.FI chain list, which republishes each chain's brand asset) and
   curated tokens show their official logo (self-hosted in `public/tokens` or

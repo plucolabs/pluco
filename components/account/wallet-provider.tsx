@@ -675,7 +675,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       if (!controls.exportBitcoin) {
         throw new Error("Bitcoin recovery export is not available right now. Reload the page and try again.");
       }
-      if (!controls.bitcoinAddress) throw new Error("Your Bitcoin wallet is not ready yet.");
+      if (!controls.bitcoinAddress) throw new Error("The wallet's Bitcoin address is not ready yet.");
       await controls.exportBitcoin(controls.bitcoinAddress);
       return;
     }
@@ -692,13 +692,13 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const signBitcoinHash = useCallback(async (hash: string) => {
     const current = selectedRef.current;
     if (!current || current.rdns !== "privy") {
-      throw new Error("Bitcoin signing is only available for your email wallet's Bitcoin wallet.");
+      throw new Error("Bitcoin signing is only available for the email EVM Wallet.");
     }
     const controls = privyControls.current;
     if (!controls) {
       throw new Error("Bitcoin signing is not available right now. Reload the page and try again.");
     }
-    if (!controls.bitcoinAddress) throw new Error("Your Bitcoin wallet is not ready yet.");
+    if (!controls.bitcoinAddress) throw new Error("The wallet's Bitcoin address is not ready yet.");
     return controls.signBitcoinHash(hash);
   }, []);
 
