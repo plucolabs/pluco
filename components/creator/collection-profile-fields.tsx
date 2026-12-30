@@ -11,7 +11,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
-import { supabaseBrowser } from "@/lib/supabase";
 import { uploadCollectionProfile } from "@/lib/artwork-storage";
 import { isSquareDimensions, squareCropRect, validateArtworkFile } from "@/lib/artwork";
 
@@ -57,6 +56,9 @@ export async function publishCollectionProfile(
   form: CollectionProfileForm,
   externalLink?: string
 ): Promise<string> {
+  // Supabase Auth loads on demand so its client library stays out of the
+  // Creator Studio / launch initial bundles.
+  const { supabaseBrowser } = await import("@/lib/supabase");
   const supabase = supabaseBrowser();
   const { data, error } = await supabase.auth.getSession();
   if (error) throw new Error("Could not verify your PLUCO account: " + error.message);

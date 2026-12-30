@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { BookOpen, CheckCircle2, ImagePlus, Loader2, TriangleAlert, UploadCloud } from "lucide-react";
-import { supabaseBrowser } from "@/lib/supabase";
 import { uploadArtworkAndMetadata } from "@/lib/artwork-storage";
 import { parseTraitsWithWarnings, validateArtworkFile } from "@/lib/artwork";
 
@@ -82,6 +81,9 @@ export function ArtworkUploader({
     setBusy(true);
     setStatus("Uploading artwork and metadata…");
     try {
+      // Supabase Auth loads on demand so its client library stays out of
+      // the page bundle until an upload is actually started.
+      const { supabaseBrowser } = await import("@/lib/supabase");
       const supabase = supabaseBrowser();
       const { data, error } = await supabase.auth.getSession();
       if (error) throw new Error("Could not verify your PLUCO account: " + error.message);
