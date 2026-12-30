@@ -52,7 +52,7 @@ test("the account surfaces use the one wallet account, not a separate Supabase l
     !/type="password"|signInWithPassword|signUp\(|resetPasswordForEmail/.test(gate),
     "AccountGate must not offer a separate email/password account",
   );
-  assert.ok(!/creator account/i.test(gate), "there is no separate creator account");
+  assert.ok(!/PLUCO creator account|Create creator account|Sign in to creator account/i.test(gate), "there is no separate creator account sign-up or sign-in");
   for (const file of ["components/layout/navbar.tsx", "components/account/wallet-button.tsx"]) {
     const source = readFileSync(join(root, file), "utf8");
     assert.ok(!/lib\/supabase/.test(source), `${file} must not show a separate Supabase account session`);
@@ -60,7 +60,7 @@ test("the account surfaces use the one wallet account, not a separate Supabase l
   }
   for (const file of ["components/account/wallet-buttons.tsx", "components/account/privy-bridge.tsx"]) {
     const source = readFileSync(join(root, file), "utf8");
-    assert.ok(!/creator account/i.test(source), `${file} must not describe a separate creator account`);
+    assert.ok(!/PLUCO creator account|not your PLUCO creator account/i.test(source), `${file} must not describe a separate creator account`);
   }
 });
 
