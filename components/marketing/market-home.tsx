@@ -38,7 +38,7 @@ function CatalogError({ error, reload, className = "mt-6" }: { error: string; re
  * catalog says how old it is, and no catalog says so instead.
  */
 function liveLabel(state: { loading: boolean; catalog: unknown; error: string | null; stale: boolean; catalogAgeSeconds: number | null }, freshText: string): string {
-  if (!state.catalog) return state.loading ? "Reading Base…" : "Base data unavailable";
+  if (!state.catalog) return state.loading ? "Loading marketplace…" : "Marketplace data unavailable";
   if (state.stale) {
     const age = state.catalogAgeSeconds;
     const ageText = age === null ? "stale" : age < 120 ? `${age}s old` : `${Math.round(age / 60)}m old`;
@@ -95,14 +95,14 @@ export function FeaturedHero() {
       <div className="wrap relative z-10 py-10 sm:py-14">
         <div className="max-w-[720px]">
           <p className="rise glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium text-body">
-            <span className="live-dot" aria-hidden="true" /> {liveLabel({ loading, catalog, error, stale, catalogAgeSeconds }, "Live on Base mainnet")}
+            <span className="live-dot" aria-hidden="true" /> {liveLabel({ loading, catalog, error, stale, catalogAgeSeconds }, "Live marketplace")}
           </p>
           <h1 className="rise rise-1 mt-5 text-balance text-[38px] font-semibold leading-[1.02] tracking-[-0.04em] sm:text-[56px]">
-            Discover, collect and sell <span className="text-shine">art on Base</span>.
+            Discover, collect and sell <span className="text-shine">digital art</span>.
           </h1>
           <p className="rise rise-2 mt-4 max-w-[560px] text-[15px] leading-7 text-body">
             Your art deserves a market that treats it seriously. Independent creators launch
-            collections with a supply of up to 100,000 pieces and earn royalties on resales
+            collections with a supply of up to 200 pieces and earn royalties on resales
             through the PLUCO marketplace — onchain, with fees and registry rules disclosed up front.
           </p>
           <div className="rise rise-3 mt-7 flex flex-wrap gap-3">
@@ -117,13 +117,13 @@ export function FeaturedHero() {
 
         {loading ? (
           <div className="mt-10 flex min-h-[420px] items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-10 text-[13px] text-faint" role="status">
-            <Loader2 size={16} aria-hidden="true" className="animate-spin" /> Reading featured listings from Base…
+            <Loader2 size={16} aria-hidden="true" className="animate-spin" /> Reading featured listings…
           </div>
         ) : error && !items.length ? (
           <CatalogError error={error} reload={reload} className="mt-10" />
         ) : items.length ? (
           <>
-          <p className="mt-10 text-[12px] text-mute">Latest listings read from Base. <span className="text-faint">{CATALOG_SCAN_NOTE}</span></p>
+          <p className="mt-10 text-[12px] text-mute">Latest listings on PLUCO. <span className="text-faint">{CATALOG_SCAN_NOTE}</span></p>
           <div className="mt-3 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
             <FeaturedCard item={items[0]} large />
             <div className="grid grid-cols-2 gap-4">
@@ -137,8 +137,7 @@ export function FeaturedHero() {
           <EmptyState icon={Store} className="mt-10 rounded-2xl border border-dashed border-line-strong p-8">
             <h2 className="mt-4 text-[20px]">The market opens with its first listing.</h2>
             <p className="mx-auto mt-2 max-w-[440px] text-[13px] leading-6 text-mute">
-              No active listings in the current scan (the newest 220 per marketplace). Featured
-              pieces appear here as sellers list them.
+              No active listings right now. Featured pieces appear here as sellers list them.
             </p>
             <Link href="/mint" className="btn btn-light mt-5 h-10 px-5 text-[13px]"><Sparkles size={14} aria-hidden="true" />Mint the first piece</Link>
           </EmptyState>
@@ -193,7 +192,7 @@ export function TrendingTable() {
       ) : !rows.length ? (
         <EmptyState icon={Inbox} className="mt-6 rounded-2xl border border-line bg-surface px-5 py-8">
           <p className="mt-3 max-w-[480px] text-[13px] leading-6 text-mute">
-            No registered collections yet. Trending fills in from real Base registry and listing data —
+            No registered collections yet. Trending fills in from real registry and listing data —
             nothing is estimated.
           </p>
         </EmptyState>
@@ -262,7 +261,7 @@ export function TrendingTable() {
 
 // Category strings exactly as stored at launch (app/launch) and therefore
 // as they appear on catalog items; the strip only shows categories with
-// listings in the current scan, never zero-listing placeholders.
+// active listings, never zero-listing placeholders.
 const CATEGORIES = ["Digital Art", "Photography", "Music", "Gaming", "PFPs", "Generative", "3D", "Animation", "Collectibles"];
 
 export function CategoryStrip() {
@@ -285,7 +284,7 @@ export function CategoryStrip() {
           <div>
             <p className="eyebrow flex items-center gap-1.5"><LayoutGrid size={14} aria-hidden="true" /> Categories</p>
             <h2 id="categories-heading" className="mt-2 text-[24px] sm:text-[30px]">Browse by category</h2>
-            <p className="mt-1 text-[12px] text-faint">Only categories with listings in the current scan.</p>
+            <p className="mt-1 text-[12px] text-faint">Only categories with active listings right now.</p>
           </div>
           <Link href="/explore" className="link-underline inline-flex min-h-11 shrink-0 items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><Compass size={14} aria-hidden="true" />Explore all</Link>
         </div>
@@ -303,7 +302,7 @@ export function CategoryStrip() {
               </span>
               <span className="mt-3 block truncate text-[14px] font-semibold text-paper">{category}</span>
               <span className="num mt-0.5 block text-[12px] text-faint">
-                {compact(counts.get(category) ?? 0)} listed in scan
+                {compact(counts.get(category) ?? 0)} listed
               </span>
             </Link>
             );
@@ -335,7 +334,7 @@ export function NotableCollections() {
         <div>
           <p className="eyebrow flex items-center gap-1.5"><TrendingUp size={14} aria-hidden="true" /> Notable</p>
           <h2 id="notable-heading" className="mt-2 text-[26px] sm:text-[32px]">Notable collections</h2>
-          <p className="mt-1 max-w-[560px] text-[12px] leading-5 text-faint">Most listed right now in the catalog scan. {ACTIVITY_STATS_NOTE}</p>
+          <p className="mt-1 max-w-[560px] text-[12px] leading-5 text-faint">Most listed right now. {ACTIVITY_STATS_NOTE}</p>
         </div>
         <Link href="/collections" className="link-underline inline-flex min-h-11 items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><LayoutGrid size={14} aria-hidden="true" />All collections</Link>
       </div>
@@ -364,7 +363,7 @@ export function NotableCollections() {
                     <span className="truncate">{row.name}</span>
                   </p>
                   <p className="mt-1 line-clamp-2 min-h-[36px] text-[12.5px] leading-[18px] text-mute">
-                    {row.description && !row.description.startsWith("Unregistered") ? row.description : row.category + " collection on Base."}
+                    {row.description && !row.description.startsWith("Unregistered") ? row.description : row.category + " collection on PLUCO."}
                   </p>
                   <dl className="mt-4 grid grid-cols-3 gap-x-2 gap-y-3 border-t border-line pt-3 text-center">
                     <div>
