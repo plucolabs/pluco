@@ -43,10 +43,20 @@ test("manual Supabase setup and versioned migration stay aligned and allow metad
   const manual = readFileSync(new URL("../supabase/pluco-artwork-storage.sql", import.meta.url), "utf8");
   const migration = readFileSync(new URL("../supabase/migrations/20261224000100_pluco_artwork_storage.sql", import.meta.url), "utf8");
   const statementStart = "insert into storage.buckets";
+  const publicReadStart = "\n-- Public read:";
   assert.equal(
-    manual.slice(manual.indexOf(statementStart)).trim(),
+    manual.slice(manual.indexOf(statementStart), manual.indexOf(publicReadStart)).trim(),
     migration.slice(migration.indexOf(statementStart)).trim(),
   );
+  const publicReadMigration = readFileSync(
+    new URL("../supabase/migrations/20261230000200_pluco_artwork_public_read.sql", import.meta.url),
+    "utf8",
+  );
+  for (const sql of [manual, publicReadMigration]) {
+    assert.match(sql, /create policy "PLUCO artwork is public to read"/);
+    assert.match(sql, /on storage\.objects for select to public/);
+    assert.match(sql, /using \(bucket_id = 'pluco-artwork'\)/);
+  }
   assert.match(migration, /'application\/json'/);
   assert.match(migration, /to authenticated/);
   assert.match(migration, /\(select auth\.uid\(\)::text\)/);

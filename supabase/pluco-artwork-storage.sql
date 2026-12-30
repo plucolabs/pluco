@@ -44,3 +44,10 @@ using (
   bucket_id = 'pluco-artwork'
   and (storage.foldername(name))[1] = (select auth.uid()::text)
 );
+
+-- Public read: the bucket is public, but storage.objects row-level security
+-- still needs an explicit SELECT policy for public metadata/image URLs.
+drop policy if exists "PLUCO artwork is public to read" on storage.objects;
+create policy "PLUCO artwork is public to read"
+on storage.objects for select to public
+using (bucket_id = 'pluco-artwork');
