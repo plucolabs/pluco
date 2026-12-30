@@ -1,2 +1,4 @@
-say "hi"
-next line
+line a
+line b
+
+line c
