@@ -5,6 +5,13 @@
  * sends a one-time code, Privy auto-creates a self-custodial embedded EVM
  * wallet for users without one, and the same wallet syncs across devices.
  *
+ * ONE EVM wallet per account: its single address works on every EVM chain
+ * the app supports (Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart
+ * Chain, Avalanche). ONE Bitcoin wallet per account: a Privy extended-chain
+ * bitcoin-segwit wallet, created silently once after sign-in when the
+ * account has none, restored from the account's linked wallets on every
+ * login, exportable through Privy's secure window like the EVM wallet.
+ *
  * The account wallet is created automatically as part of sign-up/sign-in
  * and re-attached automatically on every later login (same address, never a
  * new one). If automatic creation has not happened yet for a signed-in
@@ -29,12 +36,19 @@ import {
   useWallets,
   type PrivyProviderProps,
 } from "@privy-io/react-auth";
+import {
+  useCreateWallet as useCreateExtendedWallet,
+  useExportWallet as useExportExtendedWallet,
+} from "@privy-io/react-auth/extended-chains";
 import { BASE_CHAIN_ID, readChainId, type InjectedProvider } from "@/lib/injected-wallet";
+import { EVM_CHAINS, type EvmChain } from "@/lib/chains";
 import { adaptProvider } from "@/lib/wallet-apps";
 import {
+  bitcoinWalletAddressFromUser,
   hasEmbeddedWalletOnUser,
   isEmbeddedWalletAlreadyExistsError,
   primaryEmbeddedWallet,
+  shouldCreateBitcoinWallet,
   shouldCreateEmbeddedWallet,
 } from "@/lib/wallet/account-wallet";
 
@@ -50,10 +64,14 @@ export type PrivyControls = {
   hasPasskey?: boolean;
   /**
    * Open Privy's secure export window (recovery phrase / private key) for
-   * the account's embedded wallet. The phrase/key stays inside Privy's
+   * the account's embedded EVM wallet. The phrase/key stays inside Privy's
    * isolated window and is never exposed to PLUCO.
    */
   exportWallet: (address?: string) => Promise<void>;
+  /** The account's ONE Bitcoin wallet address (Privy bitcoin-segwit), or null while it is being created/unavailable. */
+  bitcoinAddress: string | null;
+  /** Open Privy's secure export window for the account's Bitcoin wallet. */
+  exportBitcoin: (address?: string) => Promise<void>;
 };
 
 export type PrivySession = {
@@ -70,17 +88,35 @@ export type PrivyBridgeProps = {
   children: React.ReactNode;
 };
 
-const baseChain = {
-  id: BASE_CHAIN_ID,
-  name: "Base",
-  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-  rpcUrls: {
-    default: { http: [process.env.NEXT_PUBLIC_BASE_RPC_URL || "https://mainnet.base.org"] },
-  },
-  blockExplorers: {
-    default: { name: "BaseScan", url: "https://basescan.org" },
-  },
-};
+/**
+ * Privy chain object for a supported EVM chain (same shape the Base-only
+ * config used): privy switches the embedded wallet between these with
+ * wallet_switchEthereumChain. All EVM chains share the one address.
+ */
+function privyChain(chain: EvmChain) {
+  let explorerName = "Explorer";
+  try {
+    explorerName = new URL(chain.explorer).hostname;
+  } catch { /* keep generic label */ }
+  return {
+    id: chain.chainId,
+    name: chain.name,
+    nativeCurrency: {
+      name: chain.nativeName,
+      symbol: chain.nativeSymbol,
+      decimals: chain.nativeDecimals,
+    },
+    rpcUrls: {
+      default: { http: [...chain.rpcUrls] },
+    },
+    blockExplorers: {
+      default: { name: explorerName, url: chain.explorer },
+    },
+  };
+}
+
+const supportedChains = EVM_CHAINS.map(privyChain);
+const baseChain = supportedChains[0];
 
 /** Reject if Privy's wallet plumbing hangs, so the UI can offer a retry. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -100,6 +136,8 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
   const { ready, authenticated, logout, createWallet, user } = usePrivy();
   const { linkPasskey } = useLinkAccount();
   const { exportWallet } = useExportWallet();
+  const { createWallet: createExtendedWallet } = useCreateExtendedWallet();
+  const { exportWallet: exportExtendedWallet } = useExportExtendedWallet();
   const hasPasskey = Boolean(user?.linkedAccounts?.some((row) => row.type === "passkey"));
   const [passkeyDismissed, setPasskeyDismissed] = useState(false);
   useEffect(() => {
@@ -119,15 +157,21 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
   });
   const reported = useRef<string | null>(null);
   const autoCreateAttempted = useRef(false);
+  const btcCreateAttempted = useRef(false);
   const loadAttempt = useRef<{ key: string; at: number; nonce: number } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [bitcoinUnavailable, setBitcoinUnavailable] = useState(false);
 
   // One wallet per account: the primary embedded wallet is the account's
-  // wallet on every login, never a fresh address.
+  // EVM wallet on every login, never a fresh address. Its single address
+  // works on every supported EVM chain.
   const embedded = primaryEmbeddedWallet(wallets);
   // The account already owns an embedded wallet (even if `wallets` has not
   // listed it yet): never create another one in that case.
   const hasLinkedEmbedded = hasEmbeddedWalletOnUser(user?.linkedAccounts);
+  // The account's ONE Bitcoin wallet (bitcoin-segwit), read from its linked
+  // wallets so every login restores the same address.
+  const bitcoinAddress = bitcoinWalletAddressFromUser(user?.linkedAccounts);
 
   // Authenticated but no embedded wallet: createOnLogin may have failed
   // (or the account predates it). After a grace period for the automatic
@@ -171,6 +215,42 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     }, 6000);
     return () => window.clearTimeout(timer);
   }, [ready, authenticated, walletsReady, embedded, hasLinkedEmbedded, attemptCreateWallet]);
+
+  // One Bitcoin wallet per account: if the signed-in account has none yet,
+  // create one silently once (idempotent — an existing one is never
+  // duplicated). A failure (for example an app not enabled for extended
+  // chains) never blocks the EVM wallet; the portfolio says so plainly.
+  const attemptCreateBitcoinWallet = useCallback(async () => {
+    try {
+      await withTimeout(createExtendedWallet({ chainType: "bitcoin-segwit" }), 60000);
+    } catch (error) {
+      if (isEmbeddedWalletAlreadyExistsError(error)) return;
+      setBitcoinUnavailable(true);
+    }
+  }, [createExtendedWallet]);
+
+  useEffect(() => {
+    if (!ready || !authenticated) {
+      if (!authenticated) {
+        btcCreateAttempted.current = false;
+        setBitcoinUnavailable(false);
+      }
+      return;
+    }
+    if (!shouldCreateBitcoinWallet({
+      ready,
+      authenticated,
+      walletsReady,
+      hasBitcoinOnUser: Boolean(bitcoinAddress),
+      alreadyAttempted: btcCreateAttempted.current,
+    })) return;
+    const timer = window.setTimeout(() => {
+      if (btcCreateAttempted.current) return;
+      btcCreateAttempted.current = true;
+      void attemptCreateBitcoinWallet();
+    }, 7000);
+    return () => window.clearTimeout(timer);
+  }, [ready, authenticated, walletsReady, bitcoinAddress, attemptCreateBitcoinWallet]);
 
   // The account owns a wallet but this device has not loaded it: surface it
   // so the user can retry instead of waiting silently.
@@ -219,8 +299,15 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         }
         await exportWallet({ address: address || embedded.address });
       },
+      bitcoinAddress: bitcoinUnavailable && !bitcoinAddress ? null : bitcoinAddress,
+      exportBitcoin: async (address?: string) => {
+        if (!authenticated || !bitcoinAddress) {
+          throw new Error("Your Bitcoin wallet is not ready to export yet.");
+        }
+        await exportExtendedWallet({ address: address || bitcoinAddress });
+      },
     });
-  }, [ready, authenticated, embedded, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, linkPasskey, hasPasskey, exportWallet]);
+  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, linkPasskey, hasPasskey, exportWallet, exportExtendedWallet]);
 
   useEffect(() => () => onControls(null), [onControls]);
 
@@ -244,6 +331,8 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     let live = true;
     void (async () => {
       try {
+        // Base is the default network; the same address is valid on every
+        // supported EVM chain and trading switches network before signing.
         if (embedded.chainId !== "eip155:" + BASE_CHAIN_ID) {
           await withTimeout(embedded.switchChain(BASE_CHAIN_ID), 60000);
         }
@@ -300,18 +389,19 @@ export default function PrivyBridge({ appId, onControls, onSession, onLoginError
       accentColor: "#ffffff",
       logo: window.location.origin + basePath + "/brand/pluco-wordmark-white.png",
       landingHeader: "Log in or sign up",
-      loginMessage: "Your wallet is created automatically and syncs across devices.",
+      loginMessage: "Your wallet is created automatically — one EVM wallet for every supported chain and one Bitcoin wallet, synced across devices.",
     },
     embeddedWallets: {
       // Creates the wallet on first sign-in for accounts that have none;
       // an account that already has one keeps the same wallet on every login.
+      // One EVM key/address serves every supported EVM chain.
       ethereum: { createOnLogin: "users-without-wallets" },
       solana: { createOnLogin: "off" },
     },
     // External wallets connect through pluco's direct SDK buttons, not Privy.
     externalWallets: { disableAllExternalWallets: true },
     defaultChain: baseChain,
-    supportedChains: [baseChain],
+    supportedChains,
   };
   return (
     <PrivyProvider appId={appId} config={config}>
