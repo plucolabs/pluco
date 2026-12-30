@@ -114,7 +114,7 @@ export function classifyTxError(cause: unknown, fallback = "The transaction fail
   if (codes.includes("INSUFFICIENT_FUNDS") || /insufficient funds|insufficient balance/i.test(text)) {
     return {
       kind: "insufficient",
-      message: "Insufficient balance for this amount plus Base gas.",
+      message: "Insufficient balance for this amount plus gas.",
       txHash: null,
     };
   }
@@ -129,8 +129,8 @@ export function classifyTxError(cause: unknown, fallback = "The transaction fail
     return {
       kind: "revert",
       message: reason
-        ? "The transaction would revert on Base: " + reason
-        : "The transaction would revert on Base, so it was not sent (or did not settle). Refresh the onchain state before retrying.",
+        ? "The transaction would revert onchain: " + reason
+        : "The transaction would revert onchain, so it was not sent (or did not settle). Refresh the onchain state before retrying.",
       txHash,
     };
   }
@@ -140,7 +140,7 @@ export function classifyTxError(cause: unknown, fallback = "The transaction fail
   ) {
     return {
       kind: "timeout",
-      message: "The request timed out. Nothing is known to have been sent — check BaseScan for your address before retrying.",
+      message: "The request timed out. Nothing is known to have been sent — check the explorer for your address before retrying.",
       txHash,
     };
   }
@@ -152,7 +152,7 @@ export function classifyTxError(cause: unknown, fallback = "The transaction fail
   ) {
     return {
       kind: "network",
-      message: "Could not reach Base (network or RPC rate limit). Retry in a moment; check BaseScan before resubmitting anything that may have been sent.",
+      message: "Could not reach the network (RPC or connection issue). Retry in a moment; check the explorer before resubmitting anything that may have been sent.",
       txHash,
     };
   }
@@ -165,9 +165,10 @@ export function classifyTxError(cause: unknown, fallback = "The transaction fail
 }
 
 /** Error carrying the submitted hash, for receipt waits that time out. */
-export function receiptTimeoutError(label: string, txHash: string): Error & { code: string; txHash: string } {
+export function receiptTimeoutError(label: string, txHash: string, chainName = "Base"): Error & { code: string; txHash: string } {
+  const explorer = chainName === "Base" ? "BaseScan" : chainName + "'s explorer";
   const error = new Error(
-    label + " was submitted, outcome unknown — no receipt arrived in time. Check the transaction on BaseScan before retrying. Tx: " + txHash
+    label + " was submitted, outcome unknown — no receipt arrived in time. Check the transaction on " + explorer + " before retrying. Tx: " + txHash
   ) as Error & { code: string; txHash: string };
   error.code = "RECEIPT_TIMEOUT";
   error.txHash = txHash;
@@ -176,6 +177,26 @@ export function receiptTimeoutError(label: string, txHash: string): Error & { co
 
 export function isZeroAddress(value: string): boolean {
   return value.trim().toLowerCase() === ZERO_ADDRESS;
+}
+
+/**
+ * Assert the wallet is on the expected chain and signing as the expected
+ * account. Pure: callers read chain/account immediately before each
+ * transaction.
+ */
+export function assertChainAndAccount(
+  actualChainId: number | bigint | null | undefined,
+  actualAccount: string | null | undefined,
+  expectedAccount: string | null | undefined,
+  expectedChainId: number,
+  chainName = "chain " + expectedChainId
+): void {
+  if (actualChainId === null || actualChainId === undefined || Number(actualChainId) !== expectedChainId) {
+    throw new Error("Wallet is not on " + chainName + " (chain " + expectedChainId + "). Switch to " + chainName + " before signing — nothing was sent.");
+  }
+  if (!actualAccount || !expectedAccount || actualAccount.toLowerCase() !== expectedAccount.toLowerCase()) {
+    throw new Error("The wallet account changed. Reconnect the expected account before signing — nothing was sent.");
+  }
 }
 
 /**
@@ -200,13 +221,27 @@ type SignerLike = {
   provider?: { getNetwork: () => Promise<{ chainId: bigint | number }> } | null;
 };
 
-/** Read chain + account from a signer right now and assert both. */
+/** Read chain + account from a signer right now and assert both are on Base. */
 export async function assertSignerOnBase(signer: SignerLike, expectedAccount: string): Promise<void> {
   if (!signer.provider) {
     throw new Error("Wallet provider is unavailable, so the network could not be verified. Nothing was sent.");
   }
   const [network, address] = await Promise.all([signer.provider.getNetwork(), signer.getAddress()]);
   assertBaseAndAccount(network.chainId, address, expectedAccount);
+}
+
+/** Read chain + account from a signer right now and assert both match the expected chain. */
+export async function assertSignerOnChain(
+  signer: SignerLike,
+  expectedAccount: string,
+  expectedChainId: number,
+  chainName?: string
+): Promise<void> {
+  if (!signer.provider) {
+    throw new Error("Wallet provider is unavailable, so the network could not be verified. Nothing was sent.");
+  }
+  const [network, address] = await Promise.all([signer.provider.getNetwork(), signer.getAddress()]);
+  assertChainAndAccount(network.chainId, address, expectedAccount, expectedChainId, chainName);
 }
 
 /** Exact ETH decimal string for a wei amount (no float rounding). */

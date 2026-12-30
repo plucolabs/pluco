@@ -1,5 +1,6 @@
 import { FallbackProvider, FetchRequest, JsonRpcProvider } from "ethers";
 import { parsePublicHttpsUrl } from "./market/uri.ts";
+import { evmChainById } from "./chains.ts";
 
 /**
  * Base mainnet RPC endpoints for onchain reads, in priority order.
@@ -58,6 +59,41 @@ export function getBaseProvider(): FallbackProvider {
   return fallback;
 }
 
+const chainProviders = new Map<number, FallbackProvider>();
+
+/**
+ * Read provider for any supported EVM chain (lib/chains.ts), built the
+ * same way as Base: fallback endpoints, per-request timeout, and the
+ * expected chain id so a misconfigured endpoint fails over instead of
+ * serving another chain's data. Unsupported chain ids throw — reads are
+ * never attempted on a chain the wallet does not support.
+ */
+export function getChainProvider(chainId: number): FallbackProvider {
+  if (chainId === BASE_CHAIN_ID) return getBaseProvider();
+  const cached = chainProviders.get(chainId);
+  if (cached) return cached;
+  const chain = evmChainById(chainId);
+  if (!chain) throw new Error("Unsupported chain (" + String(chainId) + ").");
+  const urls = chain.rpcUrls.filter((url) => isValidBaseRpcUrl(url));
+  if (!urls.length) throw new Error("No RPC endpoint is configured for " + chain.name + ".");
+  const provider = new FallbackProvider(
+    urls.map((url, index) => {
+      const request = new FetchRequest(url);
+      request.timeout = RPC_TIMEOUT_MS;
+      return {
+        provider: new JsonRpcProvider(request, chain.chainId),
+        priority: index + 1,
+        stallTimeout: 2_500,
+        weight: 1,
+      };
+    }),
+    chain.chainId,
+    { quorum: 1 }
+  );
+  chainProviders.set(chainId, provider);
+  return provider;
+}
+
 /** Reject after `ms` so loading states always resolve to data or an error. */
 export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   return Promise.race([
@@ -67,10 +103,10 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
 }
 
 /** Turn an RPC failure into a short, readable message for the UI. */
-export function explainRpcError(err: unknown): string {
+export function explainRpcError(err: unknown, chainName = "Base"): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (/could not coalesce|request limit|rate limit|-32011|too many|failed to fetch|network|timeout|timed out/i.test(raw)) {
-    return "Couldn't reach Base right now (the public RPC rate-limited the read). Retry in a moment.";
+    return "Couldn't reach " + chainName + " right now (the public RPC rate-limited the read). Retry in a moment.";
   }
   return raw.length > 160 ? raw.slice(0, 160) + "…" : raw;
 }
@@ -80,7 +116,8 @@ export const TX_WAIT_TIMEOUT_MS = 180_000;
 
 export async function waitForReceipt<T extends { status: number | null; logs?: readonly { address: string; topics: readonly string[]; data: string }[] } | null>(
   tx: { wait: (confirms?: number, timeout?: number) => Promise<T> },
-  label = "Transaction"
+  label = "Transaction",
+  chainName = "Base"
 ): Promise<T> {
   try {
     return await tx.wait(1, TX_WAIT_TIMEOUT_MS);
@@ -90,7 +127,7 @@ export async function waitForReceipt<T extends { status: number | null; logs?: r
       throw new Error(
         label + " was submitted but no receipt arrived within " +
           Math.round(TX_WAIT_TIMEOUT_MS / 1000) +
-          "s. It may still confirm — check the transaction on BaseScan before retrying."
+          "s. It may still confirm — check the transaction on " + chainName + "'s explorer before retrying."
       );
     }
     throw error;
