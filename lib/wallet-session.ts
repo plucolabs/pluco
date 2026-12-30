@@ -207,7 +207,9 @@ export async function ensureWalletSupabaseSession(
   if (!user) throw new Error("Wallet sign-in did not return a PLUCO account. Nothing was uploaded.");
 
   const sessionWallet = walletIdentityAddress(
-    user.identities as unknown as { provider?: string | null; identity_data?: Record<string, unknown> | null }[] | undefined,
+    user.identities as unknown as
+      | { id?: string | null; provider?: string | null; identity_data?: Record<string, unknown> | null }[]
+      | undefined,
   );
   if (sessionWallet !== wallet) {
     await supabase.auth.signOut().catch(() => undefined);

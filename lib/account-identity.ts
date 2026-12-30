@@ -165,21 +165,45 @@ export function walletLinkMatches(
 }
 
 /**
- * The wallet address of a Supabase Web3 identity (provider "web3", identity
- * data address), compared case-insensitively. null when the session is not
- * a wallet account or belongs to a different wallet.
+ * The wallet address of a Supabase Web3 identity (provider "web3"), compared
+ * case-insensitively. Supabase Auth returns the address nested at
+ * identity_data.custom_claims.address, with identity_data.sub and the
+ * identity id both shaped "web3:ethereum:0x…" (verified live 2026-12-30);
+ * flat identity_data.address is also accepted. null when the session is not
+ * a wallet account or belongs to a different wallet — callers fail closed.
  */
 export function walletIdentityAddress(
   identities:
-    | readonly { provider?: string | null; identity_data?: Record<string, unknown> | null }[]
+    | readonly {
+        id?: string | null;
+        provider?: string | null;
+        identity_data?: Record<string, unknown> | null;
+      }[]
     | null
     | undefined,
 ): string | null {
   if (!Array.isArray(identities)) return null;
   for (const identity of identities) {
     if (!identity || identity.provider !== "web3") continue;
-    const address = identity.identity_data?.address ?? identity.identity_data?.wallet_address;
-    if (isValidWalletAddress(address)) return (address as string).toLowerCase();
+    const data = identity.identity_data ?? {};
+    const claims =
+      data.custom_claims && typeof data.custom_claims === "object"
+        ? (data.custom_claims as Record<string, unknown>)
+        : {};
+    const fromSub = (value: unknown): unknown =>
+      typeof value === "string" && value.startsWith("web3:ethereum:")
+        ? value.slice("web3:ethereum:".length)
+        : undefined;
+    const candidates = [
+      claims.address,
+      data.address,
+      data.wallet_address,
+      fromSub(data.sub),
+      fromSub(identity.id),
+    ];
+    for (const address of candidates) {
+      if (isValidWalletAddress(address)) return (address as string).toLowerCase();
+    }
   }
   return null;
 }

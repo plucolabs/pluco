@@ -118,6 +118,50 @@ test("the Supabase web3 identity's address is the wallet account", () => {
   assert.equal(walletIdentityAddress(null), null);
 });
 
+test("the real Supabase web3 identity shape resolves to the wallet (custom_claims)", () => {
+  // Shape verified live against Supabase Auth 2026-12-30: the address is
+  // nested under identity_data.custom_claims, sub/id are web3:ethereum:0x…
+  const identity = {
+    identity_id: "925fce3d-215d-47b5-ae6c-2bb75b6f8521",
+    id: `web3:ethereum:${WALLET}`,
+    user_id: UID,
+    provider: "web3",
+    identity_data: {
+      custom_claims: {
+        address: WALLET,
+        chain: "ethereum",
+        domain: "pluco.vectolith.workers.dev",
+        network: "8453",
+        statement: "Sign in to PLUCO to upload artwork.",
+      },
+      email_verified: false,
+      phone_verified: false,
+      sub: `web3:ethereum:${WALLET}`,
+    },
+  };
+  assert.equal(walletIdentityAddress([identity]), WALLET_LOWER);
+  // sub/id alone still bind the session to the same wallet.
+  const subOnly = { ...identity, identity_data: { sub: `web3:ethereum:${WALLET}` } };
+  assert.equal(walletIdentityAddress([subOnly]), WALLET_LOWER);
+  const idOnly = { id: `web3:ethereum:${WALLET}`, provider: "web3", identity_data: {} };
+  assert.equal(walletIdentityAddress([idOnly]), WALLET_LOWER);
+  // A different wallet in custom_claims never matches this one.
+  const other = {
+    ...identity,
+    id: `web3:ethereum:0x${"1".repeat(40)}`,
+    identity_data: {
+      custom_claims: { address: `0x${"1".repeat(40)}` },
+      sub: `web3:ethereum:0x${"1".repeat(40)}`,
+    },
+  };
+  assert.notEqual(walletIdentityAddress([other]), WALLET_LOWER);
+  // Non-ethereum web3 subjects are not EVM wallet accounts here.
+  assert.equal(
+    walletIdentityAddress([{ provider: "web3", identity_data: { sub: "web3:solana:abc" } }]),
+    null,
+  );
+});
+
 test("storage writes are limited to wallet accounts (no separate creator login path)", () => {
   const migration = readFileSync(
     new URL("../supabase/migrations/20261230000100_pluco_wallet_account.sql", import.meta.url),
