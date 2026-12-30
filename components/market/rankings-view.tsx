@@ -117,7 +117,7 @@ export function RankingsView() {
 
   if (!rows.length) return (
     <EmptyState icon={Trophy} className="rounded-2xl border border-line bg-surface px-5 py-8">
-      <p className="mt-3 max-w-[480px] text-sm leading-6 text-mute">{error ? "Rankings could not be read from Base, so whether collections exist is unknown — this is not an empty registry. " + error : "No registered collections are available from the Base registry yet. Rankings will appear when real collection and listing data exists."}</p>
+      <p className="mt-3 max-w-[480px] text-sm leading-6 text-mute">{error ? "Rankings could not be read right now, so whether collections exist is unknown — this is not an empty registry. " + error : "No registered collections are available from the Base registry yet. Rankings will appear when real collection and listing data exists."}</p>
       {error ? <button type="button" onClick={reload} className="btn-secondary mt-4 px-3 text-[12px]">Retry</button> : null}
     </EmptyState>
   );
@@ -134,7 +134,7 @@ export function RankingsView() {
   return (
     <div>
       <p className="mb-3 text-[11px] leading-5 text-faint">
-        {lifetime.complete ? "Ranked by lifetime sale volume; equal values share a rank and unknowns sort last. " + WASH_EXCLUSION_NOTE : "Ranked by sale volume in the recent activity window, which may include self-sales; equal values share a rank and unknowns sort last. Wash-excluded lifetime totals replace the window once the full history scan completes."} {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}{catalog?.listingsScanBoundHit ? " The listing scan hit its safety bound; older active listings may be missing from listed counts." : ""}
+        {lifetime.complete ? "Ranked by lifetime sale volume; equal values share a rank and unknowns sort last. " + WASH_EXCLUSION_NOTE : "Ranked by sale volume over the last ~66 minutes, which may include self-sales; equal values share a rank and unknowns sort last."} {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}
       </p>
       {error ? (
         <p role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-[12.5px] text-mute">
@@ -155,7 +155,7 @@ export function RankingsView() {
                 className={cn("px-4 py-3.5 font-medium", header.numeric && "text-right")}
               >
                 {header.sortable === false ? (
-                  <span className="inline-flex items-center gap-1" title="Owner counts are not reported by the catalog scan, so this column cannot be sorted">
+                  <span className="inline-flex items-center gap-1" title="Owner counts are not reported, so this column cannot be sorted">
                     <header.icon size={14} aria-hidden="true" />
                     {header.label}
                   </span>

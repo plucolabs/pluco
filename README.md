@@ -11,7 +11,7 @@ PLUCO is a curated digital ownership and provenance protocol for digital art on 
 
 ![Base](https://img.shields.io/badge/Base-mainnet-0052FF) ![Stack](https://img.shields.io/badge/Next.js%20%2B%20TypeScript-app-black) ![Contracts](https://img.shields.io/badge/Solidity%20%2B%20Foundry-contracts-363636) ![Deploy](https://img.shields.io/badge/Cloudflare-Workers-F38020) ![License](https://img.shields.io/badge/license-MIT-blue)
 
-Creators launch collections of up to 100,000 pieces and mint art. Wallet-connected collectors buy and sell; creators earn royalties on resales. Transactions are onchain, with fees and registry rules disclosed up front.
+Creators launch collections of up to 200 pieces and mint art. Wallet-connected collectors buy and sell; creators earn royalties on resales. Transactions are onchain, with fees and registry rules disclosed up front.
 
 ## Screenshots
 
@@ -29,7 +29,7 @@ Creators launch collections of up to 100,000 pieces and mint art. Wallet-connect
 
 ## Features
 
-- Launch collections of up to 100,000 pieces and mint digital art.
+- Launch collections of up to 200 pieces and mint digital art.
 - Wallet-connected collectors can buy and sell.
 - Creators earn onchain royalties on resales; fees and registry rules are disclosed up front.
 
@@ -98,4 +98,4 @@ Contributions are welcome; open an issue or pull request with the proposed chang
 
 ## License
 
-[MIT](LICENSE) — Copyright (c) 2026 vectolith.
+[MIT](https://github.com/plucolabs/pluco/blob/main/LICENSE) — Copyright (c) 2026 vectolith.
