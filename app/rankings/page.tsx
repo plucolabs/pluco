@@ -5,7 +5,7 @@ import { RankingsView } from "@/components/market/rankings-view";
 export const metadata: Metadata = pageMetadata({
   title: "Rankings",
   description:
-    "PLUCO collections ranked from live marketplace data: floors and listed counts from the newest 220 active listings scanned per marketplace, sales and volume from roughly the last 66 minutes.",
+    "PLUCO collections ranked from live data: floors and listed counts from the newest 220 active listings scanned per marketplace, sales from the last ~66 minutes.",
   path: "/rankings/",
 });
 

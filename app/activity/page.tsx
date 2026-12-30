@@ -5,7 +5,7 @@ import { ActivityView } from "@/components/market/activity-view";
 export const metadata: Metadata = pageMetadata({
   title: "Activity",
   description:
-    "Onchain listing, price-update, delisting and sale events from the deployed PLUCO marketplace on Base, from the recent activity window (roughly the last 66 minutes).",
+    "Onchain listing, price-update, delisting and sale events from the PLUCO marketplace on Base, from the recent activity window (roughly the last 66 minutes).",
   path: "/activity/",
 });
 

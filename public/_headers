@@ -5,15 +5,38 @@
 # No CORP/COOP here: /og/* images are fetched cross-origin by social
 # crawlers and embedders, and these are public files by design.
 
+# Content-hashed build output: cache for a year instead of the Workers
+# default (max-age=0, must-revalidate), which re-fetched every JS/CSS chunk
+# on every visit. (https://opennext.js.org/cloudflare/caching#static-assets-caching)
 /_next/static/*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  Cache-Control: public, max-age=31536000, immutable
 
 /og/*
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  Cache-Control: public, max-age=86400
+
+/brand/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cache-Control: public, max-age=604800
+
+/tokens/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cache-Control: public, max-age=604800
+
+/aeryn/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cache-Control: public, max-age=604800
 
 /config.json
   Strict-Transport-Security: max-age=31536000; includeSubDomains

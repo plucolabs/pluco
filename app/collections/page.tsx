@@ -6,7 +6,7 @@ import { CollectionsView } from "@/components/market/collections-view";
 export const metadata: Metadata = pageMetadata({
   title: "Collections",
   description:
-    "Browse collections registered on PLUCO, read live from Base. Floors and listed counts cover the newest 220 active listings scanned per marketplace; sales and volume cover roughly the last 66 minutes.",
+    "Browse PLUCO collections read live from Base: floors and listed counts from the newest 220 active listings scanned per marketplace; sales cover ~66 minutes.",
   path: "/collections/",
 });
 

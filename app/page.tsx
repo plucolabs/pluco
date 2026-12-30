@@ -19,7 +19,7 @@ import {
 export const metadata: Metadata = pageMetadata({
   title: "PLUCO | Discover, collect and sell art on Base",
   description:
-    "PLUCO is the marketplace where independent creators launch a collection with a supply of up to 100,000 pieces and earn royalties on resales through the PLUCO marketplace — onchain, on Base.",
+    "PLUCO is the marketplace where independent creators launch a collection of up to 100,000 pieces on Base and earn royalties on PLUCO resales.",
   path: "/",
   absoluteTitle: true,
 });
