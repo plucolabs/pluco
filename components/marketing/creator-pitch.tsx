@@ -25,7 +25,7 @@ const steps = [
     n: "02",
     icon: Rocket,
     title: "Launch your collection",
-    body: "Name it and choose a supply of up to 100,000. Launching deploys your own ERC-721 contract and mints nothing — pieces are minted afterwards, as the work is ready. The royalty starts at 7.5% and you can adjust it later in Studio.",
+    body: "Name it and choose a supply of up to 200. Launching deploys your own ERC-721 contract and mints nothing — pieces are minted afterwards, as the work is ready. The royalty starts at 7.5% and you can adjust it later in Studio.",
   },
   {
     n: "03",
@@ -49,8 +49,8 @@ const features = [
   },
   {
     icon: Layers,
-    title: "Up to 100,000 pieces",
-    body: "Choose your supply at launch, from a single piece up to 100,000 numbered works, and mint them as the work is ready.",
+    title: "Up to 200 pieces",
+    body: "Choose your supply at launch, from a single piece up to 200 numbered works, and mint them as the work is ready.",
   },
   {
     icon: BadgeCheck,
@@ -64,8 +64,8 @@ const features = [
   },
   {
     icon: ShieldCheck,
-    title: "Built on Base",
-    body: "Base mainnet: transactions typically settle in seconds, with gas paid in ETH and varying with network conditions.",
+    title: "A wallet for every chain",
+    body: "One EVM wallet address works on Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche, plus a Bitcoin wallet — created with your account or brought from any wallet app.",
   },
   {
     icon: Layers,
@@ -94,11 +94,11 @@ const faqs = [
   },
   {
     q: "How many pieces can one collection hold?",
-    a: "You choose the supply at launch, up to 100,000 pieces. Nothing is minted automatically — you mint pieces whenever the work is ready.",
+    a: "You choose the supply at launch, from a single piece up to 200. Nothing is minted automatically — you mint pieces whenever the work is ready.",
   },
   {
     q: "Which chain is PLUCO on?",
-    a: "Base mainnet. Gas is paid in ETH, and prices and sales are denominated in ETH on Base.",
+    a: "The marketplace runs on Base mainnet: gas is paid in ETH, and prices and sales are denominated in ETH. Your wallet is one EVM address that works on Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche — plus a Bitcoin wallet.",
   },
   {
     q: "How do collectors pay?",

@@ -46,7 +46,7 @@ export function SearchResults({
       <div id={id} role="listbox" aria-label="Search results" className={variant === "dropdown" ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)]" : "mb-3 border border-line bg-surface p-4"}>
         {catalogFailed ? (
           <p role="alert" className="flex flex-wrap items-center gap-3 text-[12.5px] leading-6 text-mute">
-            <span className="flex min-w-0 flex-1 items-start gap-2"><TriangleAlert size={14} aria-hidden="true" className="mt-1 shrink-0" />Collections could not be read from Base, so collection search is unavailable — this is not an empty result. {error}</span>
+            <span className="flex min-w-0 flex-1 items-start gap-2"><TriangleAlert size={14} aria-hidden="true" className="mt-1 shrink-0" />Collections could not be read right now, so collection search is unavailable — this is not an empty result. {error}</span>
             <button type="button" onClick={reload} className="btn-secondary shrink-0 px-3 text-[12px]">Retry</button>
           </p>
         ) : (
@@ -90,7 +90,7 @@ export function SearchResults({
       ) : null}
       {catalogFailed ? (
         <p role="alert" className="flex flex-wrap items-center gap-3 px-3 py-2 text-[12px] leading-5 text-mute">
-          <span className="flex min-w-0 flex-1 items-start gap-2"><TriangleAlert size={14} aria-hidden="true" className="mt-0.5 shrink-0" />Collections could not be read from Base, so collection results may be missing. {error}</span>
+          <span className="flex min-w-0 flex-1 items-start gap-2"><TriangleAlert size={14} aria-hidden="true" className="mt-0.5 shrink-0" />Collections could not be read right now, so collection results may be missing. {error}</span>
           <button type="button" onClick={reload} className="btn-secondary shrink-0 px-3 text-[12px]">Retry</button>
         </p>
       ) : null}
@@ -128,7 +128,7 @@ export function SearchResults({
             <LayoutGrid size={14} aria-hidden="true" /> Collections
           </p>
           {loading && !collections.length ? (
-            <p role="status" className="px-3 py-2 text-[12.5px] text-mute">Reading collections from Base…</p>
+            <p role="status" className="px-3 py-2 text-[12.5px] text-mute">Reading collections…</p>
           ) : (
             <ul role="group" aria-label="Collections">
               {collections.map((collection, index) => (
@@ -154,7 +154,7 @@ export function SearchResults({
                           : " · Unregistered contract"}
                       </span>
                       <span className="num block truncate text-[11.5px] text-faint">
-                        {collection.floorEth !== null ? "Floor " + formatEth(collection.floorEth) + " ETH" : "No floor in scan"}
+                        {collection.floorEth !== null ? "Floor " + formatEth(collection.floorEth) + " ETH" : "No recent floor"}
                         {collection.volumeEth != null ? " · Volume " + formatEth(collection.volumeEth) + " ETH" : ""}
                         {" · " + collection.listedCount + " listed"}
                       </span>
