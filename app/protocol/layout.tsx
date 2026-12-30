@@ -6,7 +6,7 @@ import { pageMetadata } from "@/lib/seo";
 export const metadata: Metadata = pageMetadata({
   title: "How it works",
   description:
-    "How PLUCO works on Base: the collection registry, creator collections, non-custodial marketplace settlement, royalties credited to creators, and the deployed contract addresses.",
+    "How PLUCO works on Base: the collection registry, creator collections, non-custodial settlement, creator royalties and the deployed contract addresses.",
   path: "/protocol/",
 });
 

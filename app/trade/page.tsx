@@ -5,7 +5,7 @@ import { BaseTokenMarket } from "@/components/market/base-token-market";
 export const metadata: Metadata = pageMetadata({
   title: "Token market",
   description:
-    "Trade native ETH, wrapped and staked ETH, stablecoins and major Base tokens on PLUCO with live routing quotes, official token icons and swaps signed in your wallet.",
+    "Trade native ETH, wrapped and staked ETH, stablecoins and major Base tokens with live routing quotes, official token icons and swaps signed in your wallet.",
   path: "/trade/",
 });
 
