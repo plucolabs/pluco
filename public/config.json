@@ -14,5 +14,6 @@
   "unifiedRegistry": null,
   "unifiedFactory": null,
   "unifiedStorefront": null,
-  "unifiedCreatorAttestation": null
+  "unifiedCreatorAttestation": null,
+  "lifiIntegratorFeeEnabled": false
 }

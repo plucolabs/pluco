@@ -68,6 +68,14 @@ import {
 } from "@/lib/wallet/bitcoin";
 import { broadcastBitcoinTransaction } from "@/lib/wallet/bitcoin-actions";
 import { recordWalletActivity, updateWalletActivity } from "@/lib/wallet/activity";
+import { loadChainConfig } from "@/lib/chain-config";
+import {
+  applyLifiFeeParams,
+  feeDisclosureRows,
+  hasPlucoFeeRow,
+  plucoFeeLabel,
+  swapFeeDisclosure,
+} from "@/lib/wallet/lifi-fee";
 
 const API = "https://li.quest/v1";
 const BASE = 8453;
@@ -103,7 +111,7 @@ type Quote = {
     toAmount: string;
     toAmountMin: string;
     approvalAddress?: string;
-    feeCosts?: Array<{ name?: string; amount?: string; amountUSD?: string; token?: Token }>;
+    feeCosts?: Array<{ name?: string; amount?: string; amountUSD?: string; token?: Token; feeSplit?: { integratorFee?: string; lifiFee?: string } }>;
     gasCosts?: Array<{ amountUSD?: string; estimate?: string; token?: Token }>;
   };
   transactionRequest: { to: string; data: string; value?: string; gasLimit?: string; chainId?: number };
@@ -260,6 +268,16 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   const [balanceRefresh, setBalanceRefresh] = useState(0);
   const [showAllAssets, setShowAllAssets] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
+  // LI.FI integrator fee gate (config.json). False until the portal
+  // integration fee wallet is active; see lib/wallet/lifi-fee.ts.
+  const [lifiFeeEnabled, setLifiFeeEnabled] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void loadChainConfig()
+      .then((config) => { if (live) setLifiFeeEnabled(config.lifiIntegratorFeeEnabled === true); })
+      .catch(() => { if (live) setLifiFeeEnabled(false); });
+    return () => { live = false; };
+  }, []);
   const quoteGeneration = useRef(0);
   const quoteRef = useRef<Quote | null>(null);
   const requestId = useRef(0);
@@ -609,8 +627,10 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         fromAddress: from.chainId === BITCOIN_CHAIN_ID ? bitcoinAddress! : (account ?? nativeTokenFor(from.chainId).address),
         slippage: String(slippageBps / 10_000),
         order: "RECOMMENDED",
-        integrator: "pluco",
       });
+      // integrator=pluco always (analytics); fee=0.005 only when the
+      // config gate is on (portal fee wallet active), else quotes 1011.
+      applyLifiFeeParams(params, lifiFeeEnabled);
       // Destination is always this wallet: the Bitcoin address when
       // receiving BTC, otherwise the connected EVM account (EVM -> EVM
       // and BTC -> EVM alike). Without a connected account this is an
@@ -722,7 +742,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     } finally {
       if (current === requestId.current) setLoadingQuote(false);
     }
-  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, from, fromChainName, invalidateQuote, slippage, to, unverified]);
+  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, from, fromChainName, invalidateQuote, lifiFeeEnabled, slippage, to, unverified]);
 
   const executeSwap = useCallback(async () => {
     if (!TRADING_ENABLED) { setFailure("Trading is temporarily paused by the operator."); return; }
@@ -1139,8 +1159,8 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           </button>
         </div>
         <p className="mt-2 text-[12px] leading-6 text-mute">{account && !isEmbeddedWallet
-          ? "Trade EVM tokens across the EVM chains PLUCO supports with your connected external wallet — same chain or across chains. Bitcoin buying/selling needs the email, Google or passkey account wallet, because an external wallet app has no Bitcoin wallet in this session. PLUCO adds no swap fee; routing fees are shown in the quote before you sign."
-          : "Trade tokens in your wallet across the EVM chains PLUCO supports — same chain or across chains — buy Bitcoin with an EVM token, or sell Bitcoin for an EVM token. One wallet, one EVM address that works on each of those chains, and Bitcoin as one of its assets. PLUCO adds no swap fee; routing fees are shown in the quote before you sign."}</p>
+          ? "Trade EVM tokens across the EVM chains PLUCO supports with your connected external wallet — same chain or across chains. Bitcoin buying/selling needs the email, Google or passkey account wallet, because an external wallet app has no Bitcoin wallet in this session. " + (lifiFeeEnabled ? "PLUCO charges a 0.5% swap fee" : "PLUCO adds no swap fee") + "; routing fees are shown in the quote before you sign."
+          : "Trade tokens in your wallet across the EVM chains PLUCO supports — same chain or across chains — buy Bitcoin with an EVM token, or sell Bitcoin for an EVM token. One wallet, one EVM address that works on each of those chains, and Bitcoin as one of its assets. " + (lifiFeeEnabled ? "PLUCO charges a 0.5% swap fee" : "PLUCO adds no swap fee") + "; routing fees are shown in the quote before you sign."}</p>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <div>
@@ -1268,7 +1288,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       <aside className="space-y-5">
         <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
           <h3 className="flex items-center gap-2 text-[15px] font-semibold">Quote details</h3>
-          {!quote ? <p className="mt-4 text-[12px] leading-6 text-mute">Your estimated output, minimum received amount, and route fees will appear here after a live quote is returned. PLUCO fee 0%; LI.FI routing fee typically ~0.25%, included in the quote.</p> : (
+          {!quote ? <p className="mt-4 text-[12px] leading-6 text-mute">Your estimated output, minimum received amount, and route fees will appear here after a live quote is returned. {swapFeeDisclosure(lifiFeeEnabled)}</p> : (
             <div className="mt-4 space-y-3 text-[12px]">
               <div className="flex justify-between gap-4"><span className="text-mute">Route</span><span>{from.symbol} on {fromChainName} → {to?.symbol} on {toChainName}</span></div>
               <div className="flex justify-between gap-4"><span className="text-mute">Expected output (exact)</span><span className="num break-all text-right text-paper">{formatUnits(BigInt(quote.estimate.toAmount), to?.decimals || 18)} {to?.symbol}</span></div>
@@ -1307,10 +1327,10 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
                 </div>
               ) : null}
               <div className="flex justify-between gap-4"><span className="text-mute">Routing</span><span>{quote.toolDetails?.name || "LI.FI route"}</span></div>
-              {(quote.estimate.feeCosts || []).map((fee, index) => <div key={index} className="flex justify-between gap-4"><span className="text-mute">{fee.name || "Route fee"}</span><span>{fee.amountUSD ? money(fee.amountUSD) : fee.amount && fee.token ? displayAmount(fee.amount, fee.token.decimals) + " " + fee.token.symbol : "Included in quote"}</span></div>)}
-              <div className="flex justify-between gap-4"><span className="text-mute">PLUCO fee</span><span>0%</span></div>
+              {feeDisclosureRows(quote.estimate.feeCosts, lifiFeeEnabled).map((fee, index) => <div key={index} className="flex justify-between gap-4"><span className="text-mute">{fee.label}</span><span>{fee.amountUSD ? money(fee.amountUSD) : fee.amount && fee.symbol && fee.decimals !== undefined ? displayAmount(fee.amount, fee.decimals) + " " + fee.symbol : "Included in quote"}</span></div>)}
+              {!hasPlucoFeeRow(quote.estimate.feeCosts, lifiFeeEnabled) ? <div className="flex justify-between gap-4"><span className="text-mute">PLUCO fee</span><span>{plucoFeeLabel(lifiFeeEnabled)}{lifiFeeEnabled ? " (included in quote)" : ""}</span></div> : null}
               {(quote.estimate.gasCosts || []).map((gas, index) => <div key={"gas-" + index} className="flex justify-between gap-4"><span className="text-mute">Estimated gas</span><span>{gas.amountUSD ? money(gas.amountUSD) : gas.estimate && gas.token ? displayAmount(gas.estimate, gas.token.decimals) + " " + gas.token.symbol : "Wallet estimate"}</span></div>)}
-              <p className="pt-2 text-[10px] leading-5 text-faint">PLUCO fee is 0%. The LI.FI routing fee is typically ~0.25%, charged by LI.FI and already included in this quote. Market prices are indicative. Venue and network fees may apply.</p>
+              <p className="pt-2 text-[10px] leading-5 text-faint">{swapFeeDisclosure(lifiFeeEnabled)} Market prices are indicative. Venue and network fees may apply.</p>
             </div>
           )}
         </section>

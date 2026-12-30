@@ -21,6 +21,10 @@ export type AppChainConfig = ChainConfig & {
   unifiedRegistry?: string;
   unifiedFactory?: string;
   usdcEnabled: boolean;
+  /** LI.FI integrator fee gate (public/config.json lifiIntegratorFeeEnabled).
+   * False until the portal.li.fi "pluco" integration fee wallet is active;
+   * quotes with `fee` fail (1011) before that. See lib/wallet/lifi-fee.ts. */
+  lifiIntegratorFeeEnabled: boolean;
   marketplaces: { address: string; kind: MarketplaceKind }[];
 };
 
@@ -93,6 +97,9 @@ function finalize(raw: RawContractsConfig & Partial<ChainConfig>): AppChainConfi
     unifiedRegistry: resolved.unifiedRegistry ?? undefined,
     unifiedFactory: resolved.unifiedFactory ?? undefined,
     usdcEnabled: resolved.usdcEnabled,
+    lifiIntegratorFeeEnabled:
+      (raw as Record<string, unknown>).lifiIntegratorFeeEnabled === true ||
+      process.env.NEXT_PUBLIC_PLUCO_LIFI_FEE_ENABLED === "true",
     marketplaces: resolved.marketplaces,
   };
 }

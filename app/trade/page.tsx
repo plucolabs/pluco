@@ -18,7 +18,7 @@ export default function TradePage() {
         <div className="wrap flex flex-col items-center py-14 text-center sm:py-16">
           <p className="eyebrow">Multi-chain token market</p>
           <h1 className="mt-4 max-w-[760px] text-balance text-[33px] leading-[1.04] sm:text-[47px]">Trade tokens across chains.</h1>
-          <p className="mt-4 max-w-[560px] text-[13px] leading-7 text-mute">Swap native tokens, stablecoins and major tokens on {supportedEvmChainsLabel(EVM_CHAINS.length)} — same chain or across chains — and buy or sell Bitcoin with the account wallet. Live quotes, exact-amount approvals, and every swap signed in your wallet. PLUCO adds 0% swap fee; LI.FI routing charges about 0.25%, plus the pool fee, price impact and the pay chain&apos;s gas — check the quote before you sign. NFT collecting and selling settle on Base.</p>
+          <p className="mt-4 max-w-[560px] text-[13px] leading-7 text-mute">Swap native tokens, stablecoins and major tokens on {supportedEvmChainsLabel(EVM_CHAINS.length)} — same chain or across chains — and buy or sell Bitcoin with the account wallet. Live quotes, exact-amount approvals, and every swap signed in your wallet. PLUCO&apos;s swap fee and LI.FI routing (about 0.25%) are shown in the quote, plus the pool fee, price impact and the pay chain&apos;s gas — check the quote before you sign. NFT collecting and selling settle on Base.</p>
           <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-[10px] text-mute"><span className="live-indicator h-1.5 w-1.5 rounded-full bg-paper" /> {EVM_CHAINS.length} EVM chains + Bitcoin · NFTs on Base</div>
         </div>
       </section>
