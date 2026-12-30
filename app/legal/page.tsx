@@ -9,7 +9,7 @@ export const metadata: Metadata = pageMetadata({
   path: "/legal/",
 });
 
-const EFFECTIVE_DATE = "27 December 2026";
+const EFFECTIVE_DATE = "30 December 2026";
 
 const sections = [
   {
@@ -22,11 +22,11 @@ const sections = [
   },
   {
     h: "Fees: marketplace, mints and swaps",
-    p: "The deployed marketplace currently charges 2.5% on secondary sales, read live in the app and capped at 5% in the contract; the marketplace owner can change the rate within that cap, and can also change the treasury address and the registry the marketplace reads. The deployed reference collection currently routes 2.5% of each primary mint to the treasury; newly launched collections set their own mint fee at deployment, capped at 10%. Listing has no protocol fee. Collection royalties are separate and controlled by each collection contract. Base network gas is paid separately. One limitation to know: on the deployed marketplace contract, a collection royalty set sufficiently high can make a sale fail to settle, so check a collection's royalty before listing or buying. Token swaps are routed by LI.FI: PLUCO adds 0% swap fee, but LI.FI charges a routing fee of about 0.25% of the swap amount, on top of the liquidity pool's own fee, price impact and Base gas. The quote shown before you sign is the figure to check; fees are deducted in the route, not added afterwards.",
+    p: "The deployed marketplace currently charges 2.5% on secondary sales, read live in the app and capped at 5% in the contract; the marketplace owner can change the rate within that cap, and can also change the treasury address and the registry the marketplace reads. The deployed reference collection currently routes 2.5% of each primary mint to the treasury; newly launched collections set their own mint fee at deployment, capped at 10%. Listing has no protocol fee. Collection royalties are separate and controlled by each collection contract. Base network gas is paid separately. One limitation to know: on the deployed marketplace contract, a collection royalty set sufficiently high can make a sale fail to settle, so check a collection's royalty before listing or buying. Token swaps are routed by LI.FI: PLUCO adds 0% swap fee, but LI.FI charges a routing fee of about 0.25% of the swap amount, on top of the liquidity pool's own fee, price impact and the pay chain's own gas (Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart Chain or Avalanche). The quote shown before you sign is the figure to check; fees are deducted in the route, not added afterwards.",
   },
   {
     h: "No custody",
-    p: "PLUCO does not custody your tokens. Marketplace sale proceeds are credited onchain to the seller, royalty receiver and treasury for withdrawal. If you sign in with email, Google or a passkey, your embedded wallet is provided by Privy; PLUCO never sees or holds its keys. If you connect Coinbase Wallet, MetaMask or WalletConnect, that wallet stays in your control. The legacy device wallet is encrypted on your own device — PLUCO cannot reset its passphrase or recover it for you, only your seed phrase can.",
+    p: "PLUCO does not custody your tokens. Marketplace sale proceeds are credited onchain to the seller, royalty receiver and treasury for withdrawal. If you sign in with email, Google or a passkey, your embedded wallet is provided by Privy: one EVM wallet (whose single address works on every supported EVM chain) and one Bitcoin wallet; PLUCO never sees or holds their keys. If you connect Coinbase Wallet, MetaMask or WalletConnect, that wallet stays in your control. The legacy device wallet is encrypted on your own device — PLUCO cannot reset its passphrase or recover it for you, only your seed phrase can.",
   },
   {
     h: "Registry rules and admin powers",
@@ -42,11 +42,11 @@ const sections = [
   },
   {
     h: "Privacy: sign-in and accounts",
-    p: "How you sign in decides who processes your account data. Email, Google and passkey sign-in run through Privy, which creates your embedded wallet and processes the email address or Google account identifier you sign in with. PLUCO email/password accounts run through Supabase Auth, which stores your email address and a hashed password; a signed-in PLUCO account plus a wallet are both required for launching, minting, selling and Creator Studio, because artwork uploads are tied to the account. PLUCO itself does not receive your Google password, your passkey, or your wallet keys.",
+    p: "PLUCO has one kind of account: your wallet. Continue with email, Google or a passkey and Privy creates your embedded EVM wallet (one address for all supported EVM chains) and a Bitcoin wallet, and processes the email address or Google account identifier you sign in with; or connect Coinbase Wallet, MetaMask or WalletConnect. The same wallet account collects and creates — there is no separate creator account. For artwork and collection-profile uploads, Supabase Auth verifies one free Sign-In with Ethereum signature from your wallet (no password and no email stored by Supabase) and stores the uploads under that wallet's account. PLUCO itself does not receive your Google password, your passkey, or your wallet keys.",
   },
   {
     h: "Privacy: processors that see your activity",
-    p: "Using PLUCO sends data to the services that power it. LI.FI receives your wallet address, the tokens and amounts you request quotes for, and executes the routing you sign. DexScreener, CoinGecko and GeckoTerminal receive token/pool addresses (not your identity) to return prices, liquidity and chart candles. Supabase stores your PLUCO account and your artwork/metadata uploads: uploads go to a public storage bucket under a path containing your Supabase user ID, so anyone with the URL can fetch them and the user ID is visible in the path. WalletConnect (relay), Coinbase Wallet and MetaMask process your connection and signing requests under their own privacy policies. Artwork and metadata hosted on IPFS are fetched through public IPFS gateways, and creator-hosted metadata is fetched from whatever host the creator published it on; those hosts see your IP address and the file requested. Reading collections, listings and balances sends your wallet address and the contract addresses being read to Base RPC providers (Base's public RPC, dRPC and PublicNode). The site is hosted on Cloudflare Workers, so Cloudflare processes standard request data (such as IP address and user agent) to serve and protect it. PLUCO does not sell your personal data and does not run advertising trackers.",
+    p: "Using PLUCO sends data to the services that power it. LI.FI receives your wallet address, the chains, tokens and amounts you request quotes for, and executes the routing you sign. DexScreener, CoinGecko and GeckoTerminal receive token/pool addresses (not your identity) to return prices, liquidity and chart candles. Supabase stores your artwork/metadata uploads: uploads go to a public storage bucket under a path containing your wallet account's Supabase user ID, so anyone with the URL can fetch them and the user ID is visible in the path. WalletConnect (relay), Coinbase Wallet and MetaMask process your connection and signing requests under their own privacy policies. Artwork and metadata hosted on IPFS are fetched through public IPFS gateways, and creator-hosted metadata is fetched from whatever host the creator published it on; those hosts see your IP address and the file requested. Reading collections, listings and balances sends your wallet address and the contract addresses being read to the relevant chain's RPC providers (for Base: Base's public RPC, dRPC and PublicNode; for other supported chains, the public RPC endpoints listed in lib/chains.ts), and reading a Bitcoin balance sends your Bitcoin address to mempool.space. The site is hosted on Cloudflare Workers, so Cloudflare processes standard request data (such as IP address and user agent) to serve and protect it. PLUCO does not sell your personal data and does not run advertising trackers.",
   },
   {
     h: "Privacy: browser storage and cookies",
@@ -62,7 +62,7 @@ const sections = [
   },
   {
     h: "Official domain and phishing",
-    p: `The official PLUCO site is ${SITE_ORIGIN.replace("https://", "")}. Check the address bar before connecting a wallet or signing anything; lookalike domains are a common scam. Nobody from PLUCO will ever ask for your seed phrase or private key, ask you to send funds to \"verify\" a wallet, or DM you a mint link. If a page asks for your seed phrase, it is not PLUCO — close it.`,
+    p: `The official PLUCO site is ${SITE_ORIGIN.replace("https://", "")}. Check the address bar before connecting a wallet or signing anything; lookalike domains are a common scam. Nobody from PLUCO will ever ask for your seed phrase or private key, ask you to send funds to "verify" a wallet, or DM you a mint link. If a page asks for your seed phrase, it is not PLUCO — close it.`,
   },
   {
     h: "Changes and governing law",
