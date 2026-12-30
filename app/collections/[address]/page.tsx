@@ -55,8 +55,8 @@ function collectionTitleDescription(address: string, seo: CollectionSeo) {
   const title = name ?? `Collection ${short(address)}`;
   const description = truncateMetadataText(
     name
-      ? `${name}${category ? ` (${category})` : ""} — artwork collection on Base, minted and traded on PLUCO.`
-      : `Artwork collection ${address} on Base, minted and traded on PLUCO.`,
+      ? `${name}${category ? ` (${category})` : ""} — artwork collection minted and traded on PLUCO.`
+      : `Artwork collection ${address}, minted and traded on PLUCO.`,
     200
   );
   return { title, description };

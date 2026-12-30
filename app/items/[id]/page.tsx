@@ -22,11 +22,11 @@ function itemTitleDescription(id: string, item: MarketItem | null) {
   const name = item?.name?.trim() ? truncateMetadataText(item.name, 80) : null;
   const collectionName = item?.collectionName?.trim() ? truncateMetadataText(item.collectionName, 80) : null;
   const tokenId = id.split(":")[1];
-  const title = name ?? (tokenId ? `Token #${tokenId} on Base` : "Artwork on Base");
+  const title = name ?? (tokenId ? `Token #${tokenId}` : "Artwork");
   const description = truncateMetadataText(
     name
-      ? `${name}${collectionName && collectionName !== name ? ` from ${collectionName}` : ""} — collectible artwork on Base, traded on PLUCO.`
-      : "Collectible artwork on Base, minted and traded on PLUCO.",
+      ? `${name}${collectionName && collectionName !== name ? ` from ${collectionName}` : ""} — collectible artwork, traded on PLUCO.`
+      : "Collectible artwork, minted and traded on PLUCO.",
     200
   );
   return { title, description };

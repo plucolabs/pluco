@@ -57,7 +57,7 @@ test("an empty window is a real zero, and the note labels the window honestly", 
     royaltiesEth: 0,
   });
   assert.ok(PROTOCOL_EARNINGS_NOTE.includes(ACTIVITY_WINDOW_LABEL));
-  assert.match(PROTOCOL_EARNINGS_NOTE, /indexer/);
+  assert.match(PROTOCOL_EARNINGS_NOTE, /not lifetime totals/i);
 });
 
 test("JSON-LD serialization cannot break out of the script tag", () => {

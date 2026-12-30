@@ -95,19 +95,19 @@ export default function AppExplore() {
       {rows.length > visibleCount ? <button type="button" onClick={() => setVisibleCount((v) => v + 36)} className="btn-secondary mt-5 text-[12px]">Show {Math.min(36, rows.length - visibleCount)} more of {rows.length}</button> : null}
       {!rows.length && loading ? (
         <p className="mt-6 flex items-center gap-2 text-[13px] text-body" role="status">
-          <Loader2 size={13} className="animate-spin" aria-hidden="true" /> Reading artwork from Base…
+          <Loader2 size={13} className="animate-spin" aria-hidden="true" /> Reading artwork…
         </p>
       ) : error ? (
         <div className="mt-6">
           <p className="flex items-center gap-2 text-[13px] text-body" role="alert">
-            <TriangleAlert size={13} aria-hidden="true" /> Artwork could not be read from Base right now.
+            <TriangleAlert size={13} aria-hidden="true" /> Artwork could not be read right now.
           </p>
           <button type="button" onClick={reload} className="btn-secondary mt-3"><RefreshCw size={13} aria-hidden="true" /> Try again</button>
         </div>
       ) : (
         <p className="mt-6 flex items-center gap-2 text-[13px] text-body">
           <SearchX size={14} aria-hidden="true" />
-          {query.trim() ? <>Nothing matches “{query.trim()}”. <button type="button" onClick={() => setQuery("")} className="inline-flex min-h-11 items-center underline underline-offset-4">Clear search</button></> : "No listed artwork in the current scan right now."}
+          {query.trim() ? <>Nothing matches “{query.trim()}”. <button type="button" onClick={() => setQuery("")} className="inline-flex min-h-11 items-center underline underline-offset-4">Clear search</button></> : "No listed artwork right now."}
         </p>
       )}
 

@@ -60,18 +60,18 @@ export default function AppHome() {
           </div>
         ) : loading ? (
           <p className="mt-4 flex items-center gap-2 text-[13px] text-body" role="status">
-            <Loader2 size={13} className="animate-spin" aria-hidden="true" /> Reading listings from Base…
+            <Loader2 size={13} className="animate-spin" aria-hidden="true" /> Reading listings…
           </p>
         ) : error ? (
           <div className="mt-4">
             <p className="flex items-center gap-2 text-[13px] text-body" role="alert">
-              <TriangleAlert size={13} aria-hidden="true" /> Listings could not be read from Base right now.
+              <TriangleAlert size={13} aria-hidden="true" /> Listings could not be read right now.
             </p>
             <button type="button" onClick={reload} className="btn-secondary mt-3"><RefreshCw size={13} aria-hidden="true" /> Try again</button>
           </div>
         ) : (
           <p className="mt-4 flex items-center gap-2 text-[13px] text-body">
-            <Images size={14} aria-hidden="true" /> No listed pieces with artwork in the current scan right now. Check back soon.
+            <Images size={14} aria-hidden="true" /> No listed pieces with artwork right now. Check back soon.
           </p>
         )}
       </section>

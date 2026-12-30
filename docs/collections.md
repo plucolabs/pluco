@@ -17,8 +17,8 @@ new VectolithOriginals(
 )
 ```
 
-- `maxSupply` is the creator-chosen supply cap, between 1 and 100,000 in the PLUCO
-  launch UI. It is immutable after deploy.
+- `maxSupply` is the creator-chosen supply cap, between 1 and 200 in the PLUCO
+  launch UI (the PLUCOCollectionFactory cap). It is immutable after deploy.
 - `mintPrice` and `maxPerWallet` are likewise fixed at deploy (`maxPerWallet` of 0 in
   the UI means no per-wallet limit below the supply cap).
 - `feeBps` is the primary mint fee to the treasury: 2.5% (250 bps) by default in the
@@ -37,7 +37,7 @@ so the registry records them as the artist.
 
 | Property | Value |
 | --- | --- |
-| Supply | Creator-chosen cap at deploy, 1–100,000 via the launch UI; immutable (`maxSupply`) |
+| Supply | Creator-chosen cap at deploy, 1–200 via the launch UI; immutable (`maxSupply`) |
 | Sale state | Closed at deploy (`saleOpen` starts false); the owner opens it with `setSaleOpen(true)` |
 | Public mint | `mint(uri)` payable at the fixed `mintPrice`, only while the sale is open, subject to the per-wallet limit; each token gets its own metadata URI |
 | Creator reserve | `ownerMint(to, uri)` by the owner only, no mint price charged; counts against the same supply cap |
