@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy, Check, X } from "lucide-react";
 import { WalletConnectIcon } from "@/components/ui/brand-icons";
+import { useDialog } from "@/components/ui/use-dialog";
 
 export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: () => void }) {
   const [qrPath, setQrPath] = useState<string | null>(null);
@@ -17,51 +18,7 @@ export function WalletConnectModal({ uri, onCancel }: { uri: string; onCancel: (
   const [copyFailed, setCopyFailed] = useState(false);
   const [qrFailed, setQrFailed] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
-  // Latest onCancel without re-running the focus effect: provider re-renders
-  // must not steal focus back to the first control mid-pairing.
-  const onCancelRef = useRef(onCancel);
-  useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
-
-  // Focus management: move focus into the dialog on open, keep Tab cycling
-  // inside it, close on Escape, and restore focus to the opener on close.
-  useEffect(() => {
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    const dialog = dialogRef.current;
-    const focusables = () =>
-      dialog
-        ? Array.from(
-            dialog.querySelectorAll<HTMLElement>(
-              'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
-            )
-          )
-        : [];
-    focusables()[0]?.focus();
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onCancelRef.current();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const items = focusables();
-      if (!items.length) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      previouslyFocused?.focus?.();
-    };
-  }, []);
+  useDialog({ open: true, onClose: onCancel, containerRef: dialogRef });
 
   useEffect(() => {
     let live = true;

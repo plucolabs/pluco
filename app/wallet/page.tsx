@@ -15,7 +15,7 @@ export default function WalletPage() {
   return (
     <main className="wrap py-16">
       <p className="text-[11px] uppercase tracking-[.28em] text-faint">Wallet</p>
-      <h1 className="mt-4 flex items-center gap-3 text-3xl font-semibold sm:text-4xl"><Wallet size={28} aria-hidden="true" /> Legacy device wallet</h1>
+      <h1 className="mt-4 flex items-center gap-3 text-3xl font-semibold sm:text-4xl"><Wallet size={24} aria-hidden="true" /> Legacy device wallet</h1>
       <p className="mt-3 max-w-[520px] text-sm leading-6 text-body">
         New wallets are created for you when you continue with email from the Connect button, and they sync
         across devices. This page is only for recovering a legacy device wallet — no PLUCO account needed:

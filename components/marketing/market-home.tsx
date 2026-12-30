@@ -12,7 +12,8 @@ import { ArrowRight, Compass, Flame, Inbox, LayoutGrid, Loader2, Plus, RefreshCw
 import { categoryIcon, EmptyState, STAT_ICONS } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { compact, formatEth, listedPercentLabel } from "@/lib/market/format";
-import { CollectionSummary, MarketItem } from "@/lib/market/types";
+import { CollectionSummary, CollectionSummaryWithCover, MarketItem } from "@/lib/market/types";
+import { GatewayImg } from "@/components/ui/gateway-img";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { Circuitry } from "@/components/ui/circuitry";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
@@ -57,7 +58,7 @@ function FeaturedCard({ item, large }: { item: MarketItem; large?: boolean }) {
       href={"/items/" + encodeURIComponent(item.id) + "/"}
       className="group relative block overflow-hidden rounded-2xl border border-line bg-surface focus-ring"
     >
-      <div className={large ? "aspect-[4/3] sm:aspect-auto sm:h-full sm:min-h-[420px]" : "aspect-[4/3]"}>
+      <div className={large ? "aspect-[4/3] sm:aspect-auto sm:h-full sm:min-h-[368px]" : "aspect-[4/3]"}>
         {item.image ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={item.image} alt={item.name} loading={large ? "eager" : "lazy"} fetchPriority={large ? "high" : "auto"} decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
@@ -70,7 +71,7 @@ function FeaturedCard({ item, large }: { item: MarketItem; large?: boolean }) {
           <span className="truncate">{item.collectionName}</span>
         </p>
         <div className="mt-1 flex flex-wrap items-end justify-between gap-x-3 gap-y-1.5">
-          <h3 title={item.name} className={large ? "min-w-0 truncate text-[22px] sm:text-[28px]" : "min-w-0 flex-1 truncate text-[16px]"}>{item.name}</h3>
+          <h3 title={item.name} className={large ? "min-w-0 truncate text-[19px] sm:text-[24px]" : "min-w-0 flex-1 truncate text-[16px]"}>{item.name}</h3>
           {item.priceEth !== null ? (
             <p className="num flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[13px] font-semibold backdrop-blur">
               <EthIcon size={10} /> {formatEth(item.priceEth)} ETH
@@ -97,7 +98,7 @@ export function FeaturedHero() {
           <p className="rise glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium text-body">
             <span className="live-dot" aria-hidden="true" /> {liveLabel({ loading, catalog, error, stale, catalogAgeSeconds }, "Live marketplace")}
           </p>
-          <h1 className="rise rise-1 mt-5 text-balance text-[38px] font-semibold leading-[1.02] tracking-[-0.04em] sm:text-[56px]">
+          <h1 className="rise rise-1 mt-5 text-balance text-[33px] font-semibold leading-[1.02] tracking-[-0.04em] sm:text-[49px]">
             Discover, collect and sell <span className="text-shine">digital art</span>.
           </h1>
           <p className="rise rise-2 mt-4 max-w-[560px] text-[15px] leading-7 text-body">
@@ -116,7 +117,7 @@ export function FeaturedHero() {
         </div>
 
         {loading ? (
-          <div className="mt-10 flex min-h-[420px] items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-10 text-[13px] text-faint" role="status">
+          <div className="mt-10 flex min-h-[368px] items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-10 text-[13px] text-faint" role="status">
             <Loader2 size={16} aria-hidden="true" className="animate-spin" /> Reading featured listings…
           </div>
         ) : error && !items.length ? (
@@ -135,7 +136,7 @@ export function FeaturedHero() {
           </>
         ) : (
           <EmptyState icon={Store} className="mt-10 rounded-2xl border border-dashed border-line-strong p-8">
-            <h2 className="mt-4 text-[20px]">The market opens with its first listing.</h2>
+            <h2 className="mt-4 text-[18px]">The market opens with its first listing.</h2>
             <p className="mx-auto mt-2 max-w-[440px] text-[13px] leading-6 text-mute">
               No active listings right now. Featured pieces appear here as sellers list them.
             </p>
@@ -172,7 +173,7 @@ export function TrendingTable() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow flex items-center gap-1.5"><Flame size={14} aria-hidden="true" /> Trending</p>
-          <h2 id="trending-heading" className="mt-2 text-[26px] sm:text-[32px]">Trending collections</h2>
+          <h2 id="trending-heading" className="mt-2 text-[23px] sm:text-[28px]">Trending collections</h2>
           <p className="mt-1 max-w-[560px] text-[12px] leading-5 text-faint">Ranked by sale volume in the recent activity window, then by listed count. {ACTIVITY_STATS_NOTE} {CATALOG_SCAN_NOTE}</p>
         </div>
         <div className="flex gap-2">
@@ -184,7 +185,7 @@ export function TrendingTable() {
       </div>
 
       {loading ? (
-        <div className="mt-6 flex min-h-[320px] items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
+        <div className="mt-6 flex min-h-[280px] items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
           <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Ranking collections…
         </div>
       ) : error && !rows.length ? (
@@ -218,8 +219,12 @@ export function TrendingTable() {
                       <td className="num py-3 pr-2 text-[12px] text-faint">{halfIndex * 5 + i + 1}</td>
                       <td className="max-w-[220px] py-3">
                         <Link href={collectionHref(row)} className="flex items-center gap-2.5">
-                          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-[13px] font-semibold uppercase text-paper">
-                            {row.name.slice(0, 1)}
+                          <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg border border-line bg-surface-2 text-[13px] font-semibold uppercase text-paper">
+                            {row.coverImage ? (
+                              <GatewayImg src={row.coverImage} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                            ) : (
+                              row.name.slice(0, 1)
+                            )}
                           </span>
                           <span className="min-w-0">
                             <span className="flex items-center gap-1 text-[13.5px] font-semibold text-paper">
@@ -283,7 +288,7 @@ export function CategoryStrip() {
         <div className="flex items-end justify-between gap-4">
           <div>
             <p className="eyebrow flex items-center gap-1.5"><LayoutGrid size={14} aria-hidden="true" /> Categories</p>
-            <h2 id="categories-heading" className="mt-2 text-[24px] sm:text-[30px]">Browse by category</h2>
+            <h2 id="categories-heading" className="mt-2 text-[21px] sm:text-[26px]">Browse by category</h2>
             <p className="mt-1 text-[12px] text-faint">Only categories with active listings right now.</p>
           </div>
           <Link href="/explore" className="link-underline inline-flex min-h-11 shrink-0 items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><Compass size={14} aria-hidden="true" />Explore all</Link>
@@ -323,8 +328,8 @@ export function NotableCollections() {
         .slice(0, 4),
     [catalog]
   );
-  const coverFor = (c: CollectionSummary) =>
-    (catalog?.items ?? []).find((i) => i.collectionKey === c.key && i.image)?.image ?? null;
+  const coverFor = (c: CollectionSummaryWithCover) =>
+    c.coverImage ?? (catalog?.items ?? []).find((i) => i.collectionKey === c.key && i.image)?.image ?? null;
 
   if (!loading && !rows.length && !error) return null;
 
@@ -333,13 +338,13 @@ export function NotableCollections() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow flex items-center gap-1.5"><TrendingUp size={14} aria-hidden="true" /> Notable</p>
-          <h2 id="notable-heading" className="mt-2 text-[26px] sm:text-[32px]">Notable collections</h2>
+          <h2 id="notable-heading" className="mt-2 text-[23px] sm:text-[28px]">Notable collections</h2>
           <p className="mt-1 max-w-[560px] text-[12px] leading-5 text-faint">Most listed right now. {ACTIVITY_STATS_NOTE}</p>
         </div>
         <Link href="/collections" className="link-underline inline-flex min-h-11 items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><LayoutGrid size={14} aria-hidden="true" />All collections</Link>
       </div>
       {loading ? (
-        <div className="mt-6 flex min-h-[280px] items-center gap-3 text-[13px] text-faint" role="status">
+        <div className="mt-6 flex min-h-[245px] items-center gap-3 text-[13px] text-faint" role="status">
           <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Loading collections…
         </div>
       ) : error && !rows.length ? (
@@ -371,7 +376,7 @@ export function NotableCollections() {
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">{row.floorEth === null ? "—" : formatEth(row.floorEth)}</dd>
                     </div>
                     <div>
-                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.owners size={14} aria-hidden="true" />Sellers</dt>
+                      <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint"><STAT_ICONS.owners size={14} aria-hidden="true" />Sellers*</dt>
                       <dd className="num mt-1 text-[13px] font-semibold text-paper">{compact(distinctSellers((catalog?.items ?? []).filter((i) => i.collectionKey === row.key)))}</dd>
                     </div>
                     <div>

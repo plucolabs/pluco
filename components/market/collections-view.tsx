@@ -17,6 +17,7 @@ import { cn } from "@/lib/cn";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
 import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE, distinctSellers, listedPercent } from "@/lib/market/collection-stats";
 import { GatewayImg } from "@/components/ui/gateway-img";
+import { scanCountLabel } from "@/lib/market/structure-core";
 
 type Sort = "listed" | "floor-asc" | "floor-desc" | "volume" | "sales" | "name";
 
@@ -157,7 +158,7 @@ export function CollectionsView() {
 
       <p className="num mt-4 flex items-center gap-1.5 text-[12px] text-faint" role="status">
         <Layers size={14} aria-hidden="true" />
-        {rows.length} of {collections.length} collections
+        {error && !collections.length ? "Collections could not be read" : scanCountLabel(rows.length, catalog?.listingsScanBoundHit) + " of " + collections.length + " collections" + (catalog?.listingsScanBoundHit ? " (listing scan capped; floors/listings are lower bounds)" : "")}
       </p>
       <p className="mt-1 text-[11px] leading-5 text-faint">*Sellers counted in scan. {CATALOG_SCAN_NOTE} {ACTIVITY_STATS_NOTE}{stale && catalogAgeSeconds !== null ? " Shown catalog was read " + Math.max(1, catalogAgeSeconds ?? 1) + "s ago and is revalidating." : ""}{catalog?.listingsScanBoundHit ? " The listing scan hit its safety bound; older active listings may be missing." : ""} {lifetime.complete ? WASH_EXCLUSION_NOTE : "Recent-window volume/sales may include self-sales until the lifetime scan completes."}</p>
       {error && collections.length ? (
@@ -174,7 +175,7 @@ export function CollectionsView() {
         </p>
       ) : !rows.length ? (
         <EmptyState icon={SearchX} className="mt-4 rounded-2xl border border-dashed border-line-strong p-10">
-          <h2 className="mt-4 text-[20px]">{collections.length ? "No collections match." : "No collections registered yet."}</h2>
+          <h2 className="mt-4 text-[18px]">{collections.length ? "No collections match." : "No collections registered yet."}</h2>
           <p className="mx-auto mt-2 max-w-[420px] text-[13px] leading-6 text-mute">
             {collections.length
               ? "Try a different search or category."
@@ -185,7 +186,7 @@ export function CollectionsView() {
       ) : (
         <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {rows.map((row) => {
-            const cover = (catalog?.items ?? []).find((i) => i.collectionKey === row.key && i.image)?.image ?? null;
+            const cover = row.coverImage ?? (catalog?.items ?? []).find((i) => i.collectionKey === row.key && i.image)?.image ?? null;
             const href = row.address ? "/collections/" + row.address + "/" : "/explore/?q=" + encodeURIComponent(row.name);
             const stats = statsFor(activityStats, row.key);
             const lifetimeRow = lifetime.complete ? lifetimeStats.get(row.key) : undefined;
@@ -206,7 +207,7 @@ export function CollectionsView() {
                     {cover ? (
                       <GatewayImg src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
                     ) : (
-                      <span className="grid size-full place-items-center text-[18px] font-semibold uppercase text-paper">{row.name.slice(0, 1)}</span>
+                      <span className="grid size-full place-items-center text-[16px] font-semibold uppercase text-paper">{row.name.slice(0, 1)}</span>
                     )}
                   </div>
                   <p title={row.name} className="flex items-center gap-1.5 text-[15px] font-semibold text-paper">

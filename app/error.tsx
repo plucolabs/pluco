@@ -8,7 +8,7 @@ export default function ErrorPage({ reset }: { error: Error & { digest?: string 
     <main>
       <section className="wrap flex flex-col items-center py-24 text-center">
         <p className="eyebrow flex items-center gap-2"><TriangleAlert size={13} aria-hidden="true" /> Something broke</p>
-        <h1 className="mt-4 text-balance text-[32px] leading-[1.08] sm:text-[42px]">This page hit a snag.</h1>
+        <h1 className="mt-4 text-balance text-[28px] leading-[1.08] sm:text-[37px]">This page hit a snag.</h1>
         <p className="mt-4 max-w-[440px] text-[14px] leading-7 text-mute">
           Nothing onchain was affected. Try again, or head back to the market.
         </p>

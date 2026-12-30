@@ -30,6 +30,38 @@
 }
 
 @theme inline {
+  /* Compact density scale (~87.5%): one spacing unit is 3.5px instead of
+     4px, so every padding/gap/size utility shrinks proportionally while
+     layout, colours and identity stay identical. 44px tap targets are
+     re-asserted in px below (h-11/min-h-11/w-11 guards) and inputs keep
+     16px on mobile (glass.css) so iOS never auto-zooms. */
+  --spacing: 0.21875rem;
+  --text-xs: 0.6875rem;
+  --text-xs--line-height: 0.9375rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.125rem;
+  --text-base: 0.90625rem;
+  --text-base--line-height: 1.375rem;
+  --text-lg: 1rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.125rem;
+  --text-xl--line-height: 1.5625rem;
+  --text-2xl: 1.3125rem;
+  --text-2xl--line-height: 1.75rem;
+  --text-3xl: 1.625rem;
+  --text-3xl--line-height: 2rem;
+  --text-4xl: 2rem;
+  --text-4xl--line-height: 2.375rem;
+  --text-5xl: 2.625rem;
+  --text-5xl--line-height: 1.1;
+  --text-6xl: 3.25rem;
+  --text-6xl--line-height: 1.05;
+  --text-7xl: 4rem;
+  --text-7xl--line-height: 1.02;
+  --radius-lg: 0.4375rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.875rem;
+  --radius-3xl: 1.25rem;
   --color-ink: var(--ink);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
@@ -60,6 +92,8 @@ body {
   background: var(--ink);
   color: var(--paper);
   font-family: var(--font-body), system-ui, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
   overflow-x: hidden;
 }
 
@@ -78,25 +112,30 @@ img { display: block; }
 @layer base {
   main {
     display: block;
-    padding-top: 64px;
+    padding-top: 56px;
     /* Clear the iPhone home indicator and Safari bottom toolbar. */
-    padding-bottom: calc(2rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));
   }
 }
 
-.wrap { width: 100%; max-width: 1440px; margin-inline: auto; padding-inline: 24px; }
+.wrap { width: 100%; max-width: 1440px; margin-inline: auto; padding-inline: 20px; }
 
 /* Compact marketplace rhythm and restrained, accessible motion. */
 @keyframes pluco-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes pluco-live { 0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(245,245,243,.20); } 50% { opacity: .65; box-shadow: 0 0 0 4px rgba(245,245,243,0); } }
 .market-enter { animation: pluco-enter .42s both; }
+/* Scroll reveal (components/ui/reveal.tsx): fade-up matching the old
+   framer-motion variant; hidden state is client-applied only. */
+.reveal-hidden { opacity: 0; transform: translateY(26px); }
+.reveal-shown { opacity: 1; transform: translateY(0); transition: opacity .65s cubic-bezier(.2,.8,.2,1), transform .65s cubic-bezier(.2,.8,.2,1); }
+@media (prefers-reduced-motion: reduce) { .reveal-hidden { opacity: 1; transform: none; } .reveal-shown { transition: none; } }
 .live-indicator { animation: pluco-live 2s ease-in-out infinite; }
-.market-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
-@media (min-width: 640px) { .market-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; } }
-@media (min-width: 1024px) { .market-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; } }
+.market-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+@media (min-width: 640px) { .market-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; } }
+@media (min-width: 1024px) { .market-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; } }
 @media (min-width: 1440px) { .market-grid { grid-template-columns: repeat(5,minmax(0,1fr)); } }
 @media (prefers-reduced-motion: reduce) { .market-enter, .live-indicator, .animate-spin, .animate-pulse, .animate-ping, .animate-bounce { animation: none !important; } *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
-@media (max-width: 640px) { .wrap { padding-inline: 18px; } }
+@media (max-width: 640px) { .wrap { padding-inline: 16px; } }
 .eyebrow { font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--mute); }
 /* Straight trace tick before section eyebrows: a short line ending in a
    square node, echoing the alien glyph circuitry. */
@@ -161,13 +200,12 @@ img { display: block; }
     min-height: 44px;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem;
-    min-height: 2.65rem;
-    padding-inline: 1.15rem;
+    gap: 0.375rem;
+    padding-inline: 0.95rem;
     border-radius: 9999px;
     background: var(--glass-fill);
     color: var(--paper);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 650;
     letter-spacing: -0.01em;
     border: 1px solid var(--glass-edge);
@@ -183,13 +221,12 @@ img { display: block; }
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem;
-    min-height: 2.65rem;
-    padding-inline: 1.15rem;
+    gap: 0.375rem;
+    padding-inline: 0.95rem;
     border-radius: 9999px;
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03));
     color: var(--paper);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
     letter-spacing: -0.01em;
     border: 1px solid var(--line);
@@ -202,7 +239,7 @@ img { display: block; }
   .btn-secondary:hover { border-color: var(--line-strong); background: var(--glass-fill-hover); }
   .btn-secondary:active { transform: translateY(1px); }
   .market-shell, .market-card { border-width: 1px; border-color: var(--line); }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 1rem; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 0.875rem; }
 }
 
 /* ---- Landing and editorial polish ---- */
@@ -317,7 +354,7 @@ img { display: block; }
 .faq-item[open] summary::after { content: "–"; color: var(--paper); }
 .faq-item summary:hover::after { color: var(--paper); }
 
-.section-pad { padding-block: clamp(3.5rem, 8vw, 6.5rem); }
+.section-pad { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 
 /* ---- Ambient motion loops: continuous, quiet, monochrome ---- */
 @keyframes pluco-spin { to { transform: rotate(360deg); } }
@@ -345,7 +382,7 @@ img { display: block; }
 }
 .marquee:hover .marquee-track,
 .marquee:focus-within .marquee-track { animation-play-state: paused; }
-.marquee-group { display: flex; align-items: center; gap: 2.5rem; padding-right: 2.5rem; }
+.marquee-group { display: flex; align-items: center; gap: 2rem; padding-right: 2rem; }
 .marquee-item {
   display: inline-flex;
   align-items: center;

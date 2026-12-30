@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { BookOpen, CheckCircle2, ImagePlus, Loader2, TriangleAlert, UploadCloud } from "lucide-react";
 import { uploadArtworkAndMetadata } from "@/lib/artwork-storage";
-import { parseTraitsWithWarnings, validateArtworkFile } from "@/lib/artwork";
+import { parseTraitsWithWarnings, validateArtworkFile, validateArtworkFileContents } from "@/lib/artwork";
 import { useWallet } from "@/components/account/wallet-provider";
 import { ensureWalletSupabaseSession } from "@/lib/wallet-session";
 
@@ -80,7 +80,8 @@ export function ArtworkUploader({
       setStatus("Choose the artwork image first.");
       return;
     }
-    const issue = validateArtworkFile(file);
+    // Magic-byte check before asking for a wallet signature or uploading.
+    const issue = await validateArtworkFileContents(file);
     if (issue) {
       setStatus(issue);
       return;

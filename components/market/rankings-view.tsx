@@ -16,6 +16,7 @@ import { excludeWashSales, WASH_EXCLUSION_NOTE } from "@/lib/market/display-core
 import { duplicateNameKeys, isRegisteredCollection } from "@/lib/search-core";
 import { shortAddress } from "@/lib/market/format";
 import { TriangleAlert } from "lucide-react";
+import { scanCountLabel } from "@/lib/market/structure-core";
 
 type SortField = "floor" | "volume" | "sales" | "listed" | "items" | "owners" | "name";
 
@@ -195,9 +196,9 @@ export function RankingsView() {
                     ); })()}
                     <span className="flex min-w-0 flex-col gap-0.5"><span className="flex min-w-0 items-center gap-1.5">
                       {row.address ? (
-                        <Link href={"/collections/" + row.address + "/"} title={row.name} className="truncate text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
+                        <Link href={"/collections/" + row.address + "/"} title={row.name} className="touch-target inline-flex max-w-full items-center py-2 text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
                       ) : (
-                        <Link href={"/collections/" + row.key} title={row.name} className="truncate text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
+                        <Link href={"/collections/" + row.key} title={row.name} className="touch-target inline-flex max-w-full items-center py-2 text-[13px] font-semibold text-paper hover:text-accent-2">{row.name}</Link>
                       )}
                       {duplicates.has(row.key.toLowerCase()) ? <span className="inline-flex shrink-0 items-center gap-1 border border-line-strong px-1 py-0.5 text-[9px] uppercase tracking-[.08em] text-gold"><TriangleAlert size={10} aria-hidden="true" />Duplicate</span> : null}
                     </span>
@@ -211,7 +212,7 @@ export function RankingsView() {
                 </td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{(() => { const volume = lifetimeFor(row.key)?.volumeEth ?? statsFor(activityStats, row.key)?.volumeEth ?? row.volumeEth; return volume == null ? "—" : formatEth(volume) + " ETH"; })()}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{(lifetimeFor(row.key)?.sales ?? statsFor(activityStats, row.key)?.sales) == null ? "—" : compact(lifetimeFor(row.key)?.sales ?? statsFor(activityStats, row.key)!.sales)}</td>
-                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{compact(row.listedCount)}{listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercentLabel(listedPercent(row.listedCount, row.itemCount))}</span> : null}</td>
+                <td className="num px-4 py-3 text-right text-[12.5px] text-body">{scanCountLabel(row.listedCount, catalog?.listingsScanBoundHit)}{listedPercent(row.listedCount, row.itemCount) !== null ? <span className="text-faint"> · {listedPercentLabel(listedPercent(row.listedCount, row.itemCount))}</span> : null}</td>
                 <td className="num px-4 py-3 text-right text-[12.5px] text-body">{row.itemCount === null ? "—" : compact(row.itemCount)}</td>
                 <td className="px-5 py-3 text-[12px] text-mute">
                   <span className="inline-flex items-center gap-1.5">

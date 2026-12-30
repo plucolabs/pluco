@@ -11,19 +11,18 @@ import { offerPageOffsets, expiryCountdown, loadUnknownLocks, storeUnknownLock, 
 import { marketplaceVersionFor, saleBreakdown } from "@/lib/market/sale-math";
 import { OFFERS_DISABLED_MESSAGE } from "@/lib/market/display-core";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace, isZeroAddress } from "@/lib/tx-errors";
+import {
+  BASE_USDC_ADDRESS,
+  ERC20_ABI,
+  UNIFIED_MARKETPLACE_ABI,
+  ZERO_ADDRESS,
+  decodeOfferTuple,
+  formatPaymentAmount,
+  isEthPayment,
+  parsePaymentAmount,
+} from "@/lib/contracts";
 
-const ABI = [
-  "function getOfferCount(address collection,uint256 tokenId) view returns(uint256)",
-  "function getOffers(address collection,uint256 tokenId,uint256 offset,uint256 limit) view returns(uint256[])",
-  "function offers(uint256 offerId) view returns(address bidder,address collection,uint256 tokenId,uint256 amount,uint64 expiresAt,bool active)",
-  "function credits(address account) view returns(uint256)",
-  "function feeBps() view returns(uint96)",
-  "function withdraw()",
-  "function makeOffer(address collection,uint256 tokenId,uint64 expiresAt) payable returns(uint256)",
-  "function cancelOffer(uint256 offerId)",
-  "function expireOffer(uint256 offerId)",
-  "function acceptOffer(uint256 offerId)",
-];
+const ABI = UNIFIED_MARKETPLACE_ABI;
 const NFT_ABI = [
   "function ownerOf(uint256 tokenId) view returns(address)",
   "function getApproved(uint256 tokenId) view returns(address)",
@@ -38,11 +37,12 @@ type OfferRow = {
   id: bigint;
   bidder: string;
   amount: bigint;
+  paymentToken: string;
   expiresAt: bigint;
   active: boolean;
 };
 
-type CreditBalance = { address: string; balance: bigint | null; legacy: boolean };
+type CreditBalance = { address: string; balance: bigint | null; legacy: boolean; paymentToken: string };
 
 export function OfferPanel({ collection, tokenId }: { collection: string; tokenId: number }) {
   const { account, provider, switchChain } = useWallet();
@@ -51,6 +51,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [amount, setAmount] = useState("");
+  const [currency, setCurrency] = useState<"ETH" | "USDC">("ETH");
   const [rows, setRows] = useState<OfferRow[]>([]);
   const [owner, setOwner] = useState<string | null>(null);
   const [feeBps, setFeeBps] = useState<bigint | null>(null);
@@ -59,8 +60,8 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
   const [status, setStatus] = useState("");
   const [txHash, setTxHash] = useState("");
   const [clock, setClock] = useState(0);
-  const [pendingAccept, setPendingAccept] = useState<{ id: bigint; bidder: string; amount: bigint; feeWei: bigint; royaltyWei: bigint; netWei: bigint; expiresAt: bigint } | null>(null);
-  const [pendingMake, setPendingMake] = useState<{ amount: bigint; expiresAt: bigint; balance: bigint | null; gasWei: bigint | null } | null>(null);
+  const [pendingAccept, setPendingAccept] = useState<{ id: bigint; bidder: string; amount: bigint; paymentToken: string; feeWei: bigint; royaltyWei: bigint; netWei: bigint; expiresAt: bigint } | null>(null);
+  const [pendingMake, setPendingMake] = useState<{ amount: bigint; paymentToken: string; expiresAt: bigint; balance: bigint | null; gasWei: bigint | null } | null>(null);
   const [offersTruncated, setOffersTruncated] = useState(false);
   const lockScope = "offers:" + collection.toLowerCase() + ":" + tokenId;
   const [unknownOutcome, setUnknownOutcome] = useState<string | null>(null);
@@ -109,15 +110,26 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       const config = await loadChainConfig();
       setEnabled(config.marketplaceOffersEnabled === true);
       const readProvider = getBaseProvider();
-      const read = new Contract(config.marketplace, ABI, readProvider);
+      const unifiedAddress = config.unifiedMarketplace ?? config.marketplace;
+      const read = new Contract(unifiedAddress, [...ABI], readProvider);
       const nft = new Contract(collection, NFT_ABI, readProvider);
-      const creditAddresses = [...new Set([config.marketplace, config.legacyMarketplace].filter(Boolean))] as string[];
+      const creditAddresses = [...new Set([config.marketplace, config.legacyMarketplace, config.unifiedMarketplace].filter(Boolean))] as string[];
+      const creditPlan: { address: string; paymentToken: string }[] = [
+        ...creditAddresses.map((address) => ({ address, paymentToken: ZERO_ADDRESS })),
+        // USDC pull credits exist only on the unified marketplace.
+        ...(config.unifiedMarketplace
+          ? [{ address: config.unifiedMarketplace, paymentToken: BASE_USDC_ADDRESS }]
+          : []),
+      ];
       const [balances, currentOwner, currentFee] = await Promise.all([
-        Promise.all(creditAddresses.map(async (address): Promise<CreditBalance> => ({
+        Promise.all(creditPlan.map(async ({ address, paymentToken }): Promise<CreditBalance> => ({
           address,
+          paymentToken,
           // A failed credit read is unknown (—), never zero.
           balance: account
-            ? await new Contract(address, ABI, readProvider).credits(account)
+            ? await (isEthPayment(paymentToken)
+                ? new Contract(address, [...ABI], readProvider).credits(account)
+                : new Contract(address, [...ABI], readProvider).tokenCredits(paymentToken, account))
                 .then((value: bigint) => BigInt(value))
                 .catch(() => null)
             : BigInt(0),
@@ -143,13 +155,15 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         read.getOffers(collection, BigInt(tokenId), offset, 50) as Promise<bigint[]>));
       const ids: bigint[] = pages.flat();
       const values = await Promise.all(ids.map(async (id) => {
-        const row = await read.offers(id);
+        const decoded = decodeOfferTuple(await read.offers(id));
+        if (!decoded) throw new Error("An offer row could not be decoded from Base.");
         return {
           id,
-          bidder: String(row[0]),
-          amount: BigInt(row[3]),
-          expiresAt: BigInt(row[4]),
-          active: Boolean(row[5]),
+          bidder: decoded.bidder,
+          amount: decoded.amount,
+          paymentToken: decoded.paymentToken,
+          expiresAt: decoded.expiresAt,
+          active: decoded.active,
         };
       }));
       const now = BigInt(Math.floor(Date.now() / 1000));
@@ -159,6 +173,9 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
           const aExpired = a.expiresAt <= now;
           const bExpired = b.expiresAt <= now;
           if (aExpired !== bExpired) return aExpired ? 1 : -1;
+          const aEth = isEthPayment(a.paymentToken); const bEth = isEthPayment(b.paymentToken);
+          if (aEth !== bEth) return aEth ? -1 : 1;
+          if (a.paymentToken.toLowerCase() !== b.paymentToken.toLowerCase()) return 0;
           return a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0;
         }));
       setLoadError("");
@@ -184,7 +201,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       if (!config.marketplaceOffersEnabled || config.chainId !== BASE_MAINNET) {
         throw new Error("The unified onchain offer system is not enabled for this deployment.");
       }
-      const read = new Contract(config.marketplace, ABI, getBaseProvider());
+      const read = new Contract(config.unifiedMarketplace ?? config.marketplace, [...ABI], getBaseProvider());
       const nft = new Contract(collection, NFT_ABI, getBaseProvider());
       const [row, currentOwner, feeNow, supportsRoyalty] = await Promise.all([
         read.offers(offerId),
@@ -192,11 +209,13 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         read.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
         nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
       ]);
-      const bidder = String(row[0]);
-      const amountWei = BigInt(row[3]);
-      const expiresAt = BigInt(row[4]);
-      if (!Boolean(row[5])) throw new Error("This offer is no longer active on Base. Nothing was sent.");
-      if (String(row[1]).toLowerCase() !== collection.toLowerCase() || BigInt(row[2]) !== BigInt(tokenId)) {
+      const decoded = decodeOfferTuple(row);
+      if (!decoded) throw new Error("This offer could not be decoded from Base. Nothing was sent.");
+      const bidder = decoded.bidder;
+      const amountWei = decoded.amount;
+      const expiresAt = decoded.expiresAt;
+      if (!decoded.active) throw new Error("This offer is no longer active on Base. Nothing was sent.");
+      if (decoded.collection.toLowerCase() !== collection.toLowerCase() || decoded.tokenId !== BigInt(tokenId)) {
         throw new Error("This offer no longer matches the item shown. Nothing was sent.");
       }
       if (expiresAt <= BigInt(Math.floor(Date.now() / 1000))) throw new Error("This offer has expired. Nothing was sent.");
@@ -215,7 +234,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       if (math.wouldRevert || math.sellerWei === null) {
         throw new Error("Accepting would revert: the creator royalty on this offer exceeds the amount minus the marketplace fee. Lower the royalty or decline this offer.");
       }
-      setPendingAccept({ id: offerId, bidder, amount: amountWei, feeWei: math.feeWei, royaltyWei: math.royaltyWei, netWei: math.sellerWei, expiresAt });
+      setPendingAccept({ id: offerId, bidder, amount: amountWei, paymentToken: decoded.paymentToken, feeWei: math.feeWei, royaltyWei: math.royaltyWei, netWei: math.sellerWei, expiresAt });
     } catch (error) {
       setStatus(classifyTxError(error, "Could not verify this offer on Base.").message);
       void refresh();
@@ -225,40 +244,50 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
   /** Stage exact escrow confirmation: amount, expiry, balance + gas. */
   const prepareMake = useCallback(async () => {
     if (!account || inFlight.current || unknownOutcome !== null) return;
+    const paymentToken = currency === "USDC" ? BASE_USDC_ADDRESS : ZERO_ADDRESS;
     let value: bigint;
-    try { value = parseEther(amount.trim()); } catch { setStatus("Enter a valid ETH offer amount."); return; }
+    try { value = parsePaymentAmount(amount.trim(), paymentToken); } catch { setStatus("Enter a valid " + currency + " offer amount."); return; }
     if (value <= 0n) { setStatus("Enter an offer greater than zero."); return; }
     setBusy(true); setStatus("");
     try {
       const config = await loadChainConfig();
       if (!config.marketplaceOffersEnabled) throw new Error("The unified onchain offer system is not enabled for this deployment.");
       const read = getBaseProvider();
-      const market = new Contract(config.marketplace, ABI, read);
+      const market = new Contract(config.unifiedMarketplace ?? config.marketplace, [...ABI], read);
       const nft = new Contract(collection, NFT_ABI, read);
       const currentOwner = String(await nft.ownerOf(BigInt(tokenId)));
       if (currentOwner.toLowerCase() === account.toLowerCase()) throw new Error("You own this item, so you cannot make an offer on it yourself.");
       const expiresAt = BigInt(Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60);
+      const ethOffer = isEthPayment(paymentToken);
       const [balance, gasWei] = await Promise.all([
-        read.getBalance(account).then((v) => BigInt(v)).catch(() => null),
+        ethOffer
+          ? read.getBalance(account).then((v) => BigInt(v)).catch(() => null)
+          : new Contract(paymentToken, [...ERC20_ABI], read).balanceOf(account).then((v: bigint) => BigInt(v)).catch(() => null),
         (async () => {
           try {
-            const gas = BigInt(await market.makeOffer.estimateGas(collection, BigInt(tokenId), expiresAt, { value, from: account }));
+            const makeFn = ethOffer
+              ? market.getFunction("makeOffer(address,uint256,uint64)")
+              : market.getFunction("makeOffer(address,uint256,uint256,address,uint64)");
+            const gas = BigInt(ethOffer
+              ? await makeFn.estimateGas(collection, BigInt(tokenId), expiresAt, { value, from: account })
+              : await makeFn.estimateGas(collection, BigInt(tokenId), value, paymentToken, expiresAt, { from: account }));
             const feeData = await read.getFeeData();
             const price = feeData.gasPrice ?? feeData.maxFeePerGas;
             return price ? gas * BigInt(price) : null;
           } catch { return null; }
         })(),
       ]);
-      if (balance !== null && balance < value + (gasWei ?? 0n)) {
-        throw new Error("This wallet holds " + formatEther(balance) + " ETH on Base, less than the " + formatEther(value) + " ETH escrow" + (gasWei ? " plus about " + formatEther(gasWei) + " ETH gas" : " plus gas") + ". Nothing was sent.");
+      const needed = ethOffer ? value + (gasWei ?? 0n) : value;
+      if (balance !== null && balance < needed) {
+        throw new Error("This wallet holds " + formatPaymentAmount(balance, paymentToken) + " on Base, less than the " + formatPaymentAmount(value, paymentToken) + " escrow" + (ethOffer ? (gasWei ? " plus about " + formatEther(gasWei) + " ETH gas" : " plus gas") : " (gas is separate, in ETH)") + ". Nothing was sent.");
       }
-      setPendingMake({ amount: value, expiresAt, balance, gasWei });
+      setPendingMake({ amount: value, paymentToken, expiresAt, balance, gasWei });
     } catch (error) {
       setStatus(classifyTxError(error, "Could not verify this offer on Base.").message);
     } finally { setBusy(false); }
-  }, [account, amount, collection, tokenId, unknownOutcome]);
+  }, [account, amount, currency, collection, tokenId, unknownOutcome]);
 
-  const act = useCallback(async (action: "make" | "cancel" | "expire" | "accept" | "withdraw", offerId?: bigint, settlementAddress?: string) => {
+  const act = useCallback(async (action: "make" | "cancel" | "expire" | "accept" | "withdraw", offerId?: bigint, settlementAddress?: string, withdrawToken?: string) => {
     if (!provider || !account) { setStatus("Connect a wallet to continue."); return; }
     if (inFlight.current) return; // synchronous double-submit guard
     if (unknownOutcome !== null) {
@@ -273,7 +302,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       if ((action !== "withdraw" && !config.marketplaceOffersEnabled) || config.chainId !== BASE_MAINNET) {
         throw new Error("The unified onchain offer system is not enabled for this deployment.");
       }
-      const settlement = action === "withdraw" && settlementAddress ? settlementAddress : config.marketplace;
+      const settlement = action === "withdraw" && settlementAddress ? settlementAddress : (config.unifiedMarketplace ?? config.marketplace);
       if (!isAllowedMarketplace(settlement, config)) {
         throw new Error("Settlement contract " + settlement + " is not the configured PLUCO marketplace. Nothing was sent.");
       }
@@ -285,8 +314,8 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         assertBaseAndAccount(network.chainId, address, account);
       };
       await assertNow();
-      const market = new Contract(settlement, ABI, signer);
-      const readMarket = new Contract(config.marketplace, ABI, getBaseProvider());
+      const market = new Contract(settlement, [...ABI], signer);
+      const readMarket = new Contract(config.unifiedMarketplace ?? config.marketplace, [...ABI], getBaseProvider());
       let tx;
       if (action === "make") {
         if (!pendingMake) throw new Error("Review the exact escrow amount, expiry, balance and gas first, then confirm the offer.");
@@ -301,16 +330,39 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
           throw new Error("The reviewed expiry has passed. Review a fresh offer and confirm again — nothing was sent.");
         }
         const expiry = pendingMake.expiresAt;
-        await market.makeOffer.staticCall(collection, BigInt(tokenId), expiry, { value });
-        await assertNow();
-        tx = await market.makeOffer(collection, BigInt(tokenId), expiry, { value });
+        if (isEthPayment(pendingMake.paymentToken)) {
+          const makeFn = market.getFunction("makeOffer(address,uint256,uint64)");
+          await makeFn.staticCall(collection, BigInt(tokenId), expiry, { value });
+          await assertNow();
+          tx = await makeFn(collection, BigInt(tokenId), expiry, { value });
+        } else {
+          const token = new Contract(pendingMake.paymentToken, [...ERC20_ABI], signer);
+          const [tokenBalance, allowance] = await Promise.all([
+            token.balanceOf(account).then((v: bigint) => BigInt(v)),
+            token.allowance(account, settlement).then((v: bigint) => BigInt(v)),
+          ]);
+          if (tokenBalance < value) throw new Error("Insufficient " + formatPaymentAmount(tokenBalance, pendingMake.paymentToken) + " balance for this offer. Nothing was sent.");
+          if (allowance < value) {
+            setStatus("Approving exactly " + formatPaymentAmount(value, pendingMake.paymentToken) + " for escrow. That approval persists until spent or revoked.");
+            await token.approve.staticCall(settlement, value);
+            await assertNow();
+            const approval = await token.approve(settlement, value);
+            sentHash = approval.hash; setTxHash(approval.hash);
+            const approvalReceipt = await waitForReceipt(approval, "Token approval");
+            if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("Token approval did not confirm.");
+          }
+          const makeFn = market.getFunction("makeOffer(address,uint256,uint256,address,uint64)");
+          await makeFn.staticCall(collection, BigInt(tokenId), value, pendingMake.paymentToken, expiry);
+          await assertNow();
+          tx = await makeFn(collection, BigInt(tokenId), value, pendingMake.paymentToken, expiry);
+        }
       } else if (action === "cancel" || action === "expire") {
-        const row = await readMarket.offers(offerId);
-        if (!Boolean(row[5])) throw new Error("This offer is no longer active on Base. Nothing was sent.");
-        if (action === "cancel" && String(row[0]).toLowerCase() !== account.toLowerCase()) {
+        const decoded = decodeOfferTuple(await readMarket.offers(offerId));
+        if (!decoded || !decoded.active) throw new Error("This offer is no longer active on Base. Nothing was sent.");
+        if (action === "cancel" && decoded.bidder.toLowerCase() !== account.toLowerCase()) {
           throw new Error("Only the bidder can cancel this offer. Nothing was sent.");
         }
-        if (action === "expire" && BigInt(row[4]) > BigInt(Math.floor(Date.now() / 1000))) {
+        if (action === "expire" && decoded.expiresAt > BigInt(Math.floor(Date.now() / 1000))) {
           throw new Error("This offer has not expired yet. Nothing was sent.");
         }
         if (action === "cancel") {
@@ -323,11 +375,18 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
           tx = await market.expireOffer(offerId);
         }
       } else if (action === "withdraw") {
-        const credit = BigInt(await market.credits(account));
-        if (credit <= 0n) throw new Error("No withdrawable ETH credit on this marketplace. Nothing was sent.");
-        await market.withdraw.staticCall();
+        const token = withdrawToken ?? ZERO_ADDRESS;
+        const credit = BigInt(isEthPayment(token)
+          ? await market.credits(account)
+          : await market.tokenCredits(token, account));
+        if (credit <= 0n) throw new Error("No withdrawable " + formatPaymentAmount(0n, token).replace(/^0 /, "") + " credit on this marketplace. Nothing was sent.");
+        const withdrawFn = isEthPayment(token)
+          ? market.getFunction("withdraw()")
+          : market.getFunction("withdraw(address)");
+        if (isEthPayment(token)) await withdrawFn.staticCall();
+        else await withdrawFn.staticCall(token);
         await assertNow();
-        tx = await market.withdraw();
+        tx = isEthPayment(token) ? await withdrawFn() : await withdrawFn(token);
       } else {
         // Accept: fresh-read everything BEFORE any approval, and require the
         // exact confirm step staged by prepareAccept to still match chain.
@@ -341,17 +400,19 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
           readMarket.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
           nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
         ]);
-        const bidder = String(row[0]);
-        const amountWei = BigInt(row[3]);
-        const expiresAt = BigInt(row[4]);
-        if (!Boolean(row[5])) throw new Error("This offer is no longer active on Base. Nothing was sent.");
-        if (String(row[1]).toLowerCase() !== collection.toLowerCase() || BigInt(row[2]) !== BigInt(tokenId)) {
+        const decoded = decodeOfferTuple(row);
+        if (!decoded) throw new Error("This offer could not be decoded from Base. Nothing was sent.");
+        const bidder = decoded.bidder;
+        const amountWei = decoded.amount;
+        const expiresAt = decoded.expiresAt;
+        if (!decoded.active) throw new Error("This offer is no longer active on Base. Nothing was sent.");
+        if (decoded.collection.toLowerCase() !== collection.toLowerCase() || decoded.tokenId !== BigInt(tokenId)) {
           throw new Error("This offer no longer matches the item shown. Nothing was sent.");
         }
         if (expiresAt <= BigInt(Math.floor(Date.now() / 1000))) throw new Error("This offer has expired. Nothing was sent.");
         if (isZeroAddress(bidder) || amountWei <= 0n) throw new Error("This offer has an invalid bidder or amount. Nothing was sent.");
         if (currentOwner.toLowerCase() !== account.toLowerCase()) throw new Error("Only the current NFT owner can accept this offer.");
-        if (bidder.toLowerCase() !== pendingAccept.bidder.toLowerCase() || amountWei !== pendingAccept.amount || expiresAt !== pendingAccept.expiresAt) {
+        if (bidder.toLowerCase() !== pendingAccept.bidder.toLowerCase() || amountWei !== pendingAccept.amount || expiresAt !== pendingAccept.expiresAt || decoded.paymentToken.toLowerCase() !== pendingAccept.paymentToken.toLowerCase()) {
           setPendingAccept(null);
           throw new Error("The offer changed since you reviewed it (bidder, amount or expiry). Nothing was sent — review the fresh offer and confirm again.");
         }
@@ -373,20 +434,20 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
           throw new Error("The fee/royalty/net changed since you reviewed it. Nothing was sent — review the fresh breakdown and confirm again.");
         }
         const approved = String(await nft.getApproved(BigInt(tokenId)));
-        const approvedAll = Boolean(await nft.isApprovedForAll(account, config.marketplace));
-        if (approved.toLowerCase() !== config.marketplace.toLowerCase() && !approvedAll) {
-          setStatus("Accepting first approves the marketplace (" + config.marketplace + ") for this token. That approval persists until the token transfers or you revoke it, including if acceptance then fails.");
-          await nft.approve.staticCall(config.marketplace, BigInt(tokenId));
+        const approvedAll = Boolean(await nft.isApprovedForAll(account, settlement));
+        if (approved.toLowerCase() !== settlement.toLowerCase() && !approvedAll) {
+          setStatus("Accepting first approves the marketplace (" + settlement + ") for this token. That approval persists until the token transfers or you revoke it, including if acceptance then fails.");
+          await nft.approve.staticCall(settlement, BigInt(tokenId));
           await assertNow();
-          const approval = await nft.approve(config.marketplace, BigInt(tokenId));
+          const approval = await nft.approve(settlement, BigInt(tokenId));
           sentHash = approval.hash;
           setTxHash(approval.hash);
           setStatus("NFT approval submitted. Waiting for confirmation…");
           const approvalReceipt = await waitForReceipt(approval, "NFT approval");
           if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("NFT approval did not confirm.");
           // Offer may have been cancelled/expired while approval confirmed.
-          const after = await readMarket.offers(offerId);
-          if (!Boolean(after[5]) || BigInt(after[4]) <= BigInt(Math.floor(Date.now() / 1000))) {
+          const after = decodeOfferTuple(await readMarket.offers(offerId));
+          if (!after || !after.active || after.expiresAt <= BigInt(Math.floor(Date.now() / 1000))) {
             throw new Error("The offer is no longer active after approval. The marketplace approval for this token remains until the token transfers or you revoke it from the item page.");
           }
         }
@@ -399,7 +460,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       setStatus("Transaction submitted. Waiting for Base confirmation…");
       const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Transaction did not confirm successfully.");
-      setStatus(action === "make" ? "Offer escrowed on Base. Cancelling or expiry credits it back to your withdrawable balance; withdraw it from here." : action === "accept" ? "Offer accepted and NFT transferred. Your net proceeds are credited on the marketplace contract — withdraw them with the Withdraw button above. The royalty is likewise credited to the royalty receiver." : action === "cancel" ? "Offer cancelled. Escrow is available to withdraw." : action === "expire" ? "Expired offer released. Escrow is available to withdraw." : "ETH credit withdrawn to your wallet.");
+      setStatus(action === "make" ? "Offer escrowed on Base. Cancelling or expiry credits it back to your withdrawable balance; withdraw it from here." : action === "accept" ? "Offer accepted and NFT transferred. Your net proceeds are credited on the marketplace contract — withdraw them with the Withdraw button above. The royalty is likewise credited to the royalty receiver." : action === "cancel" ? "Offer cancelled. Escrow is available to withdraw." : action === "expire" ? "Expired offer released. Escrow is available to withdraw." : "Credit withdrawn to your wallet.");
       if (action === "make") { setAmount(""); setPendingMake(null); }
       if (action === "accept") setPendingAccept(null);
       await refresh();
@@ -420,14 +481,14 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
     <>
       <p className="mt-3 text-[11px] leading-5 text-faint">{PROCEEDS_CREDIT_NOTE}</p>
       {creditRows.map((entry) => (
-        <div key={entry.address} className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2">
+        <div key={entry.address + ":" + entry.paymentToken} className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2">
           <div>
             <p className="flex items-center gap-1.5 text-[10px] text-faint"><Wallet size={14} aria-hidden="true" />{entry.legacy ? "Previous marketplace balance" : "Marketplace balance"}</p>
-            <p className="num text-[13px] text-paper">{entry.balance === null ? "— unknown (read failed)" : formatEth(Number(formatEther(entry.balance))) + " ETH"}</p>
+            <p className="num text-[13px] text-paper">{entry.balance === null ? "— unknown (read failed)" : formatPaymentAmount(entry.balance, entry.paymentToken)}</p>
           </div>
-          <button type="button" onClick={() => void act("withdraw", undefined, entry.address)}
+          <button type="button" onClick={() => void act("withdraw", undefined, entry.address, entry.paymentToken)}
             disabled={busy || entry.balance === null || entry.balance <= 0n} className="btn-secondary text-[11px] disabled:opacity-40">
-            <Wallet size={14} aria-hidden="true" />Withdraw ETH
+            <Wallet size={14} aria-hidden="true" />Withdraw {isEthPayment(entry.paymentToken) ? "ETH" : "USDC"}
           </button>
         </div>
       ))}
@@ -437,14 +498,14 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
     <div role="alert" className="mt-3 border border-line-strong bg-ink/40 p-3 text-[12px] leading-6 text-body">
       <p className="font-medium text-paper">Confirm acceptance — exact amounts</p>
       <dl className="num mt-1 space-y-0.5 break-all">
-        <div className="flex justify-between gap-3"><dt>Offer amount</dt><dd className="text-paper">{formatEther(pendingAccept.amount)} ETH</dd></div>
-        <div className="flex justify-between gap-3"><dt>Marketplace fee</dt><dd>−{formatEther(pendingAccept.feeWei)} ETH</dd></div>
-        <div className="flex justify-between gap-3"><dt>Creator royalty</dt><dd>−{formatEther(pendingAccept.royaltyWei)} ETH</dd></div>
-        <div className="flex justify-between gap-3 border-t border-line pt-1"><dt className="text-paper">You receive (credited, withdrawable)</dt><dd className="font-semibold text-paper">{formatEther(pendingAccept.netWei)} ETH</dd></div>
+        <div className="flex justify-between gap-3"><dt>Offer amount</dt><dd className="text-paper">{formatPaymentAmount(pendingAccept.amount, pendingAccept.paymentToken)}</dd></div>
+        <div className="flex justify-between gap-3"><dt>Marketplace fee</dt><dd>−{formatPaymentAmount(pendingAccept.feeWei, pendingAccept.paymentToken)}</dd></div>
+        <div className="flex justify-between gap-3"><dt>Creator royalty</dt><dd>−{formatPaymentAmount(pendingAccept.royaltyWei, pendingAccept.paymentToken)}</dd></div>
+        <div className="flex justify-between gap-3 border-t border-line pt-1"><dt className="text-paper">You receive (credited, withdrawable)</dt><dd className="font-semibold text-paper">{formatPaymentAmount(pendingAccept.netWei, pendingAccept.paymentToken)}</dd></div>
       </dl>
       <p className="mt-1 break-all text-[11px] leading-5 text-faint">Bidder {pendingAccept.bidder} · expires {new Date(Number(pendingAccept.expiresAt) * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ({expiryCountdown(pendingAccept.expiresAt, clock)}). Accepting transfers the NFT to the bidder and may first approve the marketplace for this token (that approval persists until transfer or revoke). Gas is separate. The offer is re-read fresh before signing; any change aborts.</p>
       <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" disabled={busy || unknownOutcome !== null} onClick={() => void act("accept", pendingAccept.id)} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><Check size={14} aria-hidden="true" />Confirm accept for exactly {formatEther(pendingAccept.amount)} ETH</button>
+        <button type="button" disabled={busy || unknownOutcome !== null} onClick={() => void act("accept", pendingAccept.id)} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><Check size={14} aria-hidden="true" />Confirm accept for exactly {formatPaymentAmount(pendingAccept.amount, pendingAccept.paymentToken)}</button>
         <button type="button" disabled={busy} onClick={() => setPendingAccept(null)} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-[11px] text-mute disabled:opacity-50"><X size={14} aria-hidden="true" />Cancel</button>
       </div>
     </div>
@@ -453,13 +514,13 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
     <div role="alert" className="mt-3 border border-line-strong bg-ink/40 p-3 text-[12px] leading-6 text-body">
       <p className="font-medium text-paper">Confirm offer escrow — exact amounts</p>
       <dl className="num mt-1 space-y-0.5">
-        <div className="flex justify-between gap-3"><dt>Escrowed from your wallet</dt><dd className="text-paper">{formatEther(pendingMake.amount)} ETH</dd></div>
+        <div className="flex justify-between gap-3"><dt>Escrowed from your wallet</dt><dd className="text-paper">{formatPaymentAmount(pendingMake.amount, pendingMake.paymentToken)}</dd></div>
         <div className="flex justify-between gap-3"><dt>Expires</dt><dd className="text-paper">{new Date(Number(pendingMake.expiresAt) * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ({expiryCountdown(pendingMake.expiresAt, clock)})</dd></div>
-        <div className="flex justify-between gap-3"><dt>Wallet balance on Base</dt><dd className="text-paper">{pendingMake.balance === null ? "unknown — read failed" : formatEther(pendingMake.balance) + " ETH"}</dd></div>
+        <div className="flex justify-between gap-3"><dt>Wallet balance on Base</dt><dd className="text-paper">{pendingMake.balance === null ? "unknown — read failed" : formatPaymentAmount(pendingMake.balance, pendingMake.paymentToken)}</dd></div>
         <div className="flex justify-between gap-3"><dt>Estimated gas (separate)</dt><dd className="text-paper">{pendingMake.gasWei === null ? "unknown — estimate failed" : "≈ " + formatEther(pendingMake.gasWei) + " ETH"}</dd></div>
       </dl>
       <p className="mt-1 text-[11px] leading-5 text-faint">
-        Exactly {formatEther(pendingMake.amount)} ETH leaves your wallet into marketplace escrow.
+        Exactly {formatPaymentAmount(pendingMake.amount, pendingMake.paymentToken)} leaves your wallet into marketplace escrow.
         You can cancel any time before acceptance; cancelling (or expiry release) credits the
         escrow back to your withdrawable marketplace balance, which you then withdraw — it is
         not returned automatically. If accepted, fee and royalty come out of the seller&apos;s
@@ -468,7 +529,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" disabled={busy || unknownOutcome !== null} onClick={() => void act("make")}
           className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50">
-          <Check size={14} aria-hidden="true" />Confirm escrow of exactly {formatEther(pendingMake.amount)} ETH
+          <Check size={14} aria-hidden="true" />Confirm escrow of exactly {formatPaymentAmount(pendingMake.amount, pendingMake.paymentToken)}
         </button>
         <button type="button" disabled={busy} onClick={() => setPendingMake(null)}
           className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-[11px] text-mute disabled:opacity-50">
@@ -553,8 +614,14 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         ) : (
           <>
             <div className="mt-3 flex gap-2">
+              <select value={currency} disabled={busy} aria-label="Offer currency"
+                onChange={(event) => { setCurrency(event.target.value as "ETH" | "USDC"); setPendingMake(null); }}
+                className="h-11 shrink-0 rounded-lg border border-line bg-ink px-2 py-2 text-[12px] text-paper disabled:opacity-50">
+                <option value="ETH">ETH</option>
+                <option value="USDC">USDC</option>
+              </select>
               <input value={amount} disabled={busy} onChange={(event) => { setAmount(event.target.value); setPendingMake(null); }} inputMode="decimal"
-                placeholder="Offer in ETH" aria-label="Offer amount in ETH"
+                placeholder={"Offer in " + currency} aria-label={"Offer amount in " + currency}
                 className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper disabled:opacity-50" />
               <button type="button" onClick={() => void prepareMake()} disabled={busy || !amount.trim() || unknownOutcome !== null} className="btn-secondary text-[11px] disabled:opacity-40">
                 {busy ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <HandCoins size={14} aria-hidden="true" />}Make offer
@@ -563,12 +630,12 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
             {rows.some((row) => account && row.bidder.toLowerCase() === account.toLowerCase() && row.expiresAt > nowSeconds) ? (
               <p role="alert" className="mt-2 flex items-start gap-1.5 text-[11px] leading-5 text-gold">
                 <TriangleAlert size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
-                You already have a live offer on this item. Making another escrows more ETH — cancel the existing
+                You already have a live offer on this item. Making another escrows more funds — cancel the existing
                 offer first unless you intend to have two live offers.
               </p>
             ) : null}
             <p className="mt-2 text-[11px] leading-5 text-faint">
-              Your ETH is escrowed by the marketplace contract until {expiryDate.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} (7 days),
+              Your {currency} is escrowed by the marketplace contract until {expiryDate.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} (7 days),
               unless the owner accepts sooner or you cancel. After expiry anyone can release the escrow back to
               your withdrawable balance. If accepted, the marketplace fee
               {feeBps !== null ? " (" + Number(feeBps) / 100 + "%)" : ""} and any EIP-2981 royalty come out of
@@ -586,7 +653,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
             <div key={row.id.toString()} className={"flex items-center justify-between gap-3 py-3 " + (expired ? "opacity-60" : "")}>
               <div className="min-w-0">
                 <p className="num text-[13px] text-paper">
-                  {formatEther(row.amount)} ETH
+                  {formatPaymentAmount(row.amount, row.paymentToken)}
                   {expired ? <span className="ml-2 rounded-full border border-line px-1.5 py-0.5 text-[9.5px] uppercase tracking-wide text-gold">Expired</span> : null}
                 </p>
                 <p className="flex items-center gap-1 truncate font-mono text-[10px] text-faint">

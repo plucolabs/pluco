@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   accountList,
@@ -16,7 +17,7 @@ import {
 } from "@/lib/injected-wallet";
 import { loadChainConfig } from "@/lib/chain-config";
 import { evmChainById, isSupportedEvmChainId } from "@/lib/chains";
-import type { PrivyControls, PrivyLoginMethod, PrivySession } from "@/components/account/privy-bridge";
+import type { LinkAccountKind, LinkedAccountSummary, PrivyControls, PrivyLoginMethod, PrivySession } from "@/components/account/privy-bridge";
 import type { WalletAppId } from "@/lib/wallet-apps";
 import { WalletConnectModal } from "@/components/account/walletconnect-modal";
 import { shouldAttachEmbeddedSession } from "@/lib/wallet/account-wallet";
@@ -50,12 +51,26 @@ type WalletState = {
   /** Sign a 32-byte hash with the account's Bitcoin wallet (Privy raw sign for bitcoin-segwit). */
   signBitcoinHash: (hash: string) => Promise<string>;
   connect: (id?: string) => Promise<void>;
+  /** Start loading the Privy sign-in SDK ahead of a tap (hover/focus/panel open). */
+  preloadPrivy: () => void;
   disconnect: () => void;
   switchToBase: () => Promise<void>;
   /** Switch to any supported EVM chain (Base, Ethereum, Arbitrum, Optimism, Polygon, BNB, Avalanche). */
   switchChain: (chainId: number) => Promise<void>;
   /** Open the provider's guarded recovery export (phrase/private key) for the embedded wallet. */
   exportRecovery: (kind?: RecoveryKind) => Promise<void>;
+  /**
+   * Linked sign-in methods/wallets on the account. Only populated while
+   * the embedded (email/Google/passkey) wallet is the active session:
+   * an external wallet connection never exposes the Privy account.
+   */
+  linkedAccounts: LinkedAccountSummary[];
+  /** Last link/unlink failure (embedded session only), or null. */
+  linkError: string | null;
+  /** Link another sign-in method to the account (embedded session only). */
+  linkAccount: (kind: LinkAccountKind) => void;
+  /** Unlink one linked account (embedded session only). */
+  unlinkAccount: (row: LinkedAccountSummary) => Promise<void>;
 };
 
 type SelectedWallet = WalletOption & { disconnectSdk?: () => Promise<void> };
@@ -67,6 +82,18 @@ const STORAGE_KEY = "pluco.injected-wallet";
 // a page reload mid-flow — is still auto-selected when the wallet arrives.
 const PRIVY_INTENT_KEY = "pluco.privy-intent";
 const SDK_IDS: WalletAppId[] = ["coinbase", "metamask", "walletconnect"];
+// Routes where signing in / transacting is the point of the visit: the
+// Privy SDK (the largest chunk on the site) loads on entry there, but
+// browse-only visitors never download it. Everywhere else it loads on
+// stored session/intent or explicit sign-in intent (preloadPrivy).
+const PRIVY_WRITE_ROUTES = [
+  "/connect", "/launch", "/mint", "/sell", "/studio", "/wallet",
+  "/app", "/trade", "/claims",
+];
+function isPrivyWriteRoute(pathname: string | null): boolean {
+  if (!pathname) return false;
+  return PRIVY_WRITE_ROUTES.some((route) => pathname === route || pathname.startsWith(route + "/"));
+}
 
 function storedWallet(): string | null {
   try { return window.localStorage.getItem(STORAGE_KEY); } catch { return null; }
@@ -146,29 +173,25 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const restoreAttempts = useRef(new Set<InjectedProvider>());
   const walletConnectProjectId = useRef("");
   const [privyReady, setPrivyReady] = useState(false);
-  // Privy SDK renders only on connect intent or after first paint goes
-  // idle — except a stored/intended Privy session, which loads at once
-  // so restore is never delayed. Log in queues until the bridge is ready.
+  // Privy SDK renders only on sign-in intent, write-route entry, or a
+  // stored/intended Privy session (loads at once so restore is never
+  // delayed) — never idle-preloaded for browse-only visitors. Log in
+  // queues until the bridge is ready; the failure timeout below still
+  // fails honestly if the SDK never reports ready.
   const [privyWanted, setPrivyWanted] = useState(false);
+  const pathname = usePathname();
+  const preloadPrivy = useCallback(() => setPrivyWanted(true), []);
   const [bitcoinAddress, setBitcoinAddress] = useState<string | null>(null);
   const [bitcoinPublicKey, setBitcoinPublicKey] = useState<string | null>(null);
   const [bitcoinUnavailable, setBitcoinUnavailable] = useState(false);
+  const [linkedAccounts, setLinkedAccounts] = useState<LinkedAccountSummary[]>([]);
+  const [linkError, setLinkError] = useState<string | null>(null);
   useEffect(() => {
     if (privyWanted) return;
-    if (storedWallet() === "privy" || privyIntent()) {
+    if (storedWallet() === "privy" || privyIntent() || isPrivyWriteRoute(pathname)) {
       queueMicrotask(() => setPrivyWanted(true));
-      return;
     }
-    let idleId: number | null = null;
-    const timer = window.setTimeout(() => setPrivyWanted(true), 4_000);
-    if ("requestIdleCallback" in window) {
-      idleId = window.requestIdleCallback(() => setPrivyWanted(true), { timeout: 2_500 });
-    }
-    return () => {
-      window.clearTimeout(timer);
-      if (idleId !== null && "cancelIdleCallback" in window) window.cancelIdleCallback(idleId);
-    };
-  }, [privyWanted]);
+  }, [privyWanted, pathname]);
   const [privyFailed, setPrivyFailed] = useState(false);
   const [privyBridgeKey, setPrivyBridgeKey] = useState(0);
   const queuedPrivyMethod = useRef<PrivyLoginMethod | null>(null);
@@ -245,6 +268,33 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  /**
+   * Bitcoin + linked-account state belongs to the embedded Privy
+   * session ONLY. It is exposed while that session is the active
+   * wallet and cleared the moment an external wallet is selected or
+   * the wallet disconnects; selecting the embedded wallet again
+   * re-derives it from the live Privy controls. An external wallet
+   * must never see (or spend) the account's Bitcoin wallet.
+   */
+  const syncPrivyGatedState = useCallback((activeRdns: string | null) => {
+    const controls = privyControls.current;
+    if (activeRdns === "privy" && controls) {
+      setBitcoinAddress(controls.bitcoinAddress ?? null);
+      setBitcoinPublicKey(controls.bitcoinPublicKey ?? null);
+      setBitcoinUnavailable(Boolean(controls.bitcoinUnavailable));
+      const nextLinked = controls.linkedAccounts ?? [];
+      setLinkedAccounts((current) =>
+        JSON.stringify(current) === JSON.stringify(nextLinked) ? current : nextLinked);
+      setLinkError(controls.linkError ?? null);
+    } else {
+      setBitcoinAddress(null);
+      setBitcoinPublicKey(null);
+      setBitcoinUnavailable(false);
+      setLinkedAccounts((current) => (current.length ? [] : current));
+      setLinkError(null);
+    }
+  }, []);
+
   const selectSession = useCallback((wallet: SelectedWallet, address: string, chain: number | null) => {
     clearPrivyTimeout();
     pendingPrivy.current = false;
@@ -256,11 +306,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setSelected(wallet);
     setAccount(address);
     setChainId(chain);
+    syncPrivyGatedState(wallet.rdns);
     storeWallet(wallet.rdns);
     clearLegacySession();
     setConnecting(false);
     setError(null);
-  }, [clearPrivyTimeout]);
+  }, [clearPrivyTimeout, syncPrivyGatedState]);
 
   // Restore a direct SDK session (Coinbase / MetaMask / WalletConnect) without prompting.
   useEffect(() => {
@@ -391,6 +442,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setBitcoinAddress(null);
     setBitcoinPublicKey(null);
     setBitcoinUnavailable(false);
+    setLinkedAccounts([]);
+    setLinkError(null);
     setConnecting(false);
     setError(null);
   }, [clearPrivyTimeout]);
@@ -429,9 +482,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const onPrivyControls = useCallback((controls: PrivyControls | null) => {
     privyControls.current = controls;
     setPrivyReady(Boolean(controls?.ready));
-    setBitcoinAddress(controls?.bitcoinAddress ?? null);
-    setBitcoinPublicKey(controls?.bitcoinPublicKey ?? null);
-    setBitcoinUnavailable(Boolean(controls?.bitcoinUnavailable));
+    // Gated: Privy reporting its Bitcoin/linked state must not surface
+    // it while an external wallet (or no wallet) is the active session.
+    syncPrivyGatedState(selectedRef.current?.rdns ?? null);
     if (controls?.ready) {
       setPrivyFailed(false);
       const queued = queuedPrivyMethod.current;
@@ -441,7 +494,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         controls.login(queued);
       }
     }
-  }, []);
+  }, [syncPrivyGatedState]);
 
   const onPrivySession = useCallback((session: PrivySession | null) => {
     privySession.current = session;
@@ -452,6 +505,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         setSelected(null);
         setAccount(null);
         setChainId(null);
+        syncPrivyGatedState(null);
         storeWallet(null);
       }
       return;
@@ -477,7 +531,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         session.chainId,
       );
     }
-  }, [selectSession]);
+  }, [selectSession, syncPrivyGatedState]);
 
   const onPrivyLoginError = useCallback((message: string, kind: "login" | "wallet" = "login") => {
     // Never swallow a bridge failure just because the UI timeout already
@@ -710,6 +764,30 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         : privyReady ? "ready"
           : privyFailed ? "error"
             : "loading";
+  const linkAccount = useCallback((kind: LinkAccountKind) => {
+    const current = selectedRef.current;
+    if (!current || current.rdns !== "privy") {
+      setLinkError("Linking sign-in methods is available in your email, Google or passkey account wallet — connect that wallet first.");
+      return;
+    }
+    const controls = privyControls.current;
+    if (!controls) {
+      setLinkError("Account settings are not available right now. Reload the page and try again.");
+      return;
+    }
+    controls.linkAccount(kind);
+  }, []);
+
+  const unlinkAccount = useCallback(async (row: LinkedAccountSummary) => {
+    const current = selectedRef.current;
+    if (!current || current.rdns !== "privy") {
+      throw new Error("Unlinking sign-in methods is available in your email, Google or passkey account wallet — connect that wallet first.");
+    }
+    const controls = privyControls.current;
+    if (!controls) throw new Error("Account settings are not available right now. Reload the page and try again.");
+    await controls.unlinkAccount(row);
+  }, []);
+
   const value = useMemo<WalletState>(() => ({
     account,
     provider: selected?.provider ?? null,
@@ -721,16 +799,21 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     activeName: selected?.name ?? null,
     emailWallet,
     isEmbeddedWallet: selected?.rdns === "privy",
-    bitcoinAddress,
-    bitcoinPublicKey,
-    bitcoinUnavailable,
+    bitcoinAddress: selected?.rdns === "privy" ? bitcoinAddress : null,
+    bitcoinPublicKey: selected?.rdns === "privy" ? bitcoinPublicKey : null,
+    bitcoinUnavailable: selected?.rdns === "privy" ? bitcoinUnavailable : false,
     signBitcoinHash,
     connect,
+    preloadPrivy,
     disconnect,
     switchToBase,
     switchChain,
     exportRecovery,
-  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, signBitcoinHash, connect, disconnect, switchToBase, switchChain, exportRecovery]);
+    linkedAccounts: selected?.rdns === "privy" ? linkedAccounts : [],
+    linkError: selected?.rdns === "privy" ? linkError : null,
+    linkAccount,
+    unlinkAccount,
+  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, signBitcoinHash, connect, preloadPrivy, disconnect, switchToBase, switchChain, exportRecovery, linkedAccounts, linkError, linkAccount, unlinkAccount]);
 
   return (
     <WalletContext.Provider value={value}>

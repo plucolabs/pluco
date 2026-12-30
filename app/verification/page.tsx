@@ -63,13 +63,16 @@ export default function VerificationPage() {
               Review the collection, token details, seller wallet, contract address and transaction on Base. Check the creator’s public channels independently. Onchain ownership records a token transfer; it does not by itself establish copyright or guarantee value.
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
-              <Button href="/claims">Creator claims</Button>
+              <Button href="/claims">Creator claims status</Button>
               <Button href="/marketplace">Browse the marketplace</Button>
               <Button href="/protocol" variant="secondary">How PLUCO works</Button>
             </div>
           </div>
         </div>
-        <p className="mt-8 text-xs text-faint">
+        <p className="mt-8 max-w-[720px] text-sm leading-6 text-body">
+          Creator claims are a status page, not a destination: the attestation contract is not deployed, so the claim form there stays disabled and nothing can be submitted until a reviewed contract address is configured. It exists so the current state is stated plainly, not as a step in a verification flow.
+        </p>
+        <p className="mt-4 text-xs text-faint">
           Report impersonation or a misleading attribution claim through <Link className="link-underline text-paper" href="/contact">PLUCO contact</Link>.
         </p>
       </section>

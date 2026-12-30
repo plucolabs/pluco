@@ -6,7 +6,7 @@ import { CollectionsView } from "@/components/market/collections-view";
 export const metadata: Metadata = pageMetadata({
   title: "Collections",
   description:
-    "Browse PLUCO collections: live floors and listed counts from recent listings, with sales from the last ~66 minutes.",
+    "Browse PLUCO collections: live floors and listed counts from the listing scan, with sales and volume labelled by window or lifetime.",
   path: "/collections/",
 });
 
@@ -16,11 +16,17 @@ export default function CollectionsPage() {
       <section className="border-b border-line">
         <div className="wrap py-10 sm:py-12">
           <p className="eyebrow">Discover</p>
-          <h1 className="mt-3 text-[34px] leading-[1.05] sm:text-[44px]">Collections</h1>
+          <h1 className="mt-3 text-[30px] leading-[1.05] sm:text-[38px]">Collections</h1>
           <p className="mt-3 max-w-[560px] text-[13.5px] leading-6 text-mute">
-            Collections registered on Base, with live floor and listing stats from recent
-            listings; sales and volume cover the last ~66 minutes. Metrics the contracts do
-            not expose are shown as unknown, never estimated.
+            Collections registered on Base, with live floor and listing stats from the
+            listing scan; sales and volume cover the last ~66 minutes until the lifetime
+            history scan completes in your browser, and are labelled either way. Metrics
+            the contracts do not expose are shown as unknown, never estimated. Already
+            deployed a collection?{" "}
+            <Link href="/studio#import" className="text-paper underline underline-offset-4">
+              Register it in Creator Studio
+            </Link>{" "}
+            and it gets the same collection page as every other collection here.
           </p>
         </div>
       </section>

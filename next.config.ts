@@ -69,6 +69,17 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Cache-Control", value: "no-store" }],
       },
       {
+        // Unhashed static marks (chain logos, PWA manifest): a week /
+        // a day instead of revalidating every visit. Rename the file
+        // to bust the cache when a mark changes. Mirror of _headers.
+        source: "/chains/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800" }],
+      },
+      {
+        source: "/manifest.webmanifest",
+        headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
+      },
+      {
         source: "/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },

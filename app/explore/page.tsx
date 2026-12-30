@@ -17,7 +17,7 @@ export default function ExplorePage() {
       <section className="relative overflow-hidden border-b border-line">
         <div className="wrap relative py-10 sm:py-12">
           <p className="eyebrow">Explore</p>
-          <h1 className="mt-3 text-balance text-[34px] leading-[1.05] sm:text-[44px]">Explore items</h1>
+          <h1 className="mt-3 text-balance text-[30px] leading-[1.05] sm:text-[38px]">Explore items</h1>
           <p className="mt-3 max-w-[520px] text-[13px] leading-6 text-mute">
             Artwork from recent active listings on the PLUCO marketplace.
           </p>

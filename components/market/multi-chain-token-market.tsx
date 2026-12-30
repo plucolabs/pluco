@@ -21,6 +21,7 @@ import Link from "next/link";
 import { BrowserProvider, Contract, formatUnits, getAddress, parseUnits, ZeroAddress, type Eip1193Provider } from "ethers";
 import { ArrowDownUp, ArrowRightLeft, Check, ChevronDown, CircleAlert, Clock, Coins, ExternalLink, Loader2, LoaderCircle, RefreshCw, Search, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
 import { TokenIcon } from "@/components/ui/token-icon";
+import { useDialog } from "@/components/ui/use-dialog";
 import { ChainIcon } from "@/components/ui/chain-icon";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
@@ -45,6 +46,7 @@ import {
   isAllowlistedLifiRouterOnChain,
   isAllowlistedLifiSpenderOnChain,
   isExplicitlyVerified,
+  lifiActionAddressesBound,
   materiallyWorseQuote,
   priceImpactGate,
   quoteSnapshotMatches,
@@ -65,6 +67,7 @@ import {
   type BitcoinPsbtSummary,
 } from "@/lib/wallet/bitcoin";
 import { broadcastBitcoinTransaction } from "@/lib/wallet/bitcoin-actions";
+import { recordWalletActivity, updateWalletActivity } from "@/lib/wallet/activity";
 
 const API = "https://li.quest/v1";
 const BASE = 8453;
@@ -108,7 +111,16 @@ type Quote = {
 };
 type TokenResponse = { tokens?: Record<string, Token[]> };
 
-type PendingApproval = { token: string; symbol: string; spender: string; account: string; decimals: number; chainId: number };
+type PendingApproval = {
+  token: string;
+  symbol: string;
+  spender: string;
+  account: string;
+  decimals: number;
+  chainId: number;
+  /** Exact approved amount (raw units) captured when the approval was made. */
+  amount: string;
+};
 
 function validAddress(value: string): boolean {
   return /^0x[a-fA-F0-9]{40}$/.test(value);
@@ -125,7 +137,7 @@ function nativeTokenFor(chainId: number): Token {
     name: chain?.nativeName ?? "Ether",
     decimals: chain?.nativeDecimals ?? 18,
     verificationStatus: "verified",
-    logoURI: chain?.logo ?? "/tokens/eth.png",
+    logoURI: chain?.logo ?? "/tokens/eth.webp",
   };
 }
 const nativeBaseToken = nativeTokenFor(BASE);
@@ -209,9 +221,12 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     bitcoinUnavailable,
     signBitcoinHash,
     connecting,
+    isEmbeddedWallet,
   } = useWallet();
   const [tokenLists, setTokenLists] = useState<Record<number, Token[]>>({ [BASE]: [nativeBaseToken] });
   const [picker, setPicker] = useState<"from" | "to" | null>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  useDialog({ open: picker !== null, onClose: () => setPicker(null), containerRef: pickerRef, initialFocus: 'input[aria-label^="Search tokens"]' });
   const [pickerChainId, setPickerChainId] = useState<number>(BASE);
   const [from, setFrom] = useState<Token>(nativeBaseToken);
   const [to, setTo] = useState<Token | null>(() => {
@@ -596,8 +611,12 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         order: "RECOMMENDED",
         integrator: "pluco",
       });
+      // Destination is always this wallet: the Bitcoin address when
+      // receiving BTC, otherwise the connected EVM account (EVM -> EVM
+      // and BTC -> EVM alike). Without a connected account this is an
+      // indicative quote only and nothing can be signed from it.
       if (to.chainId === BITCOIN_CHAIN_ID && bitcoinAddress) params.set("toAddress", bitcoinAddress);
-      else if (from.chainId === BITCOIN_CHAIN_ID && account) params.set("toAddress", account);
+      else if (account) params.set("toAddress", account);
       const response = await fetchWithTimeout(API + "/quote?" + params.toString(), 15_000);
       const data = await response.json();
       if (!response.ok) throw new Error(data?.message || data?.error || "No executable route is available for this pair and amount.");
@@ -620,15 +639,23 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       if (isBtcSource) {
         const psbtHex = typeof result.transactionRequest?.data === "string" ? result.transactionRequest.data.replace(/^0x/i, "") : "";
         const btcOk = sharedOk && Boolean(bitcoinAddress) && Boolean(bitcoinPublicKey) && Boolean(account) &&
-          result.action?.fromAddress?.toLowerCase() === bitcoinAddress?.toLowerCase() &&
-          result.action?.toAddress?.toLowerCase() === account?.toLowerCase() &&
+          lifiActionAddressesBound(result.action, bitcoinAddress, account) &&
           /^70736274ff[0-9a-fA-F]+$/.test(psbtHex) && psbtHex.length % 2 === 0;
         if (!btcOk) {
           throw new Error("The routing provider returned an incomplete, chain-mismatched or non-signable Bitcoin quote. No transaction can be sent.");
         }
-        btcSummary = validateLifiBitcoinPsbt(psbtHex, bitcoinAddress!, bitcoinPublicKey!);
+        btcSummary = validateLifiBitcoinPsbt(psbtHex, bitcoinAddress!, bitcoinPublicKey!, rawAmount);
       } else {
         const evmOk = sharedOk &&
+          // With a wallet connected the quote must be bound to it: source
+          // is the account and the output lands back in the same account
+          // (or this wallet's Bitcoin address when buying BTC). A quote
+          // naming any other from/to address is rejected, never signed.
+          (!account || lifiActionAddressesBound(
+            result.action,
+            account,
+            to.chainId === BITCOIN_CHAIN_ID ? bitcoinAddress : account,
+          )) &&
           validAddress(result.transactionRequest?.to || "") && /^0x[0-9a-fA-F]+$/.test(result.transactionRequest.data || "") &&
           (result.transactionRequest.chainId === undefined || result.transactionRequest.chainId === from.chainId) &&
           (isNativeAsset(from.chainId, from.address)
@@ -659,6 +686,8 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       const impact = priceImpactGate(
         referenceUsd(from, rawAmount, result.action?.fromToken),
         referenceUsd(to, BigInt(result.estimate.toAmount), result.action?.toToken),
+        // Gate on the guaranteed minimum, not just the expected output.
+        referenceUsd(to, BigInt(result.estimate.toAmountMin), result.action?.toToken),
       );
       const previous = quoteRef.current;
       const worse = Boolean(silent && previous && materiallyWorseQuote(
@@ -760,14 +789,21 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         if (!/^70736274ff[0-9a-fA-F]+$/.test(psbtHex) || psbtHex.length % 2 !== 0) {
           throw new Error("The quote does not contain a signable Bitcoin transaction (PSBT). Nothing was sent; request a fresh quote.");
         }
-        const summary = validateLifiBitcoinPsbt(psbtHex, bitcoinAddress, bitcoinPublicKey);
-        if (!btcPsbt || btcPsbt.feeSats !== summary.feeSats || btcPsbt.inputCount !== summary.inputCount) {
+        const summary = validateLifiBitcoinPsbt(psbtHex, bitcoinAddress, bitcoinPublicKey, BigInt(quote.action.fromAmount));
+        if (!btcPsbt || btcPsbt.feeSats !== summary.feeSats || btcPsbt.inputCount !== summary.inputCount ||
+            btcPsbt.netDebitSats !== summary.netDebitSats || btcPsbt.changeSats !== summary.changeSats ||
+            btcPsbt.outputs.length !== summary.outputs.length ||
+            btcPsbt.outputs.some((output, index) =>
+              output.valueSats !== summary.outputs[index].valueSats ||
+              output.scriptHex !== summary.outputs[index].scriptHex)) {
           throw new Error("The Bitcoin transaction changed since you reviewed the quote. Request a fresh quote and review it before signing.");
         }
         if (Date.now() - quoteAt > 30_000) throw new Error("The quote expired before signing. Request a fresh quote; no Bitcoin was sent.");
         setNotice(
           "Confirm the Bitcoin transaction in your wallet (Privy signs each input hash). " +
-          "Network fee: " + formatBtc(summary.feeSats) + " BTC (" + summary.feeSats.toString() + " sats), " +
+          "Total debit: " + formatBtc(summary.netDebitSats) + " BTC (" + summary.netDebitSats.toString() + " sats = quote " +
+          quote.action.fromAmount + " sats + network fee " + summary.feeSats.toString() + " sats; change back to you " +
+          summary.changeSats.toString() + " sats across " + summary.outputs.length + " outputs), " +
           "minimum received: " + formatUnits(BigInt(quote.estimate.toAmountMin), to.decimals) + " " + to.symbol + " on " + chainNameForId(to.chainId) + "."
         );
         setTxHash("");
@@ -775,6 +811,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           psbtHex,
           address: bitcoinAddress,
           publicKey: bitcoinPublicKey,
+          expectedFromAmountSats: BigInt(quote.action.fromAmount),
           signHash: signBitcoinHash,
         });
         let txid: string;
@@ -790,9 +827,18 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             signed.txid + " on mempool.space before retrying; signing stays locked until you confirm you checked."
           );
         }
+        recordWalletActivity(account, {
+          kind: "swap",
+          label: "Swap BTC to " + to.symbol + " on " + chainNameForId(to.chainId),
+          chainId: BITCOIN_CHAIN_ID,
+          toChainId: to.chainId,
+          txHash: txid,
+          bridge: quote.toolDetails?.name,
+          settlement: "Bitcoin broadcast; awaiting LI.FI settlement.",
+        });
         setNotice(
-          "Bitcoin transaction broadcast. It settles into " + to.symbol + " on " + chainNameForId(to.chainId) +
-          " at the quoted minimum. Tx: " + txid
+          "Bitcoin transaction broadcast. Settlement into " + to.symbol + " on " + chainNameForId(to.chainId) +
+          " is pending — track it in Wallet activity. Tx: " + txid
         );
         setTxHash(txid);
         setPendingApproval(null);
@@ -800,6 +846,13 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         invalidateQuote();
         setAmount("");
         return;
+      }
+      if (!lifiActionAddressesBound(
+        quote.action,
+        account,
+        to?.chainId === BITCOIN_CHAIN_ID ? bitcoinAddress : account,
+      )) {
+        throw new Error("This quote is not bound to your account as both source and destination. Request a fresh quote; nothing was approved or sent.");
       }
       if (chainId !== swapChainId) await switchChain(swapChainId);
       const activeBrowser = new BrowserProvider(provider as unknown as Eip1193Provider);
@@ -861,7 +914,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             formatUnits(required, from.decimals) + " " + from.symbol + ", not unlimited. " +
             "The approval persists until spent or revoked, including if you abandon the swap — a revoke button will appear here."
           );
-          setPendingApproval({ token: from.address, symbol: from.symbol, spender, account, decimals: from.decimals, chainId: swapChainId });
+          setPendingApproval({ token: from.address, symbol: from.symbol, spender, account, decimals: from.decimals, chainId: swapChainId, amount: required.toString() });
           await approveExactAmount({
             signer,
             account,
@@ -874,6 +927,12 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             assertBeforeSign: assertNow,
             onSubmitted: (hash) => {
               setTxHash(hash);
+              recordWalletActivity(account, {
+                kind: "approval",
+                label: "Approve " + formatUnits(required, from.decimals) + " " + from.symbol + " for spender on " + swapChainName,
+                chainId: swapChainId,
+                txHash: hash,
+              });
               setNotice("Token approval submitted. Waiting for " + swapChainName + " confirmation…");
             },
           });
@@ -922,6 +981,18 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       );
       const tx = await signer.sendTransaction({ ...txRequest, gasLimit });
       setTxHash(tx.hash);
+      recordWalletActivity(account, {
+        kind: "swap",
+        label: "Swap " + from.symbol + " on " + swapChainName + " to " + (to?.symbol ?? "") +
+          (to && to.chainId !== swapChainId ? " on " + chainNameForId(to.chainId) : ""),
+        chainId: swapChainId,
+        toChainId: to?.chainId,
+        txHash: tx.hash,
+        bridge: quote.toolDetails?.name,
+        settlement: to && to.chainId !== swapChainId
+          ? "Source transaction submitted; awaiting LI.FI settlement."
+          : undefined,
+      });
       setNotice("Swap submitted. Waiting for the " + swapChainName + " transaction receipt…");
       let receipt: { status: number | null } | null;
       try {
@@ -934,8 +1005,22 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         }
         throw cause;
       }
-      if (!receipt || receipt.status !== 1) throw new Error("The swap transaction reverted or has no successful receipt.");
-      setNotice("Swap confirmed on " + swapChainName + ". Tx: " + tx.hash);
+      if (!receipt || receipt.status !== 1) {
+        updateWalletActivity(account, swapChainId, tx.hash, { status: "failed" });
+        throw new Error("The swap transaction reverted or has no successful receipt.");
+      }
+      if (to && to.chainId !== swapChainId) {
+        // Source leg confirmed; destination settlement is still pending
+        // until LI.FI /status reports DONE (polled in Wallet activity).
+        updateWalletActivity(account, swapChainId, tx.hash, {
+          settlement: "Source transaction confirmed on " + swapChainName + "; awaiting LI.FI settlement to " + chainNameForId(to.chainId) + ".",
+        });
+        setNotice("Source transaction confirmed on " + swapChainName + ". Settlement to " + to.symbol + " on " +
+          chainNameForId(to.chainId) + " is pending — track it in Wallet activity. Tx: " + tx.hash);
+      } else {
+        updateWalletActivity(account, swapChainId, tx.hash, { status: "confirmed" });
+        setNotice("Swap confirmed on " + swapChainName + ". Tx: " + tx.hash);
+      }
       setPendingApproval(null);
       setBalanceRefresh((value) => value + 1);
       invalidateQuote();
@@ -990,7 +1075,16 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         chainName,
         nativeSymbol: chainMeta?.nativeSymbol,
         assertBeforeSign: assertNow,
-        onSubmitted: (hash) => { setTxHash(hash); setNotice("Revoke submitted. Waiting for " + chainName + " confirmation…"); },
+        onSubmitted: (hash) => {
+          setTxHash(hash);
+          recordWalletActivity(account, {
+            kind: "approval-revoke",
+            label: "Revoke " + target.symbol + " allowance on " + chainName,
+            chainId: target.chainId,
+            txHash: hash,
+          });
+          setNotice("Revoke submitted. Waiting for " + chainName + " confirmation…");
+        },
       });
       setPendingApproval(null);
       setExistingAllowance(0n);
@@ -1038,13 +1132,15 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         <div className="flex items-center justify-between">
           <div>
             <p className="eyebrow flex items-center gap-1.5"><Coins size={14} aria-hidden="true" />Multi-chain token market</p>
-            <h2 className="mt-2 flex items-center gap-2 text-[25px]"><ArrowRightLeft size={18} aria-hidden="true" className="text-mute" />Swap tokens</h2>
+            <h2 className="mt-2 flex items-center gap-2 text-[22px]"><ArrowRightLeft size={18} aria-hidden="true" className="text-mute" />Swap tokens</h2>
           </div>
           <button type="button" onClick={() => { void loadChainTokens(from.chainId, true); void loadChainTokens(toChain, true); }} disabled={loadingTokens} aria-label="Refresh token list" className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-line text-mute hover:text-paper disabled:opacity-50">
             <RefreshCw size={16} aria-hidden="true" className={loadingTokens ? "animate-spin" : ""} />
           </button>
         </div>
-        <p className="mt-2 text-[12px] leading-6 text-mute">Trade every token in your wallet across every supported EVM chain — same chain or across chains — buy Bitcoin with an EVM token, or sell Bitcoin for an EVM token. One wallet, one EVM address that works on every chain, and Bitcoin as one of its assets. PLUCO adds no swap fee; routing fees are shown in the quote before you sign.</p>
+        <p className="mt-2 text-[12px] leading-6 text-mute">{account && !isEmbeddedWallet
+          ? "Trade EVM tokens across the EVM chains PLUCO supports with your connected external wallet — same chain or across chains. Bitcoin buying/selling needs the email, Google or passkey account wallet, because an external wallet app has no Bitcoin wallet in this session. PLUCO adds no swap fee; routing fees are shown in the quote before you sign."
+          : "Trade tokens in your wallet across the EVM chains PLUCO supports — same chain or across chains — buy Bitcoin with an EVM token, or sell Bitcoin for an EVM token. One wallet, one EVM address that works on each of those chains, and Bitcoin as one of its assets. PLUCO adds no swap fee; routing fees are shown in the quote before you sign."}</p>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <div>
@@ -1084,9 +1180,9 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         <div className="mt-6 rounded-xl border border-line bg-ink p-4">
           <div className="flex items-center justify-between text-[11px] text-mute"><label htmlFor="swap-amount" className="inline-flex items-center gap-1.5">You pay</label><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />Balance: {fromBalance} {from.symbol}</span></div>
           <div className="mt-3 flex items-center gap-3">
-            <input id="swap-amount" inputMode="decimal" value={amount} onChange={(event) => { setAmount(event.target.value); invalidateQuote(); }} placeholder="0.0" className="min-w-0 flex-1 bg-transparent text-[30px] font-medium tracking-tight text-paper outline-none placeholder:text-mute" />
+            <input id="swap-amount" inputMode="decimal" value={amount} onChange={(event) => { setAmount(event.target.value); invalidateQuote(); }} placeholder="0.0" className="min-w-0 flex-1 bg-transparent text-[26px] font-medium tracking-tight text-paper outline-none placeholder:text-mute" />
             <button type="button" onClick={() => { setPicker("from"); setPickerChainId(from.chainId); setQuery(""); }} className="inline-flex shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
-              <TokenIcon symbol={from.symbol} address={from.address} size={28} logoUrl={isExplicitlyVerified(from.verificationStatus) ? from.logoURI : undefined} unverified={!isExplicitlyVerified(from.verificationStatus)} chain={chainKeyForId(from.chainId) ?? undefined} />{from.symbol}<ChevronDown size={14} aria-hidden="true" />
+              <TokenIcon symbol={from.symbol} address={from.address} size={24} logoUrl={isExplicitlyVerified(from.verificationStatus) ? from.logoURI : undefined} unverified={!isExplicitlyVerified(from.verificationStatus)} chain={chainKeyForId(from.chainId) ?? undefined} />{from.symbol}<ChevronDown size={14} aria-hidden="true" />
             </button>
           </div>
           <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[11px] text-mute">
@@ -1105,9 +1201,9 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         <div className="rounded-xl border border-line bg-ink p-4">
           <div className="flex items-center justify-between text-[11px] text-mute"><span className="inline-flex items-center gap-1.5">You receive</span><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />Balance: {toBalance} {to?.symbol || ""}</span></div>
           <div className="mt-3 flex items-center gap-3">
-            <div title={quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : undefined} className="num min-w-0 flex-1 truncate text-[30px] font-medium tracking-tight text-paper">{quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : "—"}</div>
+            <div title={quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : undefined} className="num min-w-0 flex-1 truncate text-[26px] font-medium tracking-tight text-paper">{quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : "—"}</div>
             <button type="button" onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? BASE); setQuery(""); }} className="inline-flex shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
-              {to ? <TokenIcon symbol={to.symbol} address={to.address} size={28} logoUrl={isExplicitlyVerified(to.verificationStatus) ? to.logoURI : undefined} unverified={!isExplicitlyVerified(to.verificationStatus)} chain={chainKeyForId(to.chainId) ?? undefined} /> : null}{to?.symbol || "Choose"}<ChevronDown size={14} aria-hidden="true" />
+              {to ? <TokenIcon symbol={to.symbol} address={to.address} size={24} logoUrl={isExplicitlyVerified(to.verificationStatus) ? to.logoURI : undefined} unverified={!isExplicitlyVerified(to.verificationStatus)} chain={chainKeyForId(to.chainId) ?? undefined} /> : null}{to?.symbol || "Choose"}<ChevronDown size={14} aria-hidden="true" />
             </button>
           </div>
           <p className="mt-1 break-all text-[10px] text-faint">{to ? (isNativeAsset(to.chainId, to.address) ? "Native " + toChainName + " token · " + to.symbol : to.address === BITCOIN_TOKEN_ADDRESS ? "Native Bitcoin" : to.address) : "Choose a " + toChainName + " token"}</p>
@@ -1125,7 +1221,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         {txHash && <p className="mt-3 text-[11px]"><a href={explorerTxUrl(from.chainId, txHash)} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1 text-mute underline underline-offset-4">View transaction on {fromChainName} explorer<ExternalLink size={14} aria-hidden="true" /></a></p>}
         {notice && <p role="status" className="mt-4 flex items-start gap-2.5 rounded-lg border border-line bg-paper/[.04] p-3 text-[12px] leading-5 text-body"><Check size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{notice}</span></p>}
         {pendingApproval && <div role="alert" className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[12px] leading-5 text-amber-100">
-          <span className="break-all">Persistent approval: {pendingApproval.spender} can pull up to {formatUnits(BigInt(quote?.action.fromAmount ?? "0"), pendingApproval.decimals)} {pendingApproval.symbol} from {pendingApproval.account} until the swap spends it or you revoke it. If you abandon this swap, revoke it now.</span>
+          <span className="break-all">Persistent approval: {pendingApproval.spender} can pull up to {formatUnits(BigInt(pendingApproval.amount), pendingApproval.decimals)} {pendingApproval.symbol} from {pendingApproval.account} until the swap spends it or you revoke it. If you abandon this swap, revoke it now.</span>
           <button type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => void revokeApproval(pendingApproval)} className="mt-2 flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper disabled:opacity-50">Revoke allowance (approve 0)</button>
         </div>}
         {unknownOutcome && <div role="alert" className="mt-4 rounded-lg border border-red-400/25 bg-red-400/[.06] p-3 text-[12px] leading-5 text-red-200">
@@ -1182,15 +1278,31 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
                 ? <div className="flex justify-between gap-4"><span className="text-mute">Bitcoin transaction</span><span className="text-right">PSBT · {btcPsbt ? btcPsbt.inputCount + " input" + (btcPsbt.inputCount === 1 ? "" : "s") : "signed in your Bitcoin wallet"}</span></div>
                 : <div className="flex justify-between gap-4"><span className="text-mute">Router destination</span><span className="num break-all text-right text-paper">{quote.transactionRequest.to} (verified LI.FI diamond)</span></div>}
               {btcPsbt ? <div className="flex justify-between gap-4"><span className="text-mute">Bitcoin network fee</span><span className="num text-right text-paper">{formatBtc(btcPsbt.feeSats)} BTC ({btcPsbt.feeSats.toString()} sats)</span></div> : null}
+              {btcPsbt ? <div className="flex justify-between gap-4"><span className="text-mute">Total Bitcoin debit</span><span className="num text-right text-paper">{formatBtc(btcPsbt.netDebitSats)} BTC ({btcPsbt.netDebitSats.toString()} sats = quote {quote.action.fromAmount} + fee {btcPsbt.feeSats.toString()})</span></div> : null}
+              {btcPsbt ? <div className="flex justify-between gap-4"><span className="text-mute">Change back to you</span><span className="num text-right text-paper">{formatBtc(btcPsbt.changeSats)} BTC ({btcPsbt.changeSats.toString()} sats)</span></div> : null}
+              {btcPsbt ? (
+                <div>
+                  <span className="text-mute">Bitcoin outputs ({btcPsbt.outputs.length})</span>
+                  <ul className="mt-1 space-y-1">
+                    {btcPsbt.outputs.map((output, index) => (
+                      <li key={index} className="num break-all text-right text-[11px] leading-5 text-paper">
+                        {formatBtc(output.valueSats)} BTC ({output.valueSats.toString()} sats)
+                        {output.isChange ? " — change back to you" : output.isOpReturn ? " — OP_RETURN memo" : " — route output"}
+                        <span className="block break-all text-faint">script {output.scriptHex}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               {from.chainId !== BITCOIN_CHAIN_ID && !isNativeAsset(from.chainId, from.address) && quote.estimate.approvalAddress && existingAllowance !== null && existingAllowance > BigInt(quote.action.fromAmount) ? (
                 <div className="rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[11px] leading-5 text-amber-100">
                   Existing allowance warning: spender {quote.estimate.approvalAddress} can already pull up to {formatUnits(existingAllowance, from.decimals)} {from.symbol} — more than this swap needs. That excess persists until revoked.
-                  <button type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => account && void revokeApproval({ token: from.address, symbol: from.symbol, spender: quote.estimate.approvalAddress!, account, decimals: from.decimals, chainId: from.chainId })} className="mt-2 flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper disabled:opacity-50">Revoke allowance (approve 0)</button>
+                  <button type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => account && void revokeApproval({ token: from.address, symbol: from.symbol, spender: quote.estimate.approvalAddress!, account, decimals: from.decimals, chainId: from.chainId, amount: existingAllowance.toString() })} className="mt-2 flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper disabled:opacity-50">Revoke allowance (approve 0)</button>
                 </div>
               ) : null}
               {quoteImpact ? (
                 <div className="flex justify-between gap-4">
-                  <span className="text-mute">Price impact vs reference (est.)</span>
+                  <span className="text-mute">Price impact vs reference at minimum received (est.)</span>
                   <span>{quoteImpact.impactPct === null ? "No reference price" : quoteImpact.impactPct.toFixed(2) + "%"}</span>
                 </div>
               ) : null}
@@ -1213,7 +1325,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
               const hasPage = Boolean(baseToken && baseToken.address.toLowerCase() === token.address.toLowerCase());
               const body = (
                 <>
-                  <p className="flex items-center gap-2 text-[13px] font-medium text-paper"><TokenIcon symbol={token.symbol} address={token.address} size={36} chain={chainKeyForId(token.chainId) ?? undefined} logoUrl={token.logoURI} />{token.symbol}</p>
+                  <p className="flex items-center gap-2 text-[13px] font-medium text-paper"><TokenIcon symbol={token.symbol} address={token.address} size={32} chain={chainKeyForId(token.chainId) ?? undefined} logoUrl={token.logoURI} />{token.symbol}</p>
                   {live ? <p className="mt-1.5 text-[12px] text-paper"><LivePrice price={live} /></p> : null}
                   {isNativeAsset(token.chainId, token.address) ? <p className="mt-1 text-[10px] text-faint">Native {fromChainName} token</p> : null}
                 </>
@@ -1235,7 +1347,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       </aside>
 
       {picker && <div className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/75 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={"Choose a " + chainNameForId(pickerChainId) + " token"} onClick={() => setPicker(null)}>
-        <div className="max-h-[calc(100dvh-2rem)] w-full max-w-[460px] overflow-y-auto rounded-2xl border border-line bg-surface p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+        <div ref={pickerRef} tabIndex={-1} className="max-h-[calc(100dvh-2rem)] w-full max-w-[460px] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface p-5 shadow-2xl outline-none" onClick={(event) => event.stopPropagation()}>
           <div className="flex items-center justify-between"><h3 className="text-[17px] font-semibold">Choose {picker === "from" ? "pay" : "receive"} token</h3><button type="button" onClick={() => setPicker(null)} aria-label="Close token picker" className="focus-ring touch-target grid h-8 w-8 place-items-center rounded-full text-mute transition hover:text-paper"><X size={16} aria-hidden="true" /></button></div>
           <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Token chain">
             {(picker === "from" ? PAY_CHAIN_IDS : RECEIVE_CHAIN_IDS).map((id) => {
@@ -1250,8 +1362,8 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             })}
           </div>
           <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-ink px-3"><Search size={14} aria-hidden="true" className="text-faint" /><input autoFocus aria-label="Search tokens by name, symbol or address" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, symbol or address" className="h-11 min-w-0 flex-1 bg-transparent text-[12px] outline-none" /></div>
-          <div className="mt-3 max-h-[300px] overflow-y-auto divide-y divide-line">
-            {filtered.map((token) => <button key={token.chainId + ":" + token.address} type="button" onClick={() => selectToken(token)} className="flex min-w-0 w-full items-center justify-between gap-3 py-3 text-left hover:bg-paper/[.04]"><span className="min-w-0"><span className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-paper"><TokenIcon symbol={token.symbol} address={token.address} size={36} logoUrl={isExplicitlyVerified(token.verificationStatus) ? token.logoURI : undefined} unverified={!isExplicitlyVerified(token.verificationStatus)} chain={chainKeyForId(token.chainId) ?? undefined} /><span className="shrink-0">{token.symbol}</span> <span title={token.name} className="min-w-0 truncate font-normal text-mute">{token.name}</span></span><span className="mt-1 block break-all text-[9px] leading-4 text-faint">{isNativeAsset(token.chainId, token.address) ? "Native " + chainNameForId(token.chainId) + " token · " + token.symbol : token.address === BITCOIN_TOKEN_ADDRESS ? "Native Bitcoin · BTC" : token.address}</span></span><span className="shrink-0 text-right"><span className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-mute">{isExplicitlyVerified(token.verificationStatus) ? "Verified" : "Unverified"}</span></span></button>)}
+          <div className="mt-3 max-h-[262px] overflow-y-auto divide-y divide-line">
+            {filtered.map((token) => <button key={token.chainId + ":" + token.address} type="button" onClick={() => selectToken(token)} className="flex min-w-0 w-full items-center justify-between gap-3 py-3 text-left hover:bg-paper/[.04]"><span className="min-w-0"><span className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-paper"><TokenIcon symbol={token.symbol} address={token.address} size={32} logoUrl={isExplicitlyVerified(token.verificationStatus) ? token.logoURI : undefined} unverified={!isExplicitlyVerified(token.verificationStatus)} chain={chainKeyForId(token.chainId) ?? undefined} /><span className="shrink-0">{token.symbol}</span> <span title={token.name} className="min-w-0 truncate font-normal text-mute">{token.name}</span></span><span className="mt-1 block break-all text-[9px] leading-4 text-faint">{isNativeAsset(token.chainId, token.address) ? "Native " + chainNameForId(token.chainId) + " token · " + token.symbol : token.address === BITCOIN_TOKEN_ADDRESS ? "Native Bitcoin · BTC" : token.address}</span></span><span className="shrink-0 text-right"><span className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-mute">{isExplicitlyVerified(token.verificationStatus) ? "Verified" : "Unverified"}</span></span></button>)}
             {!filtered.length && <p className="flex flex-col items-center gap-2 py-5 text-center text-[11px] text-mute">{loadingTokens ? "Loading the token list from " + chainNameForId(pickerChainId) + "…" : failure ? "Token list could not be loaded. " + failure : "No curated token matched. Add a contract address below."}</p>}
           </div>
           <div className="mt-4 border-t border-line pt-4"><label htmlFor="custom-token-address" className="text-[11px] text-mute">Custom {chainNameForId(pickerChainId)} token address</label><div className="mt-2 flex gap-2"><input id="custom-token-address" value={customAddress} onChange={(event) => setCustomAddress(event.target.value)} placeholder="0x…" disabled={pickerChainId === BITCOIN_CHAIN_ID} className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 text-[11px] outline-none disabled:opacity-50" /><button type="button" disabled={pickerChainId === BITCOIN_CHAIN_ID} onClick={() => void addCustomToken()} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-line px-3 text-[11px] hover:bg-paper/[.06] disabled:opacity-50">Inspect &amp; select</button></div><p className="mt-2 text-[9px] leading-4 text-faint">Custom tokens are marked unverified, show no remote logo, and are selected directly by full address. Inspection reads metadata from the {chainNameForId(pickerChainId)} RPC (no wallet needed); it does not certify safety or liquidity. Confirm the full address before trading.</p></div>

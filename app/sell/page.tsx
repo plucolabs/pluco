@@ -19,6 +19,15 @@ import { useEthUsd, formatUsd } from "@/lib/eth-price";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { readOwnedItems } from "@/lib/market/owned";
 import { fetchMetadataJson, parseTokenMetadata } from "@/lib/market/uri";
+import {
+  BASE_USDC_ADDRESS,
+  ZERO_ADDRESS,
+  decodeListingTuple,
+  formatPaymentAmount,
+  marketplaceAbi,
+  marketplaceKindFor,
+  parsePaymentAmount,
+} from "@/lib/contracts";
 
 const ERC721 = [
   "function ownerOf(uint256 tokenId) view returns(address)",
@@ -29,13 +38,6 @@ const ERC721 = [
   "function royaltyInfo(uint256 tokenId,uint256 salePrice) view returns(address receiver,uint256 amount)",
   "function name() view returns(string)",
   "function tokenURI(uint256 tokenId) view returns(string)",
-];
-const MARKET = [
-  "function list(address collection,uint256 tokenId,uint256 price) returns(uint256)",
-  "function feeBps() view returns(uint96)",
-  "function activeListing(address collection,uint256 tokenId) view returns(uint256)",
-  "function listings(uint256 listingId) view returns(address seller,address collection,uint256 tokenId,uint256 price,bool active)",
-  "event Listed(uint256 indexed listingId,address indexed collection,uint256 indexed tokenId,address seller,uint256 price)",
 ];
 const REGISTRY = [
   "function isRegistered(address collection) view returns(bool)",
@@ -79,6 +81,15 @@ export default function SellPage() {
   const [collection, setCollection] = useState("");
   const [tokenId, setTokenId] = useState("");
   const [price, setPrice] = useState("");
+  const [currency, setCurrency] = useState<"ETH" | "USDC">("ETH");
+  // USDC listing is offered only once the unified marketplace is configured.
+  const [usdcEnabled, setUsdcEnabled] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void loadChainConfig().then((config) => { if (live) setUsdcEnabled(config.usdcEnabled); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  const paymentToken = currency === "USDC" && usdcEnabled ? BASE_USDC_ADDRESS : ZERO_ADDRESS;
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [txHash, setTxHash] = useState("");
@@ -126,11 +137,11 @@ export default function SellPage() {
   const tokenValid = isTokenId(tokenId.trim());
   let priceWei: bigint | null = null;
   try {
-    if (price.trim()) priceWei = parseEther(price.trim());
+    if (price.trim()) priceWei = parsePaymentAmount(price.trim(), paymentToken);
   } catch {
     priceWei = null;
   }
-  const previewKey = [collection.trim().toLowerCase(), tokenId.trim(), priceWei?.toString() ?? "", account?.toLowerCase() ?? "", previewNonce].join(":");
+  const previewKey = [collection.trim().toLowerCase(), tokenId.trim(), priceWei?.toString() ?? "", paymentToken, account?.toLowerCase() ?? "", previewNonce].join(":");
   const currentPreview = preview?.key === previewKey ? preview : null;
 
   // Live onchain preview: ERC-721 check, registry status, duplicate listing,
@@ -151,7 +162,7 @@ export default function SellPage() {
           const config = await loadChainConfig();
           const read = getBaseProvider();
           const nft = new Contract(collection.trim(), ERC721, read);
-          const market = new Contract(config.marketplace, MARKET, read);
+          const market = new Contract(config.marketplace, [...marketplaceAbi(marketplaceKindFor(config.marketplace, config))], read);
           const registry = config.registry ? new Contract(config.registry, REGISTRY, read) : null;
           const id = BigInt(tokenId.trim());
           const [isErc721, name, ownerResult, registered, active, feeBps, activeListing, approvedTo, approvedAll, royalty, supportsRoyalty] =
@@ -177,14 +188,14 @@ export default function SellPage() {
           let legacyPriceWei: bigint | null = null;
           let legacyDuplicateUnknown = false;
           if (config.legacyMarketplace && config.legacyMarketplace.toLowerCase() !== config.marketplace.toLowerCase()) {
-            const legacy = new Contract(config.legacyMarketplace, MARKET, read);
+            const legacy = new Contract(config.legacyMarketplace, [...marketplaceAbi("legacy-v1")], read);
             const legacyActive = await legacy.activeListing(collection.trim(), id)
               .then((v: bigint) => BigInt(v)).catch(() => null);
             if (legacyActive === null) legacyDuplicateUnknown = true;
             else if (legacyActive > BigInt(0)) {
-              const row = await legacy.listings(legacyActive - BigInt(1)).catch(() => null);
+              const row = decodeListingTuple(await legacy.listings(legacyActive - BigInt(1)).catch(() => null));
               if (!row) legacyDuplicateUnknown = true;
-              else if (Boolean(row[4])) { legacyListingId = (legacyActive - BigInt(1)).toString(); legacyPriceWei = BigInt(row[3]); }
+              else if (row.active) { legacyListingId = (legacyActive - BigInt(1)).toString(); legacyPriceWei = row.price; }
             }
           }
           let tokenName = "";
@@ -201,12 +212,12 @@ export default function SellPage() {
           let duplicateUnknown = activeListing === null;
           if (activeListing !== null && activeListing > BigInt(0)) {
             const listingId = activeListing - BigInt(1);
-            const row = await market.listings(listingId).catch(() => null);
+            const row = decodeListingTuple(await market.listings(listingId).catch(() => null));
             if (!row) duplicateUnknown = true;
-            if (row && Boolean(row[4])) {
+            if (row && row.active) {
               existingListingId = listingId.toString();
-              existingSeller = String(row[0]);
-              existingPriceWei = BigInt(row[3]);
+              existingSeller = row.seller;
+              existingPriceWei = row.price;
             }
           }
           if (!live) return;
@@ -276,7 +287,7 @@ export default function SellPage() {
     ? catalog?.collections.find((c) => c.key === collection.trim().toLowerCase())?.floorEth ?? null
     : null;
   const floorWei = floorEth !== null && floorEth > 0 ? parseEther(String(floorEth)) : null;
-  const outlier = priceOutlier(priceWei, floorWei);
+  const outlier = currency === "ETH" ? priceOutlier(priceWei, floorWei) : null;
   const outlierKey = (priceWei?.toString() ?? "") + ":" + (floorWei?.toString() ?? "");
   const blockedReason = !currentPreview || currentPreview.state !== "ready"
     ? "Wait for the onchain preview to finish reading this token from Base before listing."
@@ -330,7 +341,7 @@ export default function SellPage() {
     if (!account || !provider) { setStatus("Connect a wallet first."); return; }
     if (!collectionValid) { setStatus("Enter a valid collection contract address."); return; }
     if (!tokenValid) { setStatus("Enter a valid token ID."); return; }
-    if (priceWei === null || priceWei <= BigInt(0)) { setStatus("Enter a valid ETH price greater than zero."); return; }
+    if (priceWei === null || priceWei <= BigInt(0)) { setStatus("Enter a valid " + currency + " price greater than zero."); return; }
     if (!currentPreview || currentPreview.state !== "ready") { setStatus("Wait for the onchain preview to finish before listing."); return; }
     if (blockedReason) { setStatus(blockedReason); return; }
     inFlight.current = true;
@@ -351,7 +362,7 @@ export default function SellPage() {
       };
       await assertNow();
       const nft = new Contract(collection.trim(), ERC721, signer);
-      const market = new Contract(config.marketplace, MARKET, signer);
+      const market = new Contract(config.marketplace, [...marketplaceAbi(marketplaceKindFor(config.marketplace, config))], signer);
       const id = BigInt(tokenId.trim());
       // Re-verify at signing time; the preview may be stale.
       const [isErc721, owner, active, existing] = await Promise.all([
@@ -371,18 +382,18 @@ export default function SellPage() {
         throw new Error("Whether this token already has an active listing could not be read from Base, so listing is blocked until that check succeeds. Retry in a moment.");
       }
       if (BigInt(existing) > BigInt(0)) {
-        const row = await market.listings(BigInt(existing) - BigInt(1)).catch(() => null);
+        const row = decodeListingTuple(await market.listings(BigInt(existing) - BigInt(1)).catch(() => null));
         if (!row) throw new Error("The existing listing for this token could not be read from Base, so listing is blocked until that check succeeds.");
-        if (Boolean(row[4])) throw new Error("This token already has an active listing. Update or cancel it from the item page instead of listing twice.");
+        if (row.active) throw new Error("This token already has an active listing. Update or cancel it from the item page instead of listing twice.");
       }
       if (config.legacyMarketplace && config.legacyMarketplace.toLowerCase() !== config.marketplace.toLowerCase()) {
-        const legacy = new Contract(config.legacyMarketplace, MARKET, signer);
+        const legacy = new Contract(config.legacyMarketplace, [...marketplaceAbi("legacy-v1")], signer);
         const legacyExisting = await legacy.activeListing(collection.trim(), id).catch(() => null);
         if (legacyExisting === null) throw new Error("Whether this token is listed on the legacy marketplace could not be read (unknown), so listing is blocked. Retry in a moment.");
         if (BigInt(legacyExisting) > BigInt(0)) {
-          const row = await legacy.listings(BigInt(legacyExisting) - BigInt(1)).catch(() => null);
+          const row = decodeListingTuple(await legacy.listings(BigInt(legacyExisting) - BigInt(1)).catch(() => null));
           if (!row) throw new Error("The legacy listing for this token could not be read (unknown), so listing is blocked.");
-          if (Boolean(row[4])) throw new Error("This token already has an active legacy-marketplace listing. Cancel it from the item page before listing again.");
+          if (row.active) throw new Error("This token already has an active legacy-marketplace listing. Cancel it from the item page before listing again.");
         }
       }
       // Version-aware royalty check at signing time (ERC-2981 only when supported).
@@ -426,11 +437,20 @@ export default function SellPage() {
       } else {
         setStatus("Marketplace already approved for this token; no new approval needed.");
       }
+      if (currency === "USDC" && !config.usdcEnabled) {
+        throw new Error("USDC listings need the unified marketplace, which is not configured for this deployment. Nothing was sent.");
+      }
       setStatus("Simulating listing…");
-      await market.list.staticCall(collection.trim(), id, priceWei);
+      const listFn = currency === "USDC"
+        ? market.getFunction("list(address,uint256,uint256,address)")
+        : market.getFunction("list(address,uint256,uint256)");
+      if (currency === "USDC") await listFn.staticCall(collection.trim(), id, priceWei, BASE_USDC_ADDRESS);
+      else await listFn.staticCall(collection.trim(), id, priceWei);
       await assertNow();
-      setStatus("Confirm listing in your wallet for exactly " + formatEther(priceWei) + " ETH…");
-      const tx = await market.list(collection.trim(), id, priceWei);
+      setStatus("Confirm listing in your wallet for exactly " + formatPaymentAmount(priceWei, paymentToken) + "…");
+      const tx = currency === "USDC"
+        ? await listFn(collection.trim(), id, priceWei, BASE_USDC_ADDRESS)
+        : await listFn(collection.trim(), id, priceWei);
       sentHash = tx.hash;
       setTxHash(tx.hash);
       setStatus("Listing transaction submitted. Waiting for Base confirmation…");
@@ -438,7 +458,7 @@ export default function SellPage() {
       if (!listingReceipt || listingReceipt.status !== 1) throw new Error("Listing transaction was not confirmed successfully.");
       let listingId = "";
       try {
-        const iface = new Interface(MARKET);
+        const iface = new Interface([...marketplaceAbi(marketplaceKindFor(config.marketplace, config))]);
         for (const log of listingReceipt.logs ?? []) {
           if (log.address.toLowerCase() !== config.marketplace.toLowerCase()) continue;
           const parsed = iface.parseLog({ topics: [...log.topics], data: log.data });
@@ -466,7 +486,7 @@ export default function SellPage() {
     } finally { inFlight.current = false; setBusy(false); }
   }
 
-  const inputClass = "focus-ring mt-2 w-full border border-line bg-transparent p-3 font-mono text-sm text-paper disabled:opacity-50";
+  const inputClass = "focus-ring mt-2 min-h-11 w-full border border-line bg-transparent p-3 font-mono text-sm text-paper disabled:opacity-50";
 
   return (
     <main>
@@ -474,7 +494,7 @@ export default function SellPage() {
       <section className="wrap grid gap-12 py-16 lg:grid-cols-[.8fr_1.2fr]">
         <div>
           <p className="eyebrow">Non-custodial</p>
-          <h2 className="mt-4 text-[26px] leading-[1.15]">List from your wallet.</h2>
+          <h2 className="mt-4 text-[23px] leading-[1.15]">List from your wallet.</h2>
           <p className="mt-5 max-w-[320px] text-[13px] leading-6 text-mute">
             Your NFT stays in your wallet until the sale. The marketplace fee and any EIP-2981
             royalty are read from Base and previewed before you sign. Listing is not guaranteed
@@ -557,7 +577,15 @@ export default function SellPage() {
                 required
                 className={inputClass}
               />
-              <label htmlFor="sell-price" className="mt-5 block text-xs text-mute">Listing price (ETH)</label>
+              <label htmlFor="sell-price" className="mt-5 block text-xs text-mute">Listing price ({currency})</label>
+              {usdcEnabled ? (
+                <select value={currency} aria-label="Listing currency" disabled={busy}
+                  onChange={(e) => setCurrency(e.target.value as "ETH" | "USDC")}
+                  className="mt-2 min-h-11 border border-line bg-transparent p-2 text-sm text-paper disabled:opacity-50">
+                  <option value="ETH">ETH</option>
+                  <option value="USDC">USDC</option>
+                </select>
+              ) : null}
               <input
                 id="sell-price"
                 value={price}
@@ -599,23 +627,23 @@ export default function SellPage() {
                     ) : null}
                     {priceWei !== null && priceWei > BigInt(0) ? (
                       <dl className="mt-3 space-y-1 border-t border-line pt-3">
-                        <div className="flex justify-between gap-3"><dt className="text-faint">Listing price</dt><dd className="num text-paper">{formatEther(priceWei)} ETH{formatUsd(Number(formatEther(priceWei)), ethUsd) ? " · ≈ " + formatUsd(Number(formatEther(priceWei)), ethUsd) : ""}</dd></div>
-                        {floorEth !== null ? (
+                        <div className="flex justify-between gap-3"><dt className="text-faint">Listing price</dt><dd className="num text-paper">{formatPaymentAmount(priceWei, paymentToken)}{currency === "ETH" && formatUsd(Number(formatEther(priceWei)), ethUsd) ? " · ≈ " + formatUsd(Number(formatEther(priceWei)), ethUsd) : ""}</dd></div>
+                        {floorEth !== null && currency === "ETH" ? (
                           <div className="flex justify-between gap-3"><dt className="text-faint">Collection floor (catalog)</dt><dd className="num text-paper">{floorEth} ETH{formatUsd(floorEth, ethUsd) ? " · ≈ " + formatUsd(floorEth, ethUsd) : ""} · your price is {(Number(formatEther(priceWei)) / floorEth).toFixed(2)}× floor</dd></div>
                         ) : (
                           <div className="flex justify-between gap-3"><dt className="text-faint">Collection floor</dt><dd className="num text-faint">unknown — no catalog floor</dd></div>
                         )}
                         <div className="flex justify-between gap-3">
                           <dt className="text-faint">Marketplace fee{currentPreview.feeBps !== null ? " (" + Number(currentPreview.feeBps) / 100 + "%)" : ""}</dt>
-                          <dd className="num text-paper">{feeWei === null ? "— unknown" : "−" + formatEther(feeWei) + " ETH"}</dd>
+                          <dd className="num text-paper">{feeWei === null ? "— unknown" : "−" + formatPaymentAmount(feeWei, paymentToken)}</dd>
                         </div>
                         <div className="flex justify-between gap-3">
                           <dt className="text-faint">Creator royalty (EIP-2981){currentPreview.royaltyReceiver && currentPreview.royaltyReceiver.toLowerCase() !== ZERO ? " to " + short(currentPreview.royaltyReceiver) : ""}</dt>
-                          <dd className="num text-paper">{royaltyWei === null ? "— unknown" : "−" + formatEther(royaltyWei) + " ETH"}</dd>
+                          <dd className="num text-paper">{royaltyWei === null ? "— unknown" : "−" + formatPaymentAmount(royaltyWei, paymentToken)}</dd>
                         </div>
                         <div className="flex justify-between gap-3 border-t border-line pt-1.5">
                           <dt className="font-medium text-paper">You receive if sold at this price</dt>
-                          <dd className="num font-semibold text-paper">{royaltyBlocksSale ? "— sale would revert" : netWei === null ? "— unknown" : formatEther(netWei) + " ETH"}</dd>
+                          <dd className="num font-semibold text-paper">{royaltyBlocksSale ? "— sale would revert" : netWei === null ? "— unknown" : formatPaymentAmount(netWei, paymentToken)}</dd>
                         </div>
                       </dl>
                     ) : (

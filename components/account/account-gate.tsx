@@ -159,7 +159,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
 
         <div className="glass mt-9 rounded-[1.5rem] p-7 sm:p-9">
           <p className="eyebrow">Your account</p>
-          <h1 className="mt-3 text-[28px] leading-[1.1]">Log in or sign up to {destination}.</h1>
+          <h1 className="mt-3 text-[24px] leading-[1.1]">Log in or sign up to {destination}.</h1>
           <p className="mt-3 text-[13px] leading-6 text-mute">
             One account for collecting and creating on PLUCO. Continue with email, Google
             or a passkey and a wallet is created for you, synced across devices — or

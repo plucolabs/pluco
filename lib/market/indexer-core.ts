@@ -7,21 +7,23 @@
 import { protocolEarnings } from "./collection-stats.ts";
 import { excludeWashSales } from "./display-core.ts";
 import type {
-  ActivityEvent,
   CompletenessOptions,
-  IndexCache,
-  IndexedEvent,
+  IndexCache as BaseIndexCache,
+  LifetimeFreshness,
+  LifetimeStats,
+} from "@plucolabs/pluco-types";
+import type { ActivityEvent } from "./types.ts";
+
+export type {
+  CompletenessOptions,
   LifetimeFreshness,
   LifetimeStats,
 } from "@plucolabs/pluco-types";
 
-export type {
-  CompletenessOptions,
-  IndexCache,
-  IndexedEvent,
-  LifetimeFreshness,
-  LifetimeStats,
-} from "@plucolabs/pluco-types";
+/** Indexed activity event, including payment-token fields (USDC sales). */
+export type IndexedEvent = ActivityEvent & { blockNumber?: number };
+
+export type IndexCache = Omit<BaseIndexCache, "events"> & { events: IndexedEvent[] };
 
 export const INDEX_STORAGE_KEY = "pluco:index:v1";
 /** Cap stored events so localStorage stays usable; oldest dropped first. */

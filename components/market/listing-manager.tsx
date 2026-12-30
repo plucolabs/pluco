@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BrowserProvider, Contract, formatEther, parseEther } from "ethers";
+import { BrowserProvider, Contract } from "ethers";
 import { Ban, ExternalLink, Loader2, Pencil, RefreshCw, ShieldOff, Tag } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
@@ -9,15 +9,19 @@ import { waitForReceipt } from "@/lib/rpc";
 import { invalidateCatalog } from "@/lib/market/use-catalog";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace } from "@/lib/tx-errors";
 import { marketplaceVersionFor, saleBreakdown } from "@/lib/market/sale-math";
+import {
+  decodeListingTuple,
+  formatPaymentAmount,
+  marketplaceAbi,
+  marketplaceKindFor,
+  parsePaymentAmount,
+  paymentTokenInfo,
+} from "@/lib/contracts";
 import { getBaseProvider } from "@/lib/rpc";
 import { loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE } from "@/components/creator/batch-c-core";
 
-const ABI = [
-  "function updatePrice(uint256 listingId,uint256 price)",
-  "function cancel(uint256 listingId)",
-  "function feeBps() view returns(uint96)",
-  "function listings(uint256 listingId) view returns(address seller,address collection,uint256 tokenId,uint256 price,bool active)",
-];
+// ABI shape depends on which marketplace owns the listing (legacy 5-field
+// vs unified 6-field tuple); resolved from config via lib/contracts.
 const NFT_ABI = [
   "function approve(address to,uint256 tokenId)",
   "function getApproved(uint256 tokenId) view returns(address)",
@@ -28,14 +32,18 @@ const NFT_ABI = [
 ];
 const ZERO = "0x0000000000000000000000000000000000000000";
 
-export function ListingManager({ listingId, seller, priceWei, marketplaceAddress }: {
+export function ListingManager({ listingId, seller, priceWei, paymentToken, marketplaceAddress }: {
   listingId: number;
   marketplaceAddress: string;
   seller: string;
+  /** Raw price in payment-token units. */
   priceWei: string;
+  paymentToken?: string | null;
 }) {
+  const tokenInfo = paymentTokenInfo(paymentToken);
+  const symbol = tokenInfo.symbol ?? "token";
   const { account, provider, switchChain } = useWallet();
-  const [price, setPrice] = useState(() => formatEther(BigInt(priceWei)));
+  const [price, setPrice] = useState(() => formatPaymentAmount(BigInt(priceWei), paymentToken).replace(/ (ETH|USDC)$/, ""));
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [txHash, setTxHash] = useState("");
@@ -70,14 +78,15 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
       void (async () => {
         try {
           const read = getBaseProvider();
-          const market = new Contract(marketplaceAddress, ABI, read);
-          const row = await market.listings(listingId);
-          if (!live) return;
-          setFreshPriceWei(BigInt(row[3]).toString());
+          const config0 = await loadChainConfig().catch(() => null);
+          const market = new Contract(marketplaceAddress, [...marketplaceAbi(marketplaceKindFor(marketplaceAddress, config0 ?? {}))], read);
+          const decoded = decodeListingTuple(await market.listings(listingId));
+          if (!live || !decoded) return;
+          setFreshPriceWei(decoded.price.toString());
           let nextPrice: bigint | null = null;
-          try { nextPrice = parseEther(price.trim()); } catch { nextPrice = null; }
+          try { nextPrice = parsePaymentAmount(price.trim(), decoded.paymentToken); } catch { nextPrice = null; }
           if (nextPrice === null || nextPrice <= BigInt(0)) { setBreakdown(null); return; }
-          const collection = String(row[1]); const tokenId = BigInt(row[2]);
+          const collection = decoded.collection; const tokenId = decoded.tokenId;
           const nft = new Contract(collection, NFT_ABI, read);
           const [feeBps, supportsRoyalty] = await Promise.all([
             market.feeBps().then((v: bigint) => BigInt(v)).catch(() => null),
@@ -142,9 +151,9 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
       let nextPrice = BigInt(0);
       if (action === "price") {
         try {
-          nextPrice = parseEther(price.trim());
+          nextPrice = parsePaymentAmount(price.trim(), paymentToken);
         } catch {
-          throw new Error("Enter a valid ETH price.");
+          throw new Error("Enter a valid " + symbol + " price.");
         }
         if (nextPrice <= BigInt(0)) throw new Error("Enter a price greater than zero.");
         if (breakdown?.key === nextPrice.toString() && breakdown.wouldRevert) {
@@ -152,15 +161,18 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
         }
       }
       const { signer: walletSigner, assertNow } = await signer();
-      const market = new Contract(marketplaceAddress, ABI, walletSigner);
-      const fresh = await market.listings(listingId);
-      if (!Boolean(fresh[4])) throw new Error("This listing is no longer active on Base, so it cannot be updated or cancelled again. Refresh the page.");
-      if (String(fresh[0]).toLowerCase() !== seller.toLowerCase()) throw new Error("This listing's seller changed since the page loaded. Refresh before acting.");
-      setFreshPriceWei(BigInt(fresh[3]).toString());
+      const config = await loadChainConfig();
+      const market = new Contract(marketplaceAddress, [...marketplaceAbi(marketplaceKindFor(marketplaceAddress, config))], walletSigner);
+      const fresh = decodeListingTuple(await market.listings(listingId));
+      if (!fresh) throw new Error("This listing could not be decoded from Base. Refresh before acting — nothing was sent.");
+      if (!fresh.active) throw new Error("This listing is no longer active on Base, so it cannot be updated or cancelled again. Refresh the page.");
+      if (fresh.seller.toLowerCase() !== seller.toLowerCase()) throw new Error("This listing's seller changed since the page loaded. Refresh before acting.");
+      if (fresh.paymentToken.toLowerCase() !== (paymentToken ?? ZERO).toLowerCase()) throw new Error("This listing's payment token changed since the page loaded. Refresh before acting.");
+      setFreshPriceWei(fresh.price.toString());
       if (action === "price") {
         await market.updatePrice.staticCall(listingId, nextPrice);
         await assertNow();
-        setNotice("Confirm updating the listing price to exactly " + formatEther(nextPrice) + " ETH in your wallet…");
+        setNotice("Confirm updating the listing price to exactly " + formatPaymentAmount(nextPrice, paymentToken) + " in your wallet…");
         const tx = await market.updatePrice(listingId, nextPrice);
         sentHash = tx.hash;
         setTxHash(tx.hash);
@@ -205,10 +217,12 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
     setTxHash("");
     try {
       const { signer: walletSigner, assertNow } = await signer();
-      const market = new Contract(marketplaceAddress, ABI, walletSigner);
-      const row = await market.listings(listingId);
-      const collection = String(row[1]);
-      const tokenId = BigInt(row[2]);
+      const config = await loadChainConfig();
+      const market = new Contract(marketplaceAddress, [...marketplaceAbi(marketplaceKindFor(marketplaceAddress, config))], walletSigner);
+      const decoded = decodeListingTuple(await market.listings(listingId));
+      if (!decoded) throw new Error("This listing could not be decoded from Base, so nothing was revoked.");
+      const collection = decoded.collection;
+      const tokenId = decoded.tokenId;
       const nft = new Contract(collection, NFT_ABI, walletSigner);
       const [approved, approvedAll] = await Promise.all([
         nft.getApproved(tokenId).then(String).catch(() => null),
@@ -280,20 +294,20 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
       <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.14em] text-faint"><Tag size={14} aria-hidden="true" />Your listing</p>
       {!cancelled ? (
         <>
-          <label className="mt-3 flex items-center gap-1.5 text-[11px] text-mute" htmlFor="pluco-listing-price"><Tag size={14} aria-hidden="true" />Price in ETH</label>
+          <label className="mt-3 flex items-center gap-1.5 text-[11px] text-mute" htmlFor="pluco-listing-price"><Tag size={14} aria-hidden="true" />Price in {symbol}</label>
           <div className="mt-1 flex gap-2">
             <input id="pluco-listing-price" inputMode="decimal" value={price} disabled={busy !== "" || unknownOutcome !== null}
               onChange={(event) => setPrice(event.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper outline-none focus:border-paper/40 disabled:opacity-50" />
+              className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper outline-none focus:border-paper/40 disabled:opacity-50" />
             <button type="button" onClick={() => void submit("price")} disabled={busy !== "" || unknownOutcome !== null || Boolean(breakdown?.wouldRevert)} className="btn-secondary disabled:opacity-50">
               {busy === "price" ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Pencil size={14} aria-hidden="true" />} Update
             </button>
           </div>
           {breakdown ? (
             <dl className="num mt-3 space-y-1 border border-line bg-ink/40 p-3 text-[11px] leading-5">
-              <div className="flex justify-between gap-3"><dt className="text-faint">Marketplace fee at new price</dt><dd className="text-paper">−{formatEther(breakdown.feeWei)} ETH</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-faint">Creator royalty (credited to receiver, withdrawable)</dt><dd className="text-paper">−{formatEther(breakdown.royaltyWei)} ETH</dd></div>
-              <div className="flex justify-between gap-3 border-t border-line pt-1"><dt className="text-paper">You receive if sold (credited, withdrawable)</dt><dd className="font-semibold text-paper">{breakdown.wouldRevert ? "— sale would revert at this price" : breakdown.netWei === null ? "— unknown" : formatEther(breakdown.netWei) + " ETH"}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-faint">Marketplace fee at new price</dt><dd className="text-paper">−{formatPaymentAmount(breakdown.feeWei, paymentToken)}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-faint">Creator royalty (credited to receiver, withdrawable)</dt><dd className="text-paper">−{formatPaymentAmount(breakdown.royaltyWei, paymentToken)}</dd></div>
+              <div className="flex justify-between gap-3 border-t border-line pt-1"><dt className="text-paper">You receive if sold (credited, withdrawable)</dt><dd className="font-semibold text-paper">{breakdown.wouldRevert ? "— sale would revert at this price" : breakdown.netWei === null ? "— unknown" : formatPaymentAmount(breakdown.netWei, paymentToken)}</dd></div>
             </dl>
           ) : (
             <p className="mt-3 text-[11px] leading-5 text-faint">Fee/royalty/net preview unavailable for this price (read failed or invalid price) — it is re-checked before signing.</p>
@@ -301,7 +315,7 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
           <p className="mt-2 text-[11px] leading-5 text-faint">{PROCEEDS_CREDIT_NOTE}</p>
           {confirmCancel ? (
             <div role="alert" className="mt-3 border border-line bg-ink/40 p-3 text-[11.5px] leading-5 text-body">
-              <p>Cancel this listing at {formatEther(BigInt(freshPriceWei ?? priceWei))} ETH? The token stays in your wallet; the marketplace approval remains until you revoke it.</p>
+              <p>Cancel this listing at {formatPaymentAmount(BigInt(freshPriceWei ?? priceWei), paymentToken)}? The token stays in your wallet; the marketplace approval remains until you revoke it.</p>
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={() => { setConfirmCancel(false); void submit("cancel"); }} disabled={busy !== "" || unknownOutcome !== null}
                   className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50">
@@ -328,7 +342,7 @@ export function ListingManager({ listingId, seller, priceWei, marketplaceAddress
             </div>
           ) : null}
           <p className="num mt-2 break-all text-[11px] leading-5 text-faint">
-            Current listing price: exactly {formatEther(BigInt(freshPriceWei ?? priceWei))} ETH
+            Current listing price: exactly {formatPaymentAmount(BigInt(freshPriceWei ?? priceWei), paymentToken)}
             {freshPriceWei !== null && freshPriceWei !== priceWei ? " (refreshed from Base — it changed since this page loaded)" : " (refreshed from Base)"}.
           </p>
           <p className="mt-2 text-[11px] leading-5 text-faint">

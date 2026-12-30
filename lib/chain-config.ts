@@ -1,6 +1,28 @@
 import type { ChainConfig } from "@plucolabs/pluco-types";
+import {
+  LEGACY_V1,
+  resolveContractsConfig,
+  type MarketplaceKind,
+  type RawContractsConfig,
+} from "./contracts.ts";
 
 export type { ChainConfig };
+
+/**
+ * ChainConfig plus the unified-contracts fields resolved by
+ * lib/contracts.ts (single source). Unified addresses are undefined until
+ * the funded mainnet deploy is configured in public/config.json or env;
+ * `marketplaceOffersEnabled` here is the *effective* gate (flag on AND a
+ * unified marketplace configured), never a fake enabled state.
+ */
+export type AppChainConfig = ChainConfig & {
+  unifiedMarketplace?: string;
+  unifiedMarketplaceDeploymentTx?: string;
+  unifiedRegistry?: string;
+  unifiedFactory?: string;
+  usdcEnabled: boolean;
+  marketplaces: { address: string; kind: MarketplaceKind }[];
+};
 
 export const BASE_MAINNET = 8453;
 
@@ -26,7 +48,7 @@ function envAddress(value: string | undefined, fallback: string): string {
   return value && /^0x[0-9a-fA-F]{40}$/.test(value) && value.toLowerCase() !== "0x0000000000000000000000000000000000000000" ? value : fallback;
 }
 
-const FALLBACK: ChainConfig = {
+const FALLBACK_RAW: RawContractsConfig & Partial<ChainConfig> = {
   // Base mainnet only: an env chainId other than 8453 is ignored, not honored.
   chainId: BASE_MAINNET,
   walletConnectProjectId: process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || "399fb0ee03b4e2afa8d1682f56a11788",
@@ -37,11 +59,52 @@ const FALLBACK: ChainConfig = {
   marketplace: envAddress(process.env.NEXT_PUBLIC_VECTOLITH_MARKETPLACE, "0x0bbdc74bd7144a32f29196753fd7727995df8e3c"),
   marketplaceDeploymentTx: process.env.NEXT_PUBLIC_VECTOLITH_MARKETPLACE_DEPLOYMENT_TX || undefined,
   creatorAttestation: envAddress(process.env.NEXT_PUBLIC_VECTOLITH_CREATOR_ATTESTATION, "") || undefined,
+  unifiedMarketplace: envAddress(process.env.NEXT_PUBLIC_PLUCO_UNIFIED_MARKETPLACE, "") || undefined,
+  unifiedRegistry: envAddress(process.env.NEXT_PUBLIC_PLUCO_UNIFIED_REGISTRY, "") || undefined,
+  unifiedFactory: envAddress(process.env.NEXT_PUBLIC_PLUCO_UNIFIED_FACTORY, "") || undefined,
+  marketplaceOffersEnabled: process.env.NEXT_PUBLIC_PLUCO_OFFERS_ENABLED === "true",
 };
 
-let cached: Promise<ChainConfig> | null = null;
+function finalize(raw: RawContractsConfig & Partial<ChainConfig>): AppChainConfig {
+  const resolved = resolveContractsConfig(raw);
+  const tx = (value: unknown) =>
+    typeof value === "string" && /^0x[0-9a-fA-F]{64}$/.test(value) ? value : undefined;
+  return {
+    chainId: BASE_MAINNET,
+    walletConnectProjectId: raw.walletConnectProjectId || FALLBACK_RAW.walletConnectProjectId || "",
+    privyAppId: raw.privyAppId || "",
+    originals: resolved.originals,
+    originalsDeploymentTx: tx(raw.originalsDeploymentTx),
+    registry: resolved.registry,
+    marketplace: resolved.marketplace,
+    legacyMarketplace: resolved.legacyMarketplace ?? undefined,
+    legacyMarketplaceDeploymentTx: tx((raw as Record<string, unknown>).legacyMarketplaceDeploymentTx),
+    marketplaceDeploymentTx: tx(raw.marketplaceDeploymentTx),
+    marketplaceOffersEnabled: resolved.offersEnabled,
+    creatorAttestation: resolved.unifiedCreatorAttestation ?? undefined,
+    creatorAttestationDeploymentBlock:
+      Number.isSafeInteger(raw.creatorAttestationDeploymentBlock) &&
+      Number(raw.creatorAttestationDeploymentBlock) >= 0
+        ? Number(raw.creatorAttestationDeploymentBlock)
+        : undefined,
+    storefront: resolved.unifiedStorefront ?? undefined,
+    unifiedMarketplace: resolved.unifiedMarketplace ?? undefined,
+    unifiedMarketplaceDeploymentTx: tx((raw as Record<string, unknown>).unifiedMarketplaceDeploymentTx),
+    unifiedRegistry: resolved.unifiedRegistry ?? undefined,
+    unifiedFactory: resolved.unifiedFactory ?? undefined,
+    usdcEnabled: resolved.usdcEnabled,
+    marketplaces: resolved.marketplaces,
+  };
+}
 
-export function loadChainConfig(): Promise<ChainConfig> {
+const FALLBACK: AppChainConfig = finalize({
+  ...FALLBACK_RAW,
+  marketplace: FALLBACK_RAW.marketplace ?? LEGACY_V1.marketplace,
+});
+
+let cached: Promise<AppChainConfig> | null = null;
+
+export function loadChainConfig(): Promise<AppChainConfig> {
   if (cached) return cached;
 
   cached = (async () => {
@@ -49,26 +112,25 @@ export function loadChainConfig(): Promise<ChainConfig> {
     try {
       const res = await fetch(basePath + "/config.json", { cache: "no-store", signal: AbortSignal.timeout(5_000) });
       if (!res.ok) return FALLBACK;
-      const file = (await res.json()) as Partial<ChainConfig>;
-      return {
-        chainId: file.chainId === BASE_MAINNET ? BASE_MAINNET : FALLBACK.chainId,
-        walletConnectProjectId: typeof file.walletConnectProjectId === "string" && file.walletConnectProjectId.trim()
-          ? file.walletConnectProjectId : FALLBACK.walletConnectProjectId,
-        privyAppId: typeof file.privyAppId === "string" && file.privyAppId.trim() ? file.privyAppId : FALLBACK.privyAppId,
-        originals: isNonZeroAddress(file.originals) ? file.originals! : FALLBACK.originals,
-        originalsDeploymentTx: typeof file.originalsDeploymentTx === "string" && /^0x[0-9a-fA-F]{64}$/.test(file.originalsDeploymentTx) ? file.originalsDeploymentTx : FALLBACK.originalsDeploymentTx,
-        registry: isNonZeroAddress(file.registry) ? file.registry! : FALLBACK.registry,
-        marketplace: isNonZeroAddress(file.marketplace) ? file.marketplace! : FALLBACK.marketplace,
-        legacyMarketplace: isNonZeroAddress(file.legacyMarketplace) ? file.legacyMarketplace! : undefined,
-        legacyMarketplaceDeploymentTx: typeof file.legacyMarketplaceDeploymentTx === "string" && /^0x[0-9a-fA-F]{64}$/.test(file.legacyMarketplaceDeploymentTx) ? file.legacyMarketplaceDeploymentTx : undefined,
-        marketplaceOffersEnabled: file.marketplaceOffersEnabled === true,
-        marketplaceDeploymentTx: typeof file.marketplaceDeploymentTx === "string" && /^0x[0-9a-fA-F]{64}$/.test(file.marketplaceDeploymentTx) ? file.marketplaceDeploymentTx : FALLBACK.marketplaceDeploymentTx,
-        creatorAttestationDeploymentBlock: Number.isSafeInteger(file.creatorAttestationDeploymentBlock) && Number(file.creatorAttestationDeploymentBlock) >= 0 ? Number(file.creatorAttestationDeploymentBlock) : undefined,
-        creatorAttestation: isNonZeroAddress(file.creatorAttestation)
-          ? file.creatorAttestation!
-          : FALLBACK.creatorAttestation && isNonZeroAddress(FALLBACK.creatorAttestation) ? FALLBACK.creatorAttestation : undefined,
-        storefront: isNonZeroAddress(file.storefront) ? file.storefront! : undefined,
-      };
+      const file = (await res.json()) as Partial<ChainConfig> & RawContractsConfig & Record<string, unknown>;
+      return finalize({
+        ...FALLBACK_RAW,
+        ...file,
+        // Env unified addresses apply only when the file leaves them unset.
+        unifiedMarketplace: file.unifiedMarketplace ?? FALLBACK_RAW.unifiedMarketplace,
+        unifiedRegistry: file.unifiedRegistry ?? FALLBACK_RAW.unifiedRegistry,
+        unifiedFactory: file.unifiedFactory ?? FALLBACK_RAW.unifiedFactory,
+        marketplaceOffersEnabled:
+          file.marketplaceOffersEnabled === true || FALLBACK_RAW.marketplaceOffersEnabled === true,
+        walletConnectProjectId:
+          typeof file.walletConnectProjectId === "string" && file.walletConnectProjectId.trim()
+            ? file.walletConnectProjectId
+            : FALLBACK_RAW.walletConnectProjectId,
+        privyAppId:
+          typeof file.privyAppId === "string" && file.privyAppId.trim()
+            ? file.privyAppId
+            : FALLBACK_RAW.privyAppId,
+      });
     } catch {
       return FALLBACK;
     }

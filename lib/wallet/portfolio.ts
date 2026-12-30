@@ -4,15 +4,15 @@
  *
  * Safety: the Chainlink round must be fresh and complete or valuation
  * fails honestly; WETH is priced 1:1 with ETH (redeemable), never by
- * quoting WETH into itself; saved-token lists are deduped and capped;
- * and an unpriceable non-zero holding makes the total unknown
- * (null + complete=false), never silently $0.
+ * quoting WETH into itself; an unpriceable token returns null, never
+ * silently $0. (The dead readPortfolio aggregate was removed in the
+ * Lane B wallet comb; the account wallet prices via lib/wallet/prices.)
  */
 
 import { Contract, formatUnits, type JsonRpcProvider } from "ethers";
-import { baseProvider, readEthBalance, readToken, type TokenBalance } from "./assets.ts";
+import { baseProvider, type TokenBalance } from "./assets.ts";
 import { quoteBest, WETH_BASE } from "./swap.ts";
-import { MAX_SAVED_TOKENS, chainlinkRoundFresh, dedupeCapAddresses } from "./trader-safety.ts";
+import { chainlinkRoundFresh } from "./trader-safety.ts";
 
 export const ETH_USD_FEED_BASE = "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70";
 /** Chainlink ETH/USD on Base heartbeat is ~20 minutes; allow 1 hour. */
@@ -20,20 +20,6 @@ export const ETH_USD_MAX_AGE_SECONDS = 3_600;
 
 const FEED_ABI = ["function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)"];
 
-export type Holding = TokenBalance & { usd: number | null };
-
-export type Portfolio = {
-  owner: string;
-  eth: bigint;
-  ethUsd: number;
-  ethValueUsd: number;
-  tokens: Holding[];
-  /** Sum of everything that could be priced. */
-  knownTotalUsd: number;
-  /** Full total, or null when a non-zero holding could not be priced. */
-  totalUsd: number | null;
-  complete: boolean;
-};
 
 /** ETH price in USD from the Chainlink feed on Base (8 decimals). */
 export async function readEthUsd(provider: JsonRpcProvider = baseProvider()): Promise<number> {
@@ -69,31 +55,4 @@ export async function tokenUsdValue(token: TokenBalance, ethUsd: number, provide
   } catch {
     return null;
   }
-}
-
-export async function readPortfolio(owner: string, tokenAddresses: string[], provider: JsonRpcProvider = baseProvider()): Promise<Portfolio> {
-  const [eth, ethUsd] = await Promise.all([readEthBalance(owner, provider), readEthUsd(provider)]);
-  const ethValueUsd = Number(formatUnits(eth, 18)) * ethUsd;
-
-  const tokens: Holding[] = [];
-  let complete = true;
-  for (const address of dedupeCapAddresses(tokenAddresses, MAX_SAVED_TOKENS)) {
-    try {
-      const token = await readToken(address, owner, provider);
-      const usd = await tokenUsdValue(token, ethUsd, provider);
-      if (usd === null && token.raw > 0n) complete = false;
-      tokens.push({ ...token, usd });
-    } catch {
-      // Not an ERC-20 on this chain; skip it, but the total is partial.
-      complete = false;
-    }
-  }
-
-  const knownTotalUsd = ethValueUsd + tokens.reduce((sum, token) => sum + (token.usd ?? 0), 0);
-  return {
-    owner, eth, ethUsd, ethValueUsd, tokens,
-    knownTotalUsd,
-    totalUsd: complete ? knownTotalUsd : null,
-    complete,
-  };
 }

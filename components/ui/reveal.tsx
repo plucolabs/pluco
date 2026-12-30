@@ -1,20 +1,41 @@
 "use client";
 
-import { motion } from "framer-motion";
-import { fadeUp } from "@/lib/motion";
-import { MotionProvider } from "@/components/ui/motion-provider";
+import { useEffect, useRef } from "react";
 
 /**
- * Scroll-reveal wrapper. Carries its own MotionProvider (reduced-motion
- * + default transition) so the root layout does not pull framer-motion
- * into every page — only pages using Reveal (about/brand/aeryn) load it.
+ * Scroll-reveal wrapper: the same fade-up (opacity 0 / translateY 26px
+ * to rest over .65s, once, 70px before entering) the old
+ * animation-library version played, now IntersectionObserver + CSS so
+ * about/brand/aeryn no longer ship an animation library. Content
+ * renders visible on the server and stays visible with JS off or
+ * reduced motion preferred; the hidden class is only applied
+ * client-side, directly on the node, before observing.
  */
 export function Reveal({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    node.classList.add("reveal-hidden");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          node.classList.remove("reveal-hidden");
+          node.classList.add("reveal-shown");
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "-70px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <MotionProvider>
-      <motion.div className={className} variants={fadeUp} initial="hidden" whileInView="show" viewport={{ once: true, margin: "-70px" }}>
-        {children}
-      </motion.div>
-    </MotionProvider>
+    <div ref={ref} className={`${className} reveal`}>
+      {children}
+    </div>
   );
 }

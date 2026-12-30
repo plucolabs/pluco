@@ -14,6 +14,7 @@
  * downstream ethers flows work unchanged.
  */
 
+import { EVM_CHAINS, EVM_CHAIN_IDS } from "./chains.ts";
 import {
   accountList,
   adaptProvider,
@@ -22,7 +23,7 @@ import {
   readChainId,
   type InjectedProvider,
   type RawSdkProvider,
-} from "./injected-wallet";
+} from "./injected-wallet.ts";
 
 export { adaptProvider };
 
@@ -40,6 +41,65 @@ export type WalletAppSession = {
 };
 
 const APP_NAME = "PLUCO";
+
+/**
+ * Chain scope requested from every external wallet app: ALL supported
+ * EVM chains, Base first (the marketplace/default chain). A wallet that
+ * cannot do a chain simply never switches to it — the switch error is
+ * surfaced in the UI, never silently swallowed — but the session is
+ * asked for the full scope up front so no chain is unreachable merely
+ * because connect only named Base.
+ */
+export function coinbaseAppChainIds(): number[] {
+  return [...EVM_CHAIN_IDS];
+}
+
+export function metamaskSupportedNetworks(): Record<string, string> {
+  return Object.fromEntries(
+    EVM_CHAINS.map((chain) => ["0x" + chain.chainId.toString(16), chain.rpcUrls[0]]),
+  );
+}
+
+export function metamaskConnectChainIds(): string[] {
+  return EVM_CHAIN_IDS.map((chainId) => "0x" + chainId.toString(16));
+}
+
+const WC_METHODS = [
+  "eth_sendTransaction", "eth_signTransaction", "eth_sign",
+  "personal_sign", "eth_signTypedData", "eth_signTypedData_v4",
+  "wallet_switchEthereumChain", "wallet_addEthereumChain",
+];
+const WC_EVENTS = ["chainChanged", "accountsChanged"];
+
+/**
+ * WalletConnect namespaces: Base required (a wallet that cannot do
+ * Base is refused at pairing), every other supported chain optional
+ * with its RPC in rpcMap, so wallets that support them grant them in
+ * the same session and wallets that do not still connect on Base.
+ */
+export function walletConnectNamespaces() {
+  const rpcMap = Object.fromEntries(
+    EVM_CHAINS.map((chain) => ["eip155:" + chain.chainId, chain.rpcUrls[0]]),
+  );
+  return {
+    namespaces: {
+      eip155: {
+        chains: ["eip155:" + BASE_CHAIN_ID],
+        methods: [...WC_METHODS],
+        events: [...WC_EVENTS],
+        rpcMap: { ["eip155:" + BASE_CHAIN_ID]: rpcMap["eip155:" + BASE_CHAIN_ID] },
+      },
+    },
+    optionalNamespaces: {
+      eip155: {
+        chains: EVM_CHAIN_IDS.filter((id) => id !== BASE_CHAIN_ID).map((id) => "eip155:" + id),
+        methods: [...WC_METHODS],
+        events: [...WC_EVENTS],
+        rpcMap,
+      },
+    },
+  };
+}
 
 function appLogoUrl(): string {
   const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -81,7 +141,7 @@ async function getCoinbaseProvider(): Promise<InjectedProvider> {
     const sdk = createCoinbaseWalletSDK({
       appName: APP_NAME,
       appLogoUrl: appLogoUrl(),
-      appChainIds: [BASE_CHAIN_ID],
+      appChainIds: coinbaseAppChainIds(),
       preference: { options: "all" },
     });
     const raw = sdk.getProvider();
@@ -127,10 +187,7 @@ async function getMetaMaskClient(): Promise<MetaMaskClient> {
     const client = await createEVMClient({
       dapp: { name: APP_NAME, url: window.location.origin, iconUrl: appLogoUrl() },
       api: {
-        supportedNetworks: {
-          "0x2105": baseRpcUrl(),
-          "0x1": "https://ethereum-rpc.publicnode.com",
-        },
+        supportedNetworks: metamaskSupportedNetworks(),
       },
       analytics: { enabled: false },
     });
@@ -156,7 +213,7 @@ export async function connectMetaMask(restore = false): Promise<WalletAppSession
     return sessionFrom("metamask", "MetaMask", "metamask", provider, disconnect,
       { address, chainId: client.selectedChainId ? Number(BigInt(client.selectedChainId)) : await readChainId(provider) });
   }
-  const { accounts, chainId } = await client.connect({ chainIds: ["0x2105"] });
+  const { accounts, chainId } = await client.connect({ chainIds: metamaskConnectChainIds() as `0x${string}`[] });
   const address = accountList(accounts)[0];
   if (!address) throw new Error("MetaMask did not provide an account.");
   return sessionFrom("metamask", "MetaMask", "metamask", provider, disconnect,
@@ -266,20 +323,9 @@ function pairWalletConnect(
     raw.on("display_uri", onUri);
     // Base is a required namespace, not optional: a wallet that cannot do
     // Base is refused at pairing instead of connecting on the wrong chain.
-    raw.connect({
-      namespaces: {
-        eip155: {
-          chains: ["eip155:" + BASE_CHAIN_ID],
-          methods: [
-            "eth_sendTransaction", "eth_signTransaction", "eth_sign",
-            "personal_sign", "eth_signTypedData", "eth_signTypedData_v4",
-            "wallet_switchEthereumChain", "wallet_addEthereumChain",
-          ],
-          events: ["chainChanged", "accountsChanged"],
-          rpcMap: { ["eip155:" + BASE_CHAIN_ID]: baseRpcUrl() },
-        },
-      },
-    }).then(() => finish()).catch((error: unknown) => finish(error));
+    // Every other supported chain is optional (with rpcMap), so a wallet
+    // that supports them grants the full scope in the same session.
+    raw.connect(walletConnectNamespaces()).then(() => finish()).catch((error: unknown) => finish(error));
   });
 }
 

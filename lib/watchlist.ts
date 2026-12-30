@@ -142,6 +142,16 @@ export function toggleWatched(id: string): void {
   window.dispatchEvent(new CustomEvent(WATCHLIST_EVENT));
 }
 
+/**
+ * Whether anything is watched right now (persisted list or the
+ * session-only fallback). Lets the navbar gate the alerts chunk on
+ * watchlist presence without subscribing the whole header.
+ */
+export function watchlistHasItems(): boolean {
+  if (typeof window === "undefined") return false;
+  return readIds().length > 0;
+}
+
 export type WatchlistState = {
   /** Watched item ids, in the order they were added. */
   ids: string[];

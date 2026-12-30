@@ -55,7 +55,7 @@ footer {
     var(--glass-fill) padding-box,
     var(--glass-edge-gradient) border-box;
   border: 1px solid transparent;
-  border-radius: 1.25rem;
+  border-radius: 1rem;
   box-shadow: var(--glass-sheen), var(--glass-shadow);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
@@ -88,6 +88,16 @@ form[role="search"] button {
 .btn,
 .btn-secondary {
   min-height: 44px;
+}
+
+/* The compact spacing unit (3.5px) would shrink h-11/w-11 utilities to
+   38.5px; re-assert the 44px tap floor in px for the size utilities
+   components use as touch targets. Visual padding/type still shrink. */
+[class~="h-11"], [class~="min-h-11"], [class~="h-12"], [class~="min-h-12"], [class~="size-11"] {
+  min-height: 44px;
+}
+[class~="w-11"], [class~="min-w-11"], [class~="w-12"], [class~="min-w-12"], [class~="size-11"] {
+  min-width: 44px;
 }
 
 /* Secondary buttons keep the dark lens body so paper text stays legible over
@@ -153,31 +163,30 @@ form[role="search"] button::after {
 /* Phone: keep the whole view compact instead of scaling everything up. */
 @media (max-width: 640px) {
   .wrap {
-    padding-inline: 18px;
+    padding-inline: 16px;
   }
 
   /* Headings keep their designed sizes; section rhythm is set per-section. */
-  .section-pad { padding-block: 2.5rem; }
-  main { padding-top: 52px; }
+  .section-pad { padding-block: 2rem; }
+  main { padding-top: 48px; }
   /* iOS Safari auto-zooms focused inputs under 16px. */
   input, select, textarea { font-size: 16px !important; }
 
-  .wallet-total,
-  [class~="text-[72px]"],
-  [class~="text-[64px]"],
-  [class~="text-[56px]"] {
-    font-size: 34px !important;
+  /* Display sizes are sm: variants now (mobile bases are <=33px), so only
+     the wallet total needs a phone cap. */
+  .wallet-total {
+    font-size: 32px !important;
     line-height: 1 !important;
   }
 
   header .wrap {
-    height: 52px;
+    height: 48px;
   }
 
   .btn,
   .btn-secondary {
     min-height: 44px;
-    font-size: 13px;
+    font-size: 12.5px;
   }
 }
 

@@ -21,6 +21,8 @@ export type CollectionMetadata = {
   website: string | null;
   twitter: string | null;
   discord: string | null;
+  instagram: string | null;
+  telegram: string | null;
 };
 
 import { fetchPublicJson, isResolvableIpfs, metadataFetchCandidates, parsePublicHttpsUrl, safeImageUri } from "./market/uri.ts";
@@ -33,6 +35,8 @@ const EMPTY: CollectionMetadata = {
   website: null,
   twitter: null,
   discord: null,
+  instagram: null,
+  telegram: null,
 };
 
 export const MAX_COLLECTION_NAME_CHARS = 200;
@@ -70,6 +74,25 @@ function asTwitter(value: unknown): string | null {
   return asHttpsUrl(text, ["x.com", "www.x.com", "twitter.com", "www.twitter.com"]);
 }
 
+/** Instagram profile: https URL on an Instagram host, or a bare @handle. */
+function asInstagram(value: unknown): string | null {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return null;
+  const handle = text.replace(/^@/, "");
+  if (/^[A-Za-z0-9._]{1,30}$/.test(handle) && !handle.startsWith(".") && !handle.endsWith("."))
+    return "https://www.instagram.com/" + handle + "/";
+  return asHttpsUrl(text, ["instagram.com", "www.instagram.com"]);
+}
+
+/** Telegram channel/group: https URL on a Telegram host, or a bare @handle. */
+function asTelegram(value: unknown): string | null {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return null;
+  const handle = text.replace(/^@/, "");
+  if (/^[A-Za-z0-9_]{5,32}$/.test(handle)) return "https://t.me/" + handle;
+  return asHttpsUrl(text, ["t.me", "telegram.me", "www.telegram.me"]);
+}
+
 export function parseCollectionMetadata(raw: unknown): CollectionMetadata {
   if (!raw || typeof raw !== "object") return EMPTY;
   const data = raw as Record<string, unknown>;
@@ -81,6 +104,8 @@ export function parseCollectionMetadata(raw: unknown): CollectionMetadata {
     website: asHttpsUrl(data.website ?? data.external_link ?? data.external_url ?? data.externalUrl),
     twitter: asTwitter(data.twitter ?? data.x),
     discord: asHttpsUrl(data.discord, ["discord.com", "www.discord.com", "discord.gg"]),
+    instagram: asInstagram(data.instagram),
+    telegram: asTelegram(data.telegram),
   };
 }
 

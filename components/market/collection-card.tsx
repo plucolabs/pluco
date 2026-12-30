@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { ListChecks, Tag } from "lucide-react";
-import { CollectionSummary } from "@/lib/market/types";
+import { CollectionSummaryWithCover } from "@/lib/market/types";
+import { GatewayImg } from "@/components/ui/gateway-img";
 import { compact, formatEth } from "@/lib/market/format";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { PriceSpark } from "@/components/market/price-chart";
 
 /** One collection as a list row: cover, name and floor on the left; listed count on the right. No registry badge: the summary carries no registry-active flag, so none is claimed. */
-export function CollectionCard({ collection }: { collection: CollectionSummary }) {
+export function CollectionCard({ collection }: { collection: CollectionSummaryWithCover }) {
   const href = collection.address
     ? "/collections/" + collection.address + "/"
     : "/explore/?q=" + encodeURIComponent(collection.name);
@@ -19,7 +20,11 @@ export function CollectionCard({ collection }: { collection: CollectionSummary }
       className="market-card group flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 transition duration-200 hover:border-line-strong"
     >
       <div className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-lg border border-line bg-ink text-[15px] font-semibold uppercase text-paper">
-        {collection.name.slice(0, 1)}
+        {collection.coverImage ? (
+          <GatewayImg src={collection.coverImage} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+        ) : (
+          collection.name.slice(0, 1)
+        )}
       </div>
 
       <div className="min-w-0 flex-1">

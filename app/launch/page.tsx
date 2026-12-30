@@ -13,6 +13,7 @@ import { getBaseProvider, withTimeout } from "@/lib/rpc";
 import { formatEthExact } from "@/lib/market/format";
 import { classifyTxError } from "@/lib/tx-errors";
 import { launchFingerprint } from "@/components/creator/batch-c-core";
+import { COLLECTION_ARTIFACT } from "@/lib/contracts";
 import {
   CollectionProfileFields,
   EMPTY_PROFILE_FORM,
@@ -248,6 +249,8 @@ export default function LaunchPage() {
             website: text("website", 300) ?? cur.website,
             twitter: text("twitter", 120) ?? cur.twitter,
             discord: text("discord", 300) ?? cur.discord,
+            instagram: text("instagram", 120) ?? cur.instagram,
+            telegram: text("telegram", 120) ?? cur.telegram,
           }));
           formHydrated.current = true;
         });
@@ -267,7 +270,7 @@ export default function LaunchPage() {
 
   useEffect(() => {
     let live = true;
-    fetch((process.env.NEXT_PUBLIC_BASE_PATH || "") + "/contracts/VectolithOriginals.json")
+    fetch((process.env.NEXT_PUBLIC_BASE_PATH || "") + COLLECTION_ARTIFACT.path)
       .then((r) => {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json() as Promise<Artifact>;
@@ -299,10 +302,12 @@ export default function LaunchPage() {
         name, symbol, supply, price, perWallet, royalty, treasury, feeBps, category,
         description: profile.description, website: profile.website,
         twitter: profile.twitter, discord: profile.discord,
+        instagram: profile.instagram, telegram: profile.telegram,
       }));
     } catch { /* storage blocked */ }
   }, [name, symbol, supply, price, perWallet, royalty, treasury, feeBps, category,
-      profile.description, profile.website, profile.twitter, profile.discord]);
+      profile.description, profile.website, profile.twitter, profile.discord,
+      profile.instagram, profile.telegram]);
   const currentFingerprint = launchFingerprint({
     name, symbol, supply, price, perWallet, feeBps, treasury,
     royaltyReceiver: royaltyAddress, category,
@@ -897,7 +902,7 @@ export default function LaunchPage() {
                   placeholder="e.g. My Originals"
                   maxLength={100}
                   onChange={(e) => { setName(e.target.value); setMetadataUri(""); }}
-                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
+                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper min-h-11"
                 />
               </label>
               <label className="block">
@@ -907,7 +912,7 @@ export default function LaunchPage() {
                   placeholder="e.g. ORIG"
                   maxLength={12}
                   onChange={(e) => setSymbol(e.target.value)}
-                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
+                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper min-h-11"
                 />
               </label>
               <label className="block">
@@ -915,7 +920,7 @@ export default function LaunchPage() {
                 <select
                   value={category}
                   onChange={(e) => { setCategory(e.target.value); setMetadataUri(""); }}
-                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
+                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper min-h-11"
                 >
                   {CATEGORIES.map((row) => <option key={row} value={row}>{row}</option>)}
                 </select>
@@ -935,7 +940,7 @@ export default function LaunchPage() {
                   value={supply}
                   onChange={(e) => setSupply(e.target.value)}
                   inputMode="numeric"
-                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
+                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper min-h-11"
                 />
               </label>
               <label className="block">
@@ -944,7 +949,7 @@ export default function LaunchPage() {
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
                   inputMode="decimal"
-                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
+                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper min-h-11"
                 />
               </label>
               <label className="block">
@@ -953,7 +958,7 @@ export default function LaunchPage() {
                   value={perWallet}
                   onChange={(e) => setPerWallet(e.target.value)}
                   inputMode="numeric"
-                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
+                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper min-h-11"
                 />
               </label>
               <label className="block">
@@ -962,7 +967,7 @@ export default function LaunchPage() {
                   value={feeBps}
                   onChange={(e) => setFeeBps(e.target.value)}
                   inputMode="numeric"
-                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper"
+                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper min-h-11"
                 />
               </label>
               <label className="block sm:col-span-2">
@@ -972,7 +977,7 @@ export default function LaunchPage() {
                   onChange={(e) => setRoyalty(e.target.value)}
                   placeholder={account ? "Leave empty to use your wallet (" + short(account) + ")" : "Leave empty to use your connected wallet"}
                   spellCheck={false}
-                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper"
+                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper min-h-11"
                 />
               </label>
               <label className="block sm:col-span-2">
@@ -981,7 +986,7 @@ export default function LaunchPage() {
                   value={treasury}
                   onChange={(e) => setTreasury(e.target.value)}
                   spellCheck={false}
-                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper"
+                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper min-h-11"
                 />
                 {treasury.toLowerCase() !== TREASURY_DEFAULT.toLowerCase() ? (
                   <span role="alert" className="mt-2 flex items-start gap-1.5 text-[11px] leading-5 text-gold">
@@ -1095,7 +1100,7 @@ export default function LaunchPage() {
                 ) : null}
               </div>
               <div className="p-4 pt-0">
-                <div className="relative z-10 -mt-7 mb-2 grid size-14 place-items-center overflow-hidden rounded-xl border-4 border-surface bg-surface-2 text-[18px] font-semibold uppercase text-paper">
+                <div className="relative z-10 -mt-7 mb-2 grid size-14 place-items-center overflow-hidden rounded-xl border-4 border-surface bg-surface-2 text-[16px] font-semibold uppercase text-paper">
                   {logoPreview || profile.coverImage ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={logoPreview || profile.coverImage || ""} alt="" className="size-full object-cover" />

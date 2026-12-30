@@ -3,7 +3,7 @@
 /** On-chain listing explorer with purchase and seller management controls. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { BrowserProvider, Contract, Interface, parseEther } from "ethers";
+import { BrowserProvider, Contract, Interface } from "ethers";
 import { Ban, ExternalLink, LayoutGrid, Loader2, Pencil, ScrollText, SearchX, ShoppingBag, Sparkles, Store, Tag, TriangleAlert } from "lucide-react";
 import { categoryIcon, EmptyState } from "@/components/ui/market-icons";
 import { ChainListing, readListings, shortAddress } from "@/lib/onchain";
@@ -12,12 +12,19 @@ import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
 import { safeMetadataHref } from "@/lib/market/uri";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace } from "@/lib/tx-errors";
+import {
+  ERC20_ABI,
+  decodeListingTuple,
+  formatPaymentAmount,
+  isEthPayment,
+  marketplaceAbi,
+  parsePaymentAmount,
+} from "@/lib/contracts";
 
 const marketInterface = new Interface([
   "function buy(uint256 listingId)",
   "function cancel(uint256 listingId)",
   "function updatePrice(uint256 listingId,uint256 price)",
-  "function listings(uint256 listingId) view returns (address seller, address collection, uint256 tokenId, uint256 price, bool active)",
 ]);
 
 const filters = ["All", "Digital art", "Photography", "Music", "Generative"];
@@ -48,9 +55,9 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
     let repriceWei: bigint | null = null;
     if (method === "updatePrice") {
       try {
-        repriceWei = parseEther((price ?? "").trim());
+        repriceWei = parsePaymentAmount((price ?? "").trim(), row.paymentToken);
       } catch {
-        setNotice("Enter a valid ETH price (up to 18 decimal places). Nothing was sent.");
+        setNotice("Enter a valid " + (row.paymentSymbol ?? "token") + " price. Nothing was sent.");
         return;
       }
       if (repriceWei <= 0n) { setNotice("The new price must be greater than zero. Nothing was sent."); return; }
@@ -86,20 +93,24 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
       };
       await assertNow();
       // Re-read this listing on its own marketplace before sending.
-      const marketRead = new Contract(row.marketplace, marketInterface, getBaseProvider());
-      const fresh = await marketRead.listings(row.listingId);
-      if (!Boolean(fresh[4])) throw new Error("This listing is no longer active on Base. Refresh to see current listings.");
-      if (String(fresh[1]).toLowerCase() !== row.collection.toLowerCase() || BigInt(fresh[2]) !== BigInt(row.tokenId)) {
+      const marketRead = new Contract(row.marketplace, [...marketplaceAbi(row.marketplaceKind)], getBaseProvider());
+      const fresh = decodeListingTuple(await marketRead.listings(row.listingId));
+      if (!fresh || !fresh.active) throw new Error("This listing is no longer active on Base. Refresh to see current listings.");
+      if (fresh.collection.toLowerCase() !== row.collection.toLowerCase() || fresh.tokenId !== BigInt(row.tokenId)) {
         throw new Error("This listing no longer matches the item shown. Aborted — nothing was sent.");
       }
-      if (method === "buy" && BigInt(fresh[3]) !== BigInt(row.priceWei)) {
+      if (fresh.paymentToken.toLowerCase() !== row.paymentToken.toLowerCase()) {
+        await refresh();
+        throw new Error("The listing payment token changed since this page loaded. Aborted — review the refreshed listing.");
+      }
+      if (method === "buy" && fresh.price !== BigInt(row.priceAmount)) {
         await refresh();
         throw new Error("The listing price changed since this page loaded. Purchase aborted — review the refreshed price.");
       }
-      if (method === "buy" && String(fresh[0]).toLowerCase() === account.toLowerCase()) {
+      if (method === "buy" && fresh.seller.toLowerCase() === account.toLowerCase()) {
         throw new Error("You listed this item, so you cannot buy it from yourself.");
       }
-      if (method !== "buy" && String(fresh[0]).toLowerCase() !== account.toLowerCase()) {
+      if (method !== "buy" && fresh.seller.toLowerCase() !== account.toLowerCase()) {
         throw new Error("Only the listing seller can change or cancel this listing.");
       }
       if (method === "buy") {
@@ -109,15 +120,38 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
         if (!active) throw new Error("Collection is delisted in the registry. Purchase aborted. V1 does not enforce this on-chain.");
       }
       const iface = marketInterface;
-      if (method === "buy") {
+      if (method === "buy" && isEthPayment(row.paymentToken)) {
         const balanceWei = await getBaseProvider().getBalance(account);
-        if (balanceWei < BigInt(row.priceWei)) {
+        if (balanceWei < BigInt(row.priceAmount)) {
           throw new Error("Insufficient balance for the listing price plus Base gas. Fund your wallet first — nothing was sent.");
+        }
+      }
+      if (method === "buy" && !isEthPayment(row.paymentToken)) {
+        const token = new Contract(row.paymentToken, [...ERC20_ABI], signer);
+        const [tokenBalance, allowance] = await Promise.all([
+          token.balanceOf(account).then((v: bigint) => BigInt(v)),
+          token.allowance(account, row.marketplace).then((v: bigint) => BigInt(v)),
+        ]);
+        if (tokenBalance < BigInt(row.priceAmount)) {
+          throw new Error("Insufficient " + formatPaymentAmount(tokenBalance, row.paymentToken) + " balance for this listing. Nothing was sent.");
+        }
+        if (allowance < BigInt(row.priceAmount)) {
+          setNotice("Approving exactly " + formatPaymentAmount(BigInt(row.priceAmount), row.paymentToken) + " for the marketplace; that approval persists until spent or revoked.");
+          await token.approve.staticCall(row.marketplace, BigInt(row.priceAmount));
+          await assertNow();
+          const approval = await token.approve(row.marketplace, BigInt(row.priceAmount));
+          sentHash = approval.hash; setTransactionHash(approval.hash);
+          const approvalReceipt = await waitForReceipt(approval, "Token approval");
+          if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("Token approval did not confirm.");
+          const after = decodeListingTuple(await marketRead.listings(row.listingId));
+          if (!after || !after.active || after.price !== BigInt(row.priceAmount)) {
+            throw new Error("The listing changed after approval. The token approval remains until spent or revoked — purchase aborted.");
+          }
         }
       }
       const args = method === "updatePrice" ? [row.listingId, repriceWei as bigint] : [row.listingId];
       const data = iface.encodeFunctionData(method, args as never[]);
-      const value = method === "buy" ? "0x" + BigInt(row.priceWei).toString(16) : "0x0";
+      const value = method === "buy" && isEthPayment(row.paymentToken) ? "0x" + BigInt(row.priceAmount).toString(16) : "0x0";
       const tx = { from: account, to: row.marketplace, data, value };
       await provider.request({ method: "eth_call", params: [tx, "latest"] });
       await assertNow(); // chain + account immediately before signing
@@ -140,9 +174,9 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
   }
 
   if (state.loading) return <div className="mt-10 flex items-center gap-3 border border-line bg-surface px-5 py-4 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading listings from Base…</div>;
-  if (!state.configured) return <div className="mt-14 border border-line bg-surface p-10"><EmptyState icon={TriangleAlert} className="items-start text-left [&>span]:mx-0"><p className="eyebrow mt-4">Not deployed</p><h2 className="mt-3 text-[22px]">The marketplace has no address yet.</h2><p className="mt-2 max-w-[440px] text-[13px] leading-6 text-mute">Once deployed and configured, active listings render here directly from chain.</p><div className="mt-6"><Link href="/protocol" className="btn btn-secondary"><ScrollText size={14} aria-hidden="true" />Protocol status</Link></div></EmptyState></div>;
+  if (!state.configured) return <div className="mt-14 border border-line bg-surface p-10"><EmptyState icon={TriangleAlert} className="items-start text-left [&>span]:mx-0"><p className="eyebrow mt-4">Not deployed</p><h2 className="mt-3 text-[19px]">The marketplace has no address yet.</h2><p className="mt-2 max-w-[440px] text-[13px] leading-6 text-mute">Once deployed and configured, active listings render here directly from chain.</p><div className="mt-6"><Link href="/protocol" className="btn btn-secondary"><ScrollText size={14} aria-hidden="true" />Protocol status</Link></div></EmptyState></div>;
   if (state.error) return <div role="alert" className="mt-10 flex items-center gap-2.5 border border-line bg-surface px-5 py-4 text-[13px] text-gold"><TriangleAlert size={16} aria-hidden="true" className="shrink-0" />{state.error}</div>;
-  if (!state.rows.length) return <div className="mt-14 border border-line bg-surface p-10"><EmptyState icon={Store} className="items-start text-left [&>span]:mx-0"><p className="eyebrow mt-4">Live</p><h2 className="mt-3 text-[22px]">No listings in this scan.</h2><p className="mt-2 max-w-[440px] text-[13px] leading-6 text-mute">No active listings were found in the newest {max} scanned per marketplace; more may exist beyond the scan. Listings appear here when they are active on Base.</p><div className="mt-6 flex flex-wrap gap-3"><Link href="/mint" className="btn"><Sparkles size={14} aria-hidden="true" />Mint a piece</Link><Link href="/collections" className="btn btn-secondary"><LayoutGrid size={14} aria-hidden="true" />Browse collections</Link></div></EmptyState></div>;
+  if (!state.rows.length) return <div className="mt-14 border border-line bg-surface p-10"><EmptyState icon={Store} className="items-start text-left [&>span]:mx-0"><p className="eyebrow mt-4">Live</p><h2 className="mt-3 text-[19px]">No listings in this scan.</h2><p className="mt-2 max-w-[440px] text-[13px] leading-6 text-mute">No active listings were found in the newest {max} scanned per marketplace; more may exist beyond the scan. Listings appear here when they are active on Base.</p><div className="mt-6 flex flex-wrap gap-3"><Link href="/mint" className="btn"><Sparkles size={14} aria-hidden="true" />Mint a piece</Link><Link href="/collections" className="btn btn-secondary"><LayoutGrid size={14} aria-hidden="true" />Browse collections</Link></div></EmptyState></div>;
 
   return <>
     <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Filter listings by collection category">
@@ -159,13 +193,13 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
     {visibleRows.length === 0 ? <EmptyState icon={SearchX} className="mt-8 border border-line px-5 py-8"><p className="mt-3 text-sm text-mute">No listings in this category.</p></EmptyState> : <ul className="mt-8 divide-y divide-line border border-line">
       {visibleRows.map((row) => <li key={row.marketplace.toLowerCase() + ":" + row.listingId} className="flex flex-wrap items-center gap-4 px-5 py-4">
         <div className="min-w-[180px] flex-1"><Link href={"/items/" + encodeURIComponent(row.collection.toLowerCase() + ":" + row.tokenId) + "/"} className="inline-flex min-h-11 items-center break-words text-[13px] font-medium text-paper hover:underline">{row.collectionName} · #{row.tokenId}</Link><p className="mt-1 font-mono text-[11px] text-faint">seller {shortAddress(row.seller)} · {row.category || "Uncategorized"}</p></div>
-        <p className="num inline-flex items-center gap-1.5 text-[13px] text-paper"><Tag size={14} aria-hidden="true" className="text-faint" />{row.priceEth} ETH <span className="text-[11px] font-normal text-faint">+ gas</span></p>
+        <p className="num inline-flex items-center gap-1.5 text-[13px] text-paper"><Tag size={14} aria-hidden="true" className="text-faint" />{formatPaymentAmount(BigInt(row.priceAmount), row.paymentToken)} <span className="text-[11px] font-normal text-faint">+ gas</span></p>
         <div className="flex flex-wrap items-center gap-3">
           {account?.toLowerCase() === row.seller.toLowerCase()
             ? <span className="text-[12px] text-faint">Your listing</span>
             : <button type="button" disabled={busyId !== null || unknownOutcome !== null} onClick={() => void send("buy", row)} className="btn text-[12px] disabled:opacity-50">{busyId === row.marketplace.toLowerCase() + ":" + row.listingId ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : <><ShoppingBag size={14} aria-hidden="true" />Buy</>}</button>}
           {account?.toLowerCase() === row.seller.toLowerCase() ? <div className="flex flex-wrap gap-2">
-            <input aria-label="New listing price in ETH" placeholder="New price (ETH)" value={priceInputs[row.marketplace.toLowerCase() + ":" + row.listingId] ?? ""} onChange={(e) => setPriceInputs((v) => ({ ...v, [row.marketplace.toLowerCase() + ":" + row.listingId]: e.target.value }))} className="focus-ring h-11 w-36 rounded-lg border border-line bg-surface px-3 py-1 text-[13px] text-paper" />
+            <input aria-label={"New listing price in " + (row.paymentSymbol ?? "token")} placeholder={"New price (" + (row.paymentSymbol ?? "token") + ")"} value={priceInputs[row.marketplace.toLowerCase() + ":" + row.listingId] ?? ""} onChange={(e) => setPriceInputs((v) => ({ ...v, [row.marketplace.toLowerCase() + ":" + row.listingId]: e.target.value }))} className="focus-ring h-11 w-36 rounded-lg border border-line bg-surface px-3 py-1 text-[13px] text-paper" />
             <button type="button" disabled={busyId !== null || unknownOutcome !== null || !priceInputs[row.marketplace.toLowerCase() + ":" + row.listingId]} onClick={() => void send("updatePrice", row, priceInputs[row.marketplace.toLowerCase() + ":" + row.listingId])} className="btn-secondary text-xs"><Pencil size={14} aria-hidden="true" />Reprice</button>
             <button type="button" disabled={busyId !== null || unknownOutcome !== null} onClick={() => void send("cancel", row)} className="btn-secondary text-xs"><Ban size={14} aria-hidden="true" />Cancel listing</button>
           </div> : null}

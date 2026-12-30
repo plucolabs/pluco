@@ -1,0 +1,284 @@
+/**
+ * Wallet activity: a local pending/recent transaction store plus the
+ * two honest status sources for it.
+ *
+ * - Local store (per account, capped): every EVM send/swap/approval
+ *   revoke/NFT send and BTC send this browser submits is recorded at
+ *   submission time as `pending`, then settled to confirmed/failed when
+ *   its receipt is known. Cross-chain LI.FI swaps stay `pending` with
+ *   their route (from/to chain) until LI.FI /status reports settlement.
+ *   This is this browser's record only — it is labelled as such and
+ *   never presented as a complete onchain history.
+ * - LI.FI /status polling for cross-chain settlement: bounded (the
+ *   caller polls a limited number of times), states mapped honestly
+ *   (DONE / FAILED / PENDING / NOT_FOUND / INVALID stay distinct; an
+ *   unknown status is never shown as settled).
+ * - Bitcoin history from mempool.space address transactions (the same
+ *   public source as the balance), parsed defensively and capped.
+ */
+
+import { BITCOIN_CHAIN_ID, BITCOIN_EXPLORER } from "../chains.ts";
+
+export type WalletActivityKind = "send" | "swap" | "bitcoin-send" | "approval" | "approval-revoke" | "nft-send";
+export type WalletActivityStatus = "pending" | "confirmed" | "failed" | "unknown";
+
+export type WalletActivity = {
+  id: string;
+  kind: WalletActivityKind;
+  status: WalletActivityStatus;
+  /** Human label, e.g. "Send 0.1 ETH on Base". */
+  label: string;
+  chainId: number;
+  /** Destination chain for cross-chain swaps, when different. */
+  toChainId?: number;
+  txHash: string;
+  /** Epoch ms when submitted from this browser. */
+  at: number;
+  /** LI.FI bridge/tool name for /status polling, when known. */
+  bridge?: string;
+  /** Last settlement note from LI.FI /status, when polled. */
+  settlement?: string;
+};
+
+export const MAX_ACTIVITY = 100;
+const KEY_PREFIX = "pluco.wallet-activity.v1.";
+
+function storageKey(account: string): string | null {
+  const normalized = account.trim().toLowerCase();
+  return /^0x[a-f0-9]{40}$/.test(normalized) ? KEY_PREFIX + normalized : null;
+}
+
+const KINDS = new Set(["send", "swap", "bitcoin-send", "approval", "approval-revoke", "nft-send"]);
+const STATUSES = new Set(["pending", "confirmed", "failed", "unknown"]);
+
+export function parseWalletActivity(json: unknown): WalletActivity[] {
+  if (!Array.isArray(json)) return [];
+  const out: WalletActivity[] = [];
+  for (const raw of json) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, unknown>;
+    if (typeof row.id !== "string" || !row.id) continue;
+    if (typeof row.kind !== "string" || !KINDS.has(row.kind)) continue;
+    if (typeof row.status !== "string" || !STATUSES.has(row.status)) continue;
+    if (typeof row.label !== "string" || !row.label) continue;
+    if (typeof row.chainId !== "number" || !Number.isFinite(row.chainId)) continue;
+    if (typeof row.txHash !== "string" || !row.txHash) continue;
+    if (typeof row.at !== "number" || !Number.isFinite(row.at) || row.at <= 0) continue;
+    out.push({
+      id: row.id,
+      kind: row.kind as WalletActivityKind,
+      status: row.status as WalletActivityStatus,
+      label: row.label.slice(0, 160),
+      chainId: row.chainId,
+      toChainId: typeof row.toChainId === "number" && Number.isFinite(row.toChainId) ? row.toChainId : undefined,
+      txHash: row.txHash,
+      at: row.at,
+      bridge: typeof row.bridge === "string" && row.bridge ? row.bridge.slice(0, 64) : undefined,
+      settlement: typeof row.settlement === "string" && row.settlement ? row.settlement.slice(0, 200) : undefined,
+    });
+    if (out.length >= MAX_ACTIVITY) break;
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+export function loadWalletActivity(account: string): WalletActivity[] {
+  const key = storageKey(account);
+  if (!key) return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? parseWalletActivity(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveWalletActivity(account: string, rows: WalletActivity[]): WalletActivity[] {
+  const parsed = parseWalletActivity(rows);
+  const key = storageKey(account);
+  if (key) {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(parsed));
+    } catch {
+      // Storage unavailable: activity simply does not persist.
+    }
+  }
+  return parsed;
+}
+
+let activityCounter = 0;
+
+/** Record a just-submitted transaction as pending. Returns the stored row. */
+export function recordWalletActivity(
+  account: string,
+  entry: Omit<WalletActivity, "id" | "at" | "status"> & { status?: WalletActivityStatus },
+): WalletActivity | null {
+  if (!storageKey(account)) return null;
+  activityCounter += 1;
+  const row: WalletActivity = {
+    ...entry,
+    id: Date.now().toString(36) + "-" + activityCounter.toString(36) + "-" + entry.txHash.slice(0, 10),
+    at: Date.now(),
+    status: entry.status ?? "pending",
+  };
+  const rows = loadWalletActivity(account).filter(
+    (existing) => existing.txHash.toLowerCase() !== row.txHash.toLowerCase() || existing.chainId !== row.chainId,
+  );
+  saveWalletActivity(account, [row, ...rows]);
+  return row;
+}
+
+/** Settle/update one recorded transaction by hash + chain. */
+export function updateWalletActivity(
+  account: string,
+  chainId: number,
+  txHash: string,
+  patch: Partial<Pick<WalletActivity, "status" | "settlement" | "bridge">>,
+): WalletActivity[] {
+  const rows = loadWalletActivity(account).map((row) =>
+    row.chainId === chainId && row.txHash.toLowerCase() === txHash.toLowerCase()
+      ? { ...row, ...patch }
+      : row,
+  );
+  return saveWalletActivity(account, rows);
+}
+
+/** Cross-chain swaps still awaiting LI.FI settlement. */
+export function pendingCrossChain(rows: WalletActivity[]): WalletActivity[] {
+  return rows.filter(
+    (row) => row.kind === "swap" && row.status === "pending" &&
+      typeof row.toChainId === "number" && row.toChainId !== row.chainId,
+  );
+}
+
+// --- LI.FI /status ----------------------------------------------------------
+
+export type LifiSettlement = {
+  /** LI.FI's own status string, uppercased (DONE, FAILED, PENDING, …). */
+  status: string;
+  substatus: string | null;
+  /** True only when LI.FI reports DONE. */
+  settled: boolean;
+  /** True only when LI.FI reports FAILED. */
+  failed: boolean;
+  receivingTxHash: string | null;
+};
+
+export function parseLifiStatus(json: unknown): LifiSettlement {
+  const record = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
+  const status = typeof record.status === "string" ? record.status.toUpperCase() : "UNKNOWN";
+  const substatus = typeof record.substatus === "string" ? record.substatus : null;
+  const receiving = record.receiving && typeof record.receiving === "object"
+    ? (record.receiving as Record<string, unknown>)
+    : null;
+  const receivingTxHash = typeof receiving?.txHash === "string" && receiving.txHash
+    ? receiving.txHash
+    : null;
+  return {
+    status,
+    substatus,
+    settled: status === "DONE",
+    failed: status === "FAILED",
+    receivingTxHash,
+  };
+}
+
+/**
+ * One bounded LI.FI /status read for a cross-chain swap. The caller
+ * owns the polling loop and its cap; this never retries on its own.
+ */
+export async function fetchLifiStatus(entry: WalletActivity): Promise<LifiSettlement> {
+  const params = new URLSearchParams({
+    txHash: entry.txHash,
+    fromChain: String(entry.chainId),
+  });
+  if (entry.toChainId) params.set("toChain", String(entry.toChainId));
+  if (entry.bridge) params.set("bridge", entry.bridge);
+  const response = await fetch("https://li.quest/v1/status?" + params.toString(), {
+    headers: { accept: "application/json" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error("LI.FI status responded " + response.status + ".");
+  return parseLifiStatus(await response.json());
+}
+
+// --- Bitcoin history (mempool.space) ---------------------------------------
+
+export type BitcoinHistoryTx = {
+  txid: string;
+  confirmed: boolean;
+  blockTime: number | null;
+  /** Net sats for this address (received minus sent), when computable. */
+  netSats: bigint | null;
+  feeSats: bigint | null;
+};
+
+function satsOrNull(value: unknown): bigint | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && Number.isInteger(value)
+    ? BigInt(value)
+    : null;
+}
+
+/** Parse mempool.space /api/address/<address>/txs for one address. */
+export function parseBitcoinHistory(json: unknown, address: string, cap = 25): BitcoinHistoryTx[] {
+  if (!Array.isArray(json)) return [];
+  const out: BitcoinHistoryTx[] = [];
+  for (const raw of json) {
+    if (!raw || typeof raw !== "object") continue;
+    const tx = raw as Record<string, unknown>;
+    if (typeof tx.txid !== "string" || !/^[0-9a-fA-F]{64}$/.test(tx.txid)) continue;
+    const status = tx.status && typeof tx.status === "object"
+      ? (tx.status as Record<string, unknown>)
+      : {};
+    let received = 0n;
+    let sent = 0n;
+    let computable = true;
+    const vout = Array.isArray(tx.vout) ? tx.vout : [];
+    for (const output of vout) {
+      if (!output || typeof output !== "object") continue;
+      const row = output as Record<string, unknown>;
+      if (row.scriptpubkey_address === address) {
+        const value = satsOrNull(row.value);
+        if (value === null) computable = false;
+        else received += value;
+      }
+    }
+    const vin = Array.isArray(tx.vin) ? tx.vin : [];
+    for (const input of vin) {
+      if (!input || typeof input !== "object") continue;
+      const prevout = (input as Record<string, unknown>).prevout;
+      if (!prevout || typeof prevout !== "object") continue;
+      const row = prevout as Record<string, unknown>;
+      if (row.scriptpubkey_address === address) {
+        const value = satsOrNull(row.value);
+        if (value === null) computable = false;
+        else sent += value;
+      }
+    }
+    out.push({
+      txid: tx.txid,
+      confirmed: status.confirmed === true,
+      blockTime: typeof status.block_time === "number" && Number.isFinite(status.block_time)
+        ? status.block_time
+        : null,
+      netSats: computable ? received - sent : null,
+      feeSats: satsOrNull(tx.fee),
+    });
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+export async function fetchBitcoinHistory(address: string, cap = 25): Promise<BitcoinHistoryTx[]> {
+  if (!/^(bc1[a-zA-HJ-NP-Z0-9]{11,71}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(address)) {
+    throw new Error("That is not a valid Bitcoin address.");
+  }
+  const response = await fetch(
+    BITCOIN_EXPLORER + "/api/address/" + encodeURIComponent(address) + "/txs",
+    { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(10_000) },
+  );
+  if (!response.ok) throw new Error("Bitcoin history service responded " + response.status + ".");
+  return parseBitcoinHistory(await response.json(), address, cap);
+}
+
+export { BITCOIN_CHAIN_ID };

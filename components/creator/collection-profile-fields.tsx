@@ -21,6 +21,8 @@ export type CollectionProfileForm = {
   website: string;
   twitter: string;
   discord: string;
+  instagram: string;
+  telegram: string;
   logoFile: File | null;
   bannerFile: File | null;
   /** Existing published images, kept when no replacement file is chosen. */
@@ -33,6 +35,8 @@ export const EMPTY_PROFILE_FORM: CollectionProfileForm = {
   website: "",
   twitter: "",
   discord: "",
+  instagram: "",
+  telegram: "",
   logoFile: null,
   bannerFile: null,
   coverImage: null,
@@ -45,6 +49,8 @@ export function profileFormHasContent(form: CollectionProfileForm): boolean {
       form.website.trim() ||
       form.twitter.trim() ||
       form.discord.trim() ||
+      form.instagram.trim() ||
+      form.telegram.trim() ||
       form.logoFile ||
       form.bannerFile ||
       form.coverImage ||
@@ -71,6 +77,8 @@ export async function publishCollectionProfile(
     website: form.website,
     twitter: form.twitter,
     discord: form.discord,
+    instagram: form.instagram,
+    telegram: form.telegram,
     logoFile: form.logoFile,
     bannerFile: form.bannerFile,
     coverImage: form.coverImage,
@@ -249,7 +257,7 @@ export function CollectionProfileFields({
           className={inputClass + " resize-y"}
         />
       </label>
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <label className="block">
           <span className="text-xs text-body">Website</span>
           <input
@@ -276,6 +284,24 @@ export function CollectionProfileFields({
             onChange={(event) => set({ discord: event.target.value })}
             placeholder="https://discord.gg/…"
             inputMode="url"
+            className={inputClass}
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs text-body">Instagram</span>
+          <input
+            value={value.instagram}
+            onChange={(event) => set({ instagram: event.target.value })}
+            placeholder="@handle"
+            className={inputClass}
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs text-body">Telegram</span>
+          <input
+            value={value.telegram}
+            onChange={(event) => set({ telegram: event.target.value })}
+            placeholder="@handle"
             className={inputClass}
           />
         </label>

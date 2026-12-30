@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { pageMetadata } from "@/lib/seo";
 import { BaseTokenMarket } from "@/components/market/base-token-market";
+import { EVM_CHAINS } from "@/lib/chains";
+import { supportedEvmChainsLabel } from "@/lib/market/structure-core";
 
 export const metadata: Metadata = pageMetadata({
   title: "Token market",
   description:
-    "Trade native ETH, wrapped and staked ETH, stablecoins and major Base tokens with live routing quotes, official token icons and swaps signed in your wallet.",
+    "Swap tokens across the EVM chains PLUCO supports, and buy or sell Bitcoin, with live routing quotes, official token icons and swaps signed in your wallet.",
   path: "/trade/",
 });
 
@@ -14,10 +16,10 @@ export default function TradePage() {
     <main>
       <section className="border-b border-line">
         <div className="wrap flex flex-col items-center py-14 text-center sm:py-16">
-          <p className="eyebrow">Base token market</p>
-          <h1 className="mt-4 max-w-[760px] text-balance text-[38px] leading-[1.04] sm:text-[54px]">Trade Base tokens.</h1>
-          <p className="mt-4 max-w-[560px] text-[13px] leading-7 text-mute">Swap native ETH, wrapped and staked ETH, stablecoins and major Base tokens. Live quotes, exact-amount approvals, and every swap signed in your wallet. PLUCO adds 0% swap fee; LI.FI routing charges about 0.25%, plus the pool fee, price impact and Base gas — check the quote before you sign.</p>
-          <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-[10px] text-mute"><span className="live-indicator h-1.5 w-1.5 rounded-full bg-paper" /> Base mainnet · Chain 8453</div>
+          <p className="eyebrow">Multi-chain token market</p>
+          <h1 className="mt-4 max-w-[760px] text-balance text-[33px] leading-[1.04] sm:text-[47px]">Trade tokens across chains.</h1>
+          <p className="mt-4 max-w-[560px] text-[13px] leading-7 text-mute">Swap native tokens, stablecoins and major tokens on {supportedEvmChainsLabel(EVM_CHAINS.length)} — same chain or across chains — and buy or sell Bitcoin with the account wallet. Live quotes, exact-amount approvals, and every swap signed in your wallet. PLUCO adds 0% swap fee; LI.FI routing charges about 0.25%, plus the pool fee, price impact and the pay chain&apos;s gas — check the quote before you sign. NFT collecting and selling settle on Base.</p>
+          <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-[10px] text-mute"><span className="live-indicator h-1.5 w-1.5 rounded-full bg-paper" /> {EVM_CHAINS.length} EVM chains + Bitcoin · NFTs on Base</div>
         </div>
       </section>
       <section className="wrap py-10 sm:py-14">

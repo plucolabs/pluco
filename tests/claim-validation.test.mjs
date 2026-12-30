@@ -19,9 +19,19 @@ const VALID = {
 
 test("evidence URIs resolve to a fetchable URL only for allowed schemes", () => {
   assert.equal(resolveEvidenceUri("https://example.org/a.json"), "https://example.org/a.json");
-  assert.equal(resolveEvidenceUri("ipfs://QmHash/claim.json"), "https://gateway.lighthouse.storage/ipfs/QmHash/claim.json");
-  assert.equal(resolveEvidenceUri("ipfs://ipfs/QmHash"), "https://gateway.lighthouse.storage/ipfs/QmHash");
-  assert.equal(resolveEvidenceUri("ar://abc123"), "https://arweave.net/abc123");
+  const cid = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
+  assert.equal(resolveEvidenceUri("ipfs://" + cid + "/claim.json"), "https://gateway.lighthouse.storage/ipfs/" + cid + "/claim.json");
+  assert.equal(resolveEvidenceUri("ipfs://ipfs/" + cid), "https://gateway.lighthouse.storage/ipfs/" + cid);
+  const arId = "a".repeat(43);
+  assert.equal(resolveEvidenceUri("ar://" + arId), "https://arweave.net/" + arId);
+  // Placeholder / malformed shapes and non-public https are rejected.
+  assert.equal(resolveEvidenceUri("ipfs://QmHash/claim.json"), "");
+  assert.equal(resolveEvidenceUri("ipfs://pluco/claim.json"), "");
+  assert.equal(resolveEvidenceUri("ar://abc123"), "");
+  assert.equal(resolveEvidenceUri("ar://" + "a".repeat(42)), "");
+  assert.equal(resolveEvidenceUri("https://127.0.0.1/a.json"), "");
+  assert.equal(resolveEvidenceUri("https://user:pass@example.org/a.json"), "");
+  assert.equal(resolveEvidenceUri("https://localhost/a.json"), "");
   assert.equal(resolveEvidenceUri("http://example.org/a.json"), "");
   assert.equal(resolveEvidenceUri("javascript:alert(1)"), "");
   assert.equal(resolveEvidenceUri("data:text/html,hi"), "");
@@ -53,8 +63,8 @@ test("claim draft validation rejects bad fields and accepts a valid draft", () =
   assert.match(validateClaimDraft({ ...VALID, collection: "0x0000000000000000000000000000000000000000" }), /collection contract/);
   assert.match(validateClaimDraft({ ...VALID, statement: "   " }), /Describe/);
   assert.match(validateClaimDraft({ ...VALID, statement: "a".repeat(2001) }), /2000/);
-  assert.match(validateClaimDraft({ ...VALID, evidenceURI: "http://example.org/a" }), /HTTPS, IPFS or Arweave/);
-  assert.match(validateClaimDraft({ ...VALID, evidenceURI: "ipfs://" }), /HTTPS, IPFS or Arweave/);
+  assert.match(validateClaimDraft({ ...VALID, evidenceURI: "http://example.org/a" }), /HTTPS, IPFS \(real content ID\) or Arweave/);
+  assert.match(validateClaimDraft({ ...VALID, evidenceURI: "ipfs://" }), /HTTPS, IPFS \(real content ID\) or Arweave/);
   assert.match(validateClaimDraft({ ...VALID, contentHash: "0x1234" }), /32-byte hex/);
   assert.match(validateClaimDraft({ ...VALID, tokenId: "-1" }), /Token ID/);
   assert.match(validateClaimDraft({ ...VALID, tokenId: "1.5" }), /Token ID/);

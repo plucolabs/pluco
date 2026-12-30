@@ -14,10 +14,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { BrowserProvider, Contract, formatEther } from "ethers";
-import { ArrowDownToLine, ArrowUpRight, Check, Circle, Copy, Eye, EyeOff, Images, Loader2, Pause, Play, Plus, RefreshCw, Save, Settings2 } from "lucide-react";
+import { ArrowDownToLine, ArrowUpRight, Check, Circle, Copy, Eye, EyeOff, Images, Loader2, Pause, Play, Plus, RefreshCw, Save, Settings2, X } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isAddress, loadChainConfig } from "@/lib/chain-config";
+import { BASE_USDC_ADDRESS, formatPaymentAmount } from "@/lib/contracts";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
 import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 import { shortAddress, readAllRegistry } from "@/lib/onchain";
@@ -37,6 +38,7 @@ import {
 } from "@/components/creator/collection-profile-fields";
 import { cn } from "@/lib/cn";
 import { collectionPageUrl } from "@/lib/artwork";
+import { checklistSummary, type ChecklistStep } from "@/lib/market/structure-core";
 
 type StudioCollection = {
   address: string;
@@ -100,7 +102,7 @@ const COLLECTION_WRITE = [
   "function contractURI() view returns (string)",
   "function setContractURI(string uri)",
 ];
-const MARKET_READ = ["function credits(address account) view returns(uint256)", "function withdraw()"];
+const MARKET_READ = ["function credits(address account) view returns(uint256)", "function tokenCredits(address paymentToken, address account) view returns(uint256)", "function withdraw()", "function withdraw(address paymentToken)"];
 
 function persistStudioLock(hash: string, label: string) {
   storeUnknownLock({ hash, action: label, scope: "studio", createdAt: Date.now() });
@@ -117,10 +119,12 @@ export function CreatorStudio() {
   const activityStats = useActivityStats();
   const [collections, setCollections] = useState<StudioCollection[]>([]);
   // Marketplace credits per contract; null = read failed (unknown, never shown as 0).
-  const [credits, setCredits] = useState<{ current: bigint | null; legacy: bigint | null; legacyAddress: string | null }>({
+  const [credits, setCredits] = useState<{ current: bigint | null; legacy: bigint | null; legacyAddress: string | null; usdc: bigint | null; usdcAddress: string | null }>({
     current: null,
     legacy: null,
     legacyAddress: null,
+    usdc: null,
+    usdcAddress: null,
   });
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -154,7 +158,7 @@ export function CreatorStudio() {
       // Account switch: never show the previous wallet's collections/proceeds.
       lastAccount.current = account;
       setCollections([]);
-      setCredits({ current: null, legacy: null, legacyAddress: null });
+      setCredits({ current: null, legacy: null, legacyAddress: null, usdc: null, usdcAddress: null });
       setEditing(null);
       setConfirmDelist(null);
       setNotice("");
@@ -162,7 +166,7 @@ export function CreatorStudio() {
     }
     if (!account) {
       setCollections([]);
-      setCredits({ current: null, legacy: null, legacyAddress: null });
+      setCredits({ current: null, legacy: null, legacyAddress: null, usdc: null, usdcAddress: null });
       setLoadError("");
       setLoading(false);
       return;
@@ -259,15 +263,19 @@ export function CreatorStudio() {
       const legacyAddress = config.legacyMarketplace && config.legacyMarketplace.toLowerCase() !== config.marketplace.toLowerCase()
         ? config.legacyMarketplace
         : null;
-      const [currentCredit, legacyCredit] = await Promise.all([
+      const [currentCredit, legacyCredit, usdcCredit] = await Promise.all([
         market.credits(account).then((value: bigint) => BigInt(value)).catch(() => null),
         legacyAddress
           ? new Contract(legacyAddress, MARKET_READ, read).credits(account).then((value: bigint) => BigInt(value)).catch(() => null)
           : Promise.resolve(null),
+        // USDC pull credits exist only once the unified marketplace is configured.
+        config.unifiedMarketplace
+          ? new Contract(config.unifiedMarketplace, MARKET_READ, read).tokenCredits(BASE_USDC_ADDRESS, account).then((value: bigint) => BigInt(value)).catch(() => null)
+          : Promise.resolve(null),
       ]);
       if (generation !== refreshGeneration.current) return;
       setCollections(rows);
-      setCredits({ current: currentCredit, legacy: legacyCredit, legacyAddress });
+      setCredits({ current: currentCredit, legacy: legacyCredit, legacyAddress, usdc: usdcCredit, usdcAddress: config.unifiedMarketplace ?? null });
     } catch (error) {
       if (generation !== refreshGeneration.current) return;
       // Distinct error state: a failed read is not "no collections".
@@ -314,7 +322,7 @@ export function CreatorStudio() {
     // Unknowns stay unknown: a total is null when any input is unread,
     // never a partial sum presented as the whole.
     let items: number | null = 0;
-    let listed: number | null = catalog ? 0 : null;
+    let listed: number | null = catalog && !(catalog.listingsError && !catalog.items.length) ? 0 : null;
     let sales = 0;
     let volume = 0;
     for (const row of collections) {
@@ -397,6 +405,8 @@ export function CreatorStudio() {
       website: row.meta?.website ?? "",
       twitter: row.meta?.twitter ? row.meta.twitter.replace(/^https:\/\/(www\.)?(x|twitter)\.com\//i, "") : "",
       discord: row.meta?.discord ?? "",
+      instagram: row.meta?.instagram ? row.meta.instagram.replace(/^https:\/\/(www\.)?instagram\.com\//i, "").replace(/\/$/, "") : "",
+      telegram: row.meta?.telegram ? row.meta.telegram.replace(/^https:\/\/t\.me\//i, "") : "",
       logoFile: null,
       bannerFile: null,
       coverImage: row.meta?.coverImage ?? null,
@@ -707,14 +717,15 @@ export function CreatorStudio() {
       </header>
 
       {notice ? (
-        <p role="status" className="fixed inset-x-3 bottom-3 z-[95] max-h-[40dvh] overflow-y-auto break-all rounded-2xl border border-line-strong bg-ink/95 p-4 text-sm shadow-2xl backdrop-blur-xl sm:left-auto sm:right-6 sm:max-w-[440px]">
+        <div role="status" className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-[95] max-h-[40dvh] overflow-y-auto break-all rounded-2xl border border-line-strong bg-ink/95 p-4 pr-14 text-sm shadow-2xl backdrop-blur-xl sm:left-auto sm:right-6 sm:max-w-[440px]">
+          <button type="button" onClick={() => setNotice("")} aria-label="Dismiss notice" className="touch-target focus-ring absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full text-mute transition hover:text-paper"><X size={15} aria-hidden="true" /></button>
           {notice}
           {txHash ? (
             <a className="link-underline ml-2 inline-flex items-center gap-1" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">
               View transaction <ArrowUpRight size={13} aria-hidden="true" />
             </a>
           ) : null}
-        </p>
+        </div>
       ) : null}
       {unknownLock ? (
         <p role="alert" className="border border-line bg-ink/40 p-4 text-[12px] leading-5 text-gold">
@@ -740,35 +751,43 @@ export function CreatorStudio() {
       {(() => {
         const selected = collections.find((row) => row.address === selectedAddress) ?? collections[0];
         const selectedSummary = selected ? catalog?.collections.find((e) => e.key === selected.address.toLowerCase()) : null;
-        const steps = [
+        // Personal milestone vs per-collection milestones are different
+        // scopes: finishing one collection must not read as finishing
+        // every collection, and an unreadable step is unknown, not
+        // not-done.
+        const steps: (ChecklistStep & { href: string; cta: string })[] = [
           {
-            label: "Launch or register a collection",
+            scope: "personal",
+            label: "Launch or register a collection (you)",
             done: collections.length > 0,
             href: "/launch",
             cta: "Launch",
           },
           {
+            scope: "collection",
             label: selected ? "Mint a piece in " + selected.name : "Mint your first piece",
-            done: (selected?.minted ?? 0) > 0,
+            done: selected ? (selected.minted === null ? null : selected.minted > 0) : false,
             href: selected ? "/mint?collection=" + selected.address : "/mint",
             cta: "Create item",
           },
           {
+            scope: "collection",
             label: selected ? "Add 1:1 artwork to " + selected.name : "Add 1:1 collection artwork",
-            done: Boolean(selected?.meta?.coverImage),
+            done: selected ? Boolean(selected.meta?.coverImage) : false,
             href: selected ? "#collection-" + selected.address : "/launch",
             cta: "Open Settings below",
           },
           {
+            scope: "collection",
             label: selected ? "List a piece from " + selected.name : "List a piece for sale",
-            done: (selectedSummary?.listedCount ?? 0) > 0,
+            done: !selected ? false : selectedSummary ? selectedSummary.listedCount > 0 : catalog?.listingsError ? null : false,
             href: "/sell",
             cta: "Sell",
           },
         ];
-        const doneCount = steps.filter((step) => step.done).length;
+        const summary = checklistSummary(steps);
         if (loading && collections.length === 0) return <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7" role="status"><p className="text-[13px] text-faint">Reading your creator checklist from Base…</p></section>;
-        if (doneCount === steps.length) return null;
+        if (summary.allDone && collections.length <= 1) return null;
         return (
           <section className="rounded-2xl border border-line bg-surface p-5 sm:p-7" aria-label="Creator checklist">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -776,7 +795,11 @@ export function CreatorStudio() {
                 <p className="eyebrow">Getting to your first sale</p>
                 <h2 className="mt-2 text-xl">Creator checklist</h2>
               </div>
-              <p className="num text-[12px] text-faint">{doneCount} of {steps.length} done — read from Base, not guessed</p>
+              <p className="num text-[12px] text-faint">
+                You: {summary.personalDone} of {summary.personalTotal} done
+                {selected ? <> · {selected.name}: {summary.collectionDone} of {summary.collectionTotal} done</> : null}
+                {" "}— read from Base, not guessed{collections.length > 1 ? "; other collections have their own milestones below" : ""}
+              </p>
             </div>
             <ol className="mt-4 grid gap-2 sm:grid-cols-2">
               {steps.map((step) => (
@@ -787,9 +810,9 @@ export function CreatorStudio() {
                     ) : (
                       <Circle size={15} aria-hidden="true" className="shrink-0 text-faint" />
                     )}
-                    <span className={step.done ? "text-mute line-through" : ""}>{step.label}</span>
+                    <span className={step.done ? "text-mute line-through" : ""}>{step.label}{step.done === null ? <span className="text-faint"> — couldn&apos;t be read</span> : null}</span>
                   </span>
-                  {!step.done ? (
+                  {step.done === false ? (
                     <Link href={step.href} className="inline-flex min-h-11 shrink-0 items-center text-[12px] font-semibold text-paper hover:underline">
                       {step.cta}
                     </Link>
@@ -845,7 +868,7 @@ export function CreatorStudio() {
         ].map((stat) => (
           <div key={stat.label} className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
             <p className="text-[11px] text-faint">{stat.label}</p>
-            <p className="num mt-1.5 text-[22px] font-semibold tracking-tight">{stat.value}</p>
+            <p className="num mt-1.5 text-[19px] font-semibold tracking-tight">{stat.value}</p>
             {stat.hint ? <p className="num mt-0.5 text-[11px] text-faint">{stat.hint}</p> : null}
           </div>
         ))}
@@ -863,16 +886,19 @@ export function CreatorStudio() {
         <p className="mt-1 text-xs leading-5 text-mute">{PROCEEDS_CREDIT_NOTE}</p>
         <div className="mt-4 divide-y divide-line border-y border-line">
           {[
-            { key: "current", label: "Current marketplace credits", balance: credits.current, address: null as string | null },
+            { key: "current", label: "Current marketplace credits (ETH)", balance: credits.current, address: null as string | null, paymentToken: null as string | null },
             ...(credits.legacyAddress
-              ? [{ key: "legacy", label: "Legacy marketplace credits", balance: credits.legacy, address: credits.legacyAddress }]
+              ? [{ key: "legacy", label: "Legacy marketplace credits (ETH)", balance: credits.legacy, address: credits.legacyAddress, paymentToken: null as string | null }]
+              : []),
+            ...(credits.usdcAddress
+              ? [{ key: "usdc", label: "Unified marketplace credits (USDC)", balance: credits.usdc, address: credits.usdcAddress, paymentToken: BASE_USDC_ADDRESS as string | null }]
               : []),
           ].map((row) => (
             <div key={row.key} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div>
                 <p className="text-[12px] text-mute">{row.label}</p>
                 <p className="num mt-0.5 text-[16px] font-semibold text-paper">
-                  {row.balance === null ? "— unknown" : <span title={formatEther(row.balance) + " ETH"}>{formatEth(Number(formatEther(row.balance)))} ETH</span>}
+                  {row.balance === null ? "— unknown" : row.paymentToken ? formatPaymentAmount(row.balance, row.paymentToken) : <span title={formatEther(row.balance) + " ETH"}>{formatEth(Number(formatEther(row.balance)))} ETH</span>}
                 </p>
               </div>
               <button
@@ -886,13 +912,19 @@ export function CreatorStudio() {
                       const target = row.address ?? config.marketplace;
                       const market = await signerContract(target, MARKET_READ);
                       // Fresh balance at send time, not the loaded row.
-                      const amount = BigInt(await market.credits(account));
+                      const amount = BigInt(row.paymentToken
+                        ? await market.tokenCredits(row.paymentToken, account)
+                        : await market.credits(account));
                       if (amount <= BigInt(0)) throw new Error("There are no " + row.label.toLowerCase() + " to withdraw.");
                       withdrawAmount.current = amount;
-                      await market.withdraw.staticCall();
-                      return market.withdraw();
+                      const withdrawFn = row.paymentToken
+                        ? market.getFunction("withdraw(address)")
+                        : market.getFunction("withdraw()");
+                      if (row.paymentToken) await withdrawFn.staticCall(row.paymentToken);
+                      else await withdrawFn.staticCall();
+                      return row.paymentToken ? withdrawFn(row.paymentToken) : withdrawFn();
                     },
-                    () => row.label + " withdrawn to your connected wallet: exactly " + formatEthExact(withdrawAmount.current) + " ETH."
+                    () => row.label + " withdrawn to your connected wallet: exactly " + (row.paymentToken && withdrawAmount.current !== null ? formatPaymentAmount(withdrawAmount.current, row.paymentToken) : formatEthExact(withdrawAmount.current) + " ETH") + "."
                   )
                 }
                 className="btn disabled:opacity-40"
@@ -903,7 +935,7 @@ export function CreatorStudio() {
             </div>
           ))}
           <div className="flex items-center justify-between gap-3 py-3">
-            <p className="text-[12px] font-medium text-paper">Total marketplace credits</p>
+            <p className="text-[12px] font-medium text-paper">Total marketplace credits (ETH)</p>
             <p className="num text-[16px] font-semibold text-paper">
               {marketplaceCreditTotal === null ? "— unknown" : <span title={formatEther(marketplaceCreditTotal) + " ETH"}>{formatEth(Number(formatEther(marketplaceCreditTotal)))} ETH</span>}
             </p>
@@ -1024,7 +1056,7 @@ export function CreatorStudio() {
                   <div className="p-5 sm:p-6">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div className="flex min-w-0 items-start gap-4">
-                        <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl border border-line bg-surface-2 text-[18px] font-semibold uppercase text-paper">
+                        <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl border border-line bg-surface-2 text-[16px] font-semibold uppercase text-paper">
                           {cover ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />

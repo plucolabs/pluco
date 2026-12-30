@@ -4,7 +4,7 @@ import {
   ARTWORK_BUCKET,
   buildArtworkMetadata,
   buildCollectionProfile,
-  validateArtworkFile,
+  validateArtworkFileContents,
   type CollectionProfileInput,
 } from "./artwork";
 import { verifyPublicTokenMetadata } from "./metadata-validation";
@@ -18,7 +18,7 @@ export async function uploadArtworkAndMetadata(
   traits: { trait_type: string; value: string }[] = [],
   externalUrl?: string,
 ): Promise<string> {
-  const validation = validateArtworkFile(file);
+  const validation = await validateArtworkFileContents(file);
   if (validation) throw new Error(validation);
   if (!userId || userId.includes("/")) throw new Error("Your PLUCO account session is invalid.");
 
@@ -50,7 +50,14 @@ export async function uploadArtworkAndMetadata(
   try {
     metadata = buildArtworkMetadata(name, description, imageUrl, traits, externalUrl);
   } catch (error) {
-    await storage.remove([imagePath]);
+    const removal = await storage.remove([imagePath]);
+    if (removal.error) {
+      const reason = error instanceof Error ? error.message : "The artwork metadata could not be built.";
+      throw new Error(
+        reason + " The uploaded image also could not be removed (" + removal.error.message +
+        "), so it may remain in storage at " + imagePath + "."
+      );
+    }
     throw error;
   }
 
@@ -64,16 +71,28 @@ export async function uploadArtworkAndMetadata(
     },
   );
   if (metadataResult.error) {
-    await storage.remove([imagePath]);
-    throw new Error("The artwork uploaded, but its metadata could not be saved: " + metadataResult.error.message);
+    const removal = await storage.remove([imagePath]);
+    throw new Error(
+      "The artwork uploaded, but its metadata could not be saved: " + metadataResult.error.message +
+      (removal.error
+        ? " The uploaded image also could not be removed (" + removal.error.message +
+          "), so it may remain in storage at " + imagePath + "."
+        : "")
+    );
   }
 
   const metadataUrl = storage.getPublicUrl(metadataPath).data.publicUrl;
   try {
     await verifyPublicTokenMetadata(metadataUrl);
   } catch (error) {
-    await storage.remove([imagePath, metadataPath]);
+    const removal = await storage.remove([imagePath, metadataPath]);
     const reason = error instanceof Error ? error.message : "Public metadata could not be verified.";
+    if (removal.error) {
+      throw new Error(
+        "Its public metadata check failed (" + reason + ") and the uploaded files could not be removed (" +
+        removal.error.message + "), so they may remain in storage at " + imagePath + " and " + metadataPath + "."
+      );
+    }
     throw new Error("The upload was removed because its public metadata check failed: " + reason);
   }
 
@@ -86,7 +105,7 @@ async function uploadProfileImage(
   file: File,
   kind: "logo" | "banner"
 ): Promise<{ url: string; path: string }> {
-  const validation = validateArtworkFile(file);
+  const validation = await validateArtworkFileContents(file);
   if (validation) throw new Error(validation);
   const extension = artworkExtension(file.type);
   if (!extension) throw new Error("Unsupported image format.");
@@ -123,8 +142,8 @@ export async function uploadCollectionProfile(
   // Validate the text fields before uploading anything, so a bad link does
   // not leave orphaned images in storage.
   buildCollectionProfile({ ...input, coverImage: input.coverImage ?? null, bannerImage: input.bannerImage ?? null });
-  if (input.logoFile) { const problem = validateArtworkFile(input.logoFile); if (problem) throw new Error(problem); }
-  if (input.bannerFile) { const problem = validateArtworkFile(input.bannerFile); if (problem) throw new Error(problem); }
+  if (input.logoFile) { const problem = await validateArtworkFileContents(input.logoFile); if (problem) throw new Error(problem); }
+  if (input.bannerFile) { const problem = await validateArtworkFileContents(input.bannerFile); if (problem) throw new Error(problem); }
   const uploaded: string[] = [];
   try {
     const logo = input.logoFile ? await uploadProfileImage(supabase, userId, input.logoFile, "logo") : null;
@@ -149,7 +168,15 @@ export async function uploadCollectionProfile(
     return storage.getPublicUrl(path).data.publicUrl;
   } catch (error) {
     if (uploaded.length) {
-      await supabase.storage.from(ARTWORK_BUCKET).remove(uploaded).catch(() => undefined);
+      const removal = await supabase.storage.from(ARTWORK_BUCKET).remove(uploaded)
+        .catch((cause: unknown) => ({ error: { message: cause instanceof Error ? cause.message : String(cause) } }));
+      if (removal.error) {
+        const reason = error instanceof Error ? error.message : "The collection profile could not be saved.";
+        throw new Error(
+          reason + " The uploaded profile image(s) also could not be removed (" + removal.error.message +
+          "), so they may remain in storage at " + uploaded.join(", ") + "."
+        );
+      }
     }
     throw error;
   }

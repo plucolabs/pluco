@@ -12,6 +12,7 @@ import {
 } from "@/lib/market/collection-stats";
 import { formatEth } from "@/lib/market/format";
 import { useLifetimeIndex } from "@/lib/market/indexer";
+import { lifetimeLabelling } from "@/lib/market/structure-core";
 
 type EarningsState =
   | { status: "loading" }
@@ -45,6 +46,17 @@ export function ProtocolEarningsSection() {
   // so far, and the coverage line below says exactly that.
   const freshness = lifetimeFreshness(lifetime.cache, latestBlock);
   const showLifetime = lifetime.complete && (freshness.behindBlocks === null || freshness.behindBlocks === 0);
+  // Heading, stat labels and the zero-event case all derive from one
+  // labelling decision, so they cannot contradict each other: a complete
+  // scan with no sales is a measured 0, a partial scan with no sales yet
+  // is unknown ("—"), and "through last update" is never bare "lifetime".
+  const labelling = lifetimeLabelling({
+    complete: lifetime.complete,
+    completeThroughScannedTo: freshness.completeThroughScannedTo,
+    current: freshness.behindBlocks === null || freshness.behindBlocks === 0,
+  });
+  const lifetimeValue = (value: string) =>
+    lifetime.cache.events.length || labelling.zeroIsMeasured ? value : "—";
   const droppedNote = freshness.droppedEvents > 0 || freshness.decodeFailures > 0
     ? ` ${freshness.droppedEvents} event${freshness.droppedEvents === 1 ? "" : "s"} dropped at the storage cap and ${freshness.decodeFailures} log${freshness.decodeFailures === 1 ? "" : "s"} failed to decode, so totals are found-so-far, not complete.`
     : "";
@@ -99,13 +111,13 @@ export function ProtocolEarningsSection() {
   return (
     <div>
       <p className="eyebrow">Protocol earnings</p>
-      <h2 className="mt-4 max-w-[560px] text-[24px] leading-[1.12] sm:text-[30px]">
+      <h2 className="mt-4 max-w-[560px] text-[21px] leading-[1.12] sm:text-[26px]">
         Fees earned, read from the sale events.
       </h2>
       <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {items.map((item) => (
           <div key={item.label} className="lift card px-6 py-6 text-left sm:text-center">
-            <p className="num text-[28px] font-semibold leading-none tracking-[-0.04em] sm:text-[34px]">
+            <p className="num text-[24px] font-semibold leading-none tracking-[-0.04em] sm:text-[30px]">
               {item.value}
             </p>
             <p className="mt-3 flex items-center gap-1.5 text-[11px] uppercase leading-5 tracking-[.18em] text-mute sm:justify-center">
@@ -128,16 +140,16 @@ export function ProtocolEarningsSection() {
       </p>
 
       <div className="mt-10 border-t border-line pt-8">
-        <p className="eyebrow">{showLifetime ? "Lifetime totals" : freshness.completeThroughScannedTo ? "Lifetime totals" : "Lifetime totals (building)"}</p>
+        <p className="eyebrow">{labelling.heading}</p>
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { value: lifetime.cache.events.length ? lifetime.stats.sales.toLocaleString("en-US") : "—", label: showLifetime ? "Lifetime sales" : "Sales found so far", icon: ShoppingBag },
-            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.volumeEth) + " ETH" : "—", label: showLifetime ? "Lifetime volume" : "Volume found so far", icon: TrendingUp },
-            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.feesEth) + " ETH" : "—", label: showLifetime ? "Marketplace fees credited" : "Marketplace fees credited (found so far)", icon: Percent },
-            { value: lifetime.cache.events.length ? formatEth(lifetime.stats.royaltiesEth) + " ETH" : "—", label: showLifetime ? "Royalties credited to creators" : "Royalties credited to creators (found so far)", icon: Coins },
+            { value: lifetimeValue(lifetime.stats.sales.toLocaleString("en-US")), label: (showLifetime ? "Lifetime sales" : "Sales") + labelling.statSuffix, icon: ShoppingBag },
+            { value: lifetimeValue(formatEth(lifetime.stats.volumeEth) + " ETH"), label: (showLifetime ? "Lifetime volume" : "Volume") + labelling.statSuffix, icon: TrendingUp },
+            { value: lifetimeValue(formatEth(lifetime.stats.feesEth) + " ETH"), label: "Marketplace fees credited" + labelling.statSuffix, icon: Percent },
+            { value: lifetimeValue(formatEth(lifetime.stats.royaltiesEth) + " ETH"), label: "Royalties credited to creators" + labelling.statSuffix, icon: Coins },
           ].map((item) => (
             <div key={item.label} className="lift card px-6 py-6 text-left sm:text-center">
-              <p className="num text-[28px] font-semibold leading-none tracking-[-0.04em] sm:text-[34px]">{item.value}</p>
+              <p className="num text-[24px] font-semibold leading-none tracking-[-0.04em] sm:text-[30px]">{item.value}</p>
               <p className="mt-3 flex items-center gap-1.5 text-[11px] uppercase leading-5 tracking-[.18em] text-mute sm:justify-center">
                 <item.icon size={14} aria-hidden="true" className="shrink-0" />
                 {item.label}

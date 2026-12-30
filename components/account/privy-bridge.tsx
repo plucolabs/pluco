@@ -33,6 +33,10 @@ import {
   useLinkAccount,
   useLogin,
   usePrivy,
+  useUnlinkEmail,
+  useUnlinkOAuth,
+  useUnlinkPasskey,
+  useUnlinkWallet,
   useWallets,
   type PrivyProviderProps,
 } from "@privy-io/react-auth";
@@ -52,6 +56,14 @@ import {
   shouldCreateBitcoinWallet,
   shouldCreateEmbeddedWallet,
 } from "@/lib/wallet/account-wallet";
+import {
+  linkErrorMessage,
+  summarizeLinkedAccounts,
+  type LinkedAccountSummary,
+} from "@/lib/wallet/linked-accounts";
+
+export type { LinkedAccountSummary };
+export type LinkAccountKind = "email" | "google" | "passkey" | "wallet";
 
 export type PrivyLoginMethod = "email" | "google" | "passkey";
 
@@ -63,6 +75,14 @@ export type PrivyControls = {
   /** Post-login passkey enrolment (Privy linkPasskey); existing sign-ins only. */
   linkPasskey?: () => void;
   hasPasskey?: boolean;
+  /** Linked sign-in methods/wallets on the Privy account (settings UI). */
+  linkedAccounts: LinkedAccountSummary[];
+  /** Link another sign-in method (Privy useLinkAccount). */
+  linkAccount: (kind: LinkAccountKind) => void;
+  /** Unlink one linked account by its summary row (Privy unlink hooks). */
+  unlinkAccount: (row: LinkedAccountSummary) => Promise<void>;
+  /** Last link/unlink failure, plain-language; null when none. */
+  linkError: string | null;
   /**
    * Open Privy's secure export window (recovery phrase / private key) for
    * the account's embedded EVM wallet. The phrase/key stays inside Privy's
@@ -145,7 +165,18 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProps, "appId" | "children">) {
   const { ready, authenticated, logout, createWallet, user } = usePrivy();
-  const { linkPasskey } = useLinkAccount();
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const link = useLinkAccount({
+    onSuccess: () => setLinkError(null),
+    onError: (error) => setLinkError(linkErrorMessage(error, "Linking that account")),
+  });
+  const { linkPasskey, linkEmail, linkGoogle, linkWallet } = link;
+  const { unlink: unlinkEmail } = useUnlinkEmail();
+  const { unlink: unlinkOAuth } = useUnlinkOAuth();
+  const { unlink: unlinkPasskey } = useUnlinkPasskey();
+  const { unlink: unlinkWallet } = useUnlinkWallet();
+  const linkedAccounts = summarizeLinkedAccounts(user?.linkedAccounts);
+  const linkedAccountsKey = JSON.stringify(linkedAccounts);
   const { exportWallet } = useExportWallet();
   const { createWallet: createExtendedWallet } = useCreateExtendedWallet();
   const { exportWallet: exportExtendedWallet } = useExportExtendedWallet();
@@ -305,8 +336,42 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         login({ loginMethods: [method] });
       },
       logout,
-      linkPasskey: () => linkPasskey(),
+      linkPasskey: () => { setLinkError(null); linkPasskey(); },
       hasPasskey,
+      linkedAccounts: JSON.parse(linkedAccountsKey) as LinkedAccountSummary[],
+      linkError,
+      linkAccount: (kind: LinkAccountKind) => {
+        if (!authenticated) {
+          setLinkError("Sign in with your account wallet first, then link another sign-in method.");
+          return;
+        }
+        setLinkError(null);
+        try {
+          if (kind === "email") linkEmail();
+          else if (kind === "google") linkGoogle();
+          else if (kind === "passkey") linkPasskey();
+          else linkWallet();
+        } catch (error) {
+          setLinkError(linkErrorMessage(error, "Linking that account"));
+        }
+      },
+      unlinkAccount: async (row: LinkedAccountSummary) => {
+        if (!authenticated) throw new Error("Sign in with your account wallet first.");
+        if (!row.canUnlink) {
+          throw new Error(row.unlinkBlockedReason || "That account cannot be unlinked.");
+        }
+        setLinkError(null);
+        try {
+          if (row.kind === "email") await unlinkEmail({ address: row.id });
+          else if (row.kind === "google") await unlinkOAuth({ provider: "google", subject: row.id });
+          else if (row.kind === "passkey") await unlinkPasskey({ credentialId: row.id });
+          else await unlinkWallet({ address: row.id });
+        } catch (error) {
+          const message = linkErrorMessage(error, "Unlinking that account");
+          setLinkError(message);
+          throw new Error(message);
+        }
+      },
       exportWallet: async (address?: string) => {
         if (!authenticated || !embedded) {
           throw new Error("Your email wallet is not ready to export yet.");
@@ -337,7 +402,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         await exportExtendedWallet({ address: address || bitcoinAddress });
       },
     });
-  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, linkPasskey, hasPasskey, exportWallet, exportExtendedWallet, signRawHash]);
+  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash]);
 
   useEffect(() => () => onControls(null), [onControls]);
 
@@ -386,7 +451,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
 
   if (!ready || !authenticated || hasPasskey || passkeyDismissed) return null;
   return (
-    <div role="status" className="fixed bottom-3 left-3 z-[96] max-w-[340px] border border-line-strong bg-ink/95 p-4 text-[12px] leading-5 text-body shadow-2xl backdrop-blur-xl">
+    <div role="status" className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 z-[96] max-w-[min(340px,calc(100vw-24px))] border border-line-strong bg-ink/95 p-4 text-[12px] leading-5 text-body shadow-2xl backdrop-blur-xl">
       <p className="font-medium text-paper">Add a passkey to this account?</p>
       <p className="mt-1 text-faint">
         Optional: next time you can sign in with a passkey instead of an
@@ -419,7 +484,7 @@ export default function PrivyBridge({ appId, onControls, onSession, onLoginError
       accentColor: "#ffffff",
       logo: window.location.origin + basePath + "/brand/pluco-wordmark-white.png",
       landingHeader: "Log in or sign up",
-      loginMessage: "Your EVM Wallet is created automatically — one wallet for every supported EVM chain and Bitcoin, synced across devices.",
+      loginMessage: "Your EVM Wallet is created automatically — one wallet for the EVM chains PLUCO supports and Bitcoin, synced across devices.",
     },
     embeddedWallets: {
       // Creates the wallet on first sign-in for accounts that have none;

@@ -4,9 +4,11 @@
  * The policy in next.config.ts is Report-Only while wallet sign-in flows
  * are checked against it; reports land here so violations are visible in
  * Worker logs before any enforcement. Only the violated directive and
- * disposition are logged — never the document/blocked URIs, which can
- * carry paths and query strings. Always 204: a report endpoint must not
- * become an oracle or an error surface, whatever it is sent.
+ * disposition are logged (sampled, so a report flood cannot flood the
+ * logs) — never the document/blocked URIs, which can carry paths and
+ * query strings. Bodies are capped by declared length and while
+ * streaming. Always 204: a report endpoint must not become an oracle
+ * or an error surface, whatever it is sent.
  */
 
 const MAX_BODY_BYTES = 16_384;
@@ -43,12 +45,88 @@ function summarize(payload: unknown): { directive: string; disposition: string }
   return null;
 }
 
+// Log sampling: a flood of identical reports (or a hostile poster) must
+// not flood Worker logs. Per directive+disposition, log the first few
+// in each minute, then 1 in 100, noting how many were suppressed.
+const LOG_WINDOW_MS = 60_000;
+const LOG_FIRST_PER_WINDOW = 5;
+const LOG_SAMPLE_EVERY = 100;
+const logWindows = new Map<string, { windowStart: number; seen: number; suppressed: number }>();
+
+function shouldLog(key: string, now: number): { log: boolean; suppressed: number } {
+  let entry = logWindows.get(key);
+  if (!entry || now - entry.windowStart >= LOG_WINDOW_MS) {
+    entry = { windowStart: now, seen: 0, suppressed: 0 };
+    logWindows.set(key, entry);
+    // Bound the map: directives are a small closed set, but a poster
+    // cannot grow it without limit either.
+    if (logWindows.size > 64) {
+      for (const [other, value] of logWindows) {
+        if (now - value.windowStart >= LOG_WINDOW_MS) logWindows.delete(other);
+      }
+    }
+  }
+  entry.seen += 1;
+  if (entry.seen <= LOG_FIRST_PER_WINDOW || entry.seen % LOG_SAMPLE_EVERY === 0) {
+    const suppressed = entry.suppressed;
+    entry.suppressed = 0;
+    return { log: true, suppressed };
+  }
+  entry.suppressed += 1;
+  return { log: false, suppressed: 0 };
+}
+
+/**
+ * Read the report body with a hard cap: a declared Content-Length over
+ * the cap is rejected without reading, and the stream is cancelled as
+ * soon as the cap is crossed (declared length is never trusted alone).
+ * Returns null for an oversized body.
+ */
+async function readBodyCapped(request: Request): Promise<string | null> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return null;
+  if (!request.body) {
+    const text = await request.text();
+    return text.length > MAX_BODY_BYTES ? null : text;
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 export async function POST(request: Request): Promise<Response> {
   try {
-    const text = await request.text();
-    if (text.length <= MAX_BODY_BYTES) {
+    const text = await readBodyCapped(request);
+    if (text !== null) {
       const summary = summarize(JSON.parse(text) as unknown);
-      if (summary) console.warn("[csp-report]", summary.directive, summary.disposition);
+      if (summary) {
+        const { log, suppressed } = shouldLog(summary.directive + " " + summary.disposition, Date.now());
+        if (log) {
+          console.warn(
+            "[csp-report]",
+            summary.directive,
+            summary.disposition,
+            ...(suppressed > 0 ? ["(+" + suppressed + " similar suppressed)"] : []),
+          );
+        }
+      }
     }
   } catch {
     // Unparseable/oversized report: drop it silently, still 204.

@@ -30,7 +30,7 @@ export default function BrandPage() {
       <PageHero
         eyebrow="Brand"
         title="Identity, restrained."
-        body="The PLUCO wordmark, alien glyph circuitry, palette and type system — black and white only, dark by design."
+        body="The PLUCO wordmark, alien glyph circuitry, palette and type system — black and white, dark by design. The one exception is semantic status colour (success, warning and danger in market and wallet states), kept only where colour itself carries the meaning."
       />
       <section className="px-5 sm:px-6 pb-24">
         <div className="mx-auto grid max-w-7xl gap-5 lg:grid-cols-[1.2fr_.8fr]">
@@ -67,7 +67,7 @@ export default function BrandPage() {
             <p className="text-xs uppercase tracking-[.2em] text-paper">Asset</p>
             <p className="mt-8 text-xl font-semibold">Official wordmark</p>
             <p className="mt-3 text-sm leading-6 text-body">
-              White on transparent for dark surfaces, black on transparent for light ones — download the PNG below. The alien glyph circuitry identity layer runs behind it: straight traces, spread with blended opacity, black and white only.
+              White on transparent for dark surfaces, black on transparent for light ones — download the PNG below. The alien glyph circuitry identity layer runs behind it: straight traces, spread with blended opacity, black and white. Semantic status colours are the sole exception, used only for success, warning and danger states.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <a href={asset("/brand/pluco-wordmark-white.png")} download className="focus-ring inline-block rounded-full border border-paper/20 bg-paper/[.06] px-6 py-3 text-sm font-semibold hover:border-paper/40">

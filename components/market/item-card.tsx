@@ -11,6 +11,7 @@ import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { WatchButton } from "@/components/market/watch-button";
 import { formatUsd, useEthUsd } from "@/lib/eth-price";
 import { GatewayImg } from "@/components/ui/gateway-img";
+import { formatPaymentAmount } from "@/lib/contracts";
 
 const ACCENTS = [
   "from-neutral-400/40 via-neutral-200 to-ink",
@@ -31,6 +32,7 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
   const [failedFor, setFailedFor] = useState<string | null>(null);
   const imageFailed = failedFor === item.id + ":" + (item.image ?? "");
   const usdLabel = formatUsd(item.priceEth, rate);
+  const listed = item.listingId !== null && Boolean(item.priceAmount ?? item.priceWei);
 
   return (
     <article
@@ -82,7 +84,7 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
             </span>
           ) : null}
 
-          {item.priceEth === null ? (
+          {!listed && item.priceEth === null ? (
             <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[10px] font-medium text-white/80 backdrop-blur"><TagX size={14} aria-hidden="true" />Not listed</span>
           ) : null}
         </div>
@@ -93,18 +95,20 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
 
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-line px-0 pt-2">
             <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[.12em] text-faint">
-              {item.priceEth === null ? <Info size={12} aria-hidden="true" /> : <Tag size={12} aria-hidden="true" />}
-              {item.priceEth === null ? "Status" : "Price"}
+              {!listed && item.priceEth === null ? <Info size={12} aria-hidden="true" /> : <Tag size={12} aria-hidden="true" />}
+              {!listed && item.priceEth === null ? "Status" : "Price"}
             </span>
             <span className="flex flex-col items-end">
               <span className="flex items-center gap-1.5 text-[13px] font-semibold text-paper">
-                {item.priceEth === null ? (
-                  <span className="text-[12px] font-medium text-mute">—</span>
-                ) : (
+                {item.priceEth !== null ? (
                   <>
                     <EthIcon size={11} className="text-accent-2" />
                     <span className="num">{formatEth(item.priceEth)} ETH</span>
                   </>
+                ) : listed && item.priceAmount ? (
+                  <span className="num">{formatPaymentAmount(BigInt(item.priceAmount), item.paymentToken)}</span>
+                ) : (
+                  <span className="text-[12px] font-medium text-mute">—</span>
                 )}
               </span>
               <span className="num mt-0.5 min-h-[14px] text-[11px] font-normal text-mute" title={usdLabel ? "Approximate USD value at the current ETH price (CoinGecko)" : undefined}>

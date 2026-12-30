@@ -4,7 +4,7 @@
  * Wallet panel: unlock the wallet stored on this device, see balances, receive, send and swap.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ZeroAddress, formatEther, formatUnits, getAddress, parseUnits } from "ethers";
 import {
   ArrowDownToLine,
@@ -107,6 +107,30 @@ const KNOWN_CONTRACTS = [
   ...CURATED_TOKENS.map((token) => token.address),
 ];
 
+/**
+ * Quote expiry countdown as a leaf: the 1s tick re-renders only this
+ * text, not the whole wallet panel. Expiry flips are reported up so
+ * the Swap button disables exactly when the quote dies.
+ */
+const QuoteCountdown = memo(function QuoteCountdown({
+  quotedAt,
+  onExpiredChange,
+}: {
+  quotedAt: number;
+  onExpiredChange: (expired: boolean) => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const sync = window.setTimeout(() => setNow(Date.now()), 0);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => { window.clearTimeout(sync); window.clearInterval(timer); };
+  }, [quotedAt]);
+  const secondsLeft = Math.max(0, Math.ceil((QUOTE_TTL_MS - (now - quotedAt)) / 1000));
+  const expired = now - quotedAt > QUOTE_TTL_MS;
+  useEffect(() => { onExpiredChange(expired); }, [expired, onExpiredChange]);
+  return <>{secondsLeft > 0 ? "Quote expires in " + secondsLeft + "s." : "Quote expired — get a fresh quote."}</>;
+});
+
 export function WalletPanel() {
   const [passphrase, setPassphrase] = useState("");
   const [exists, setExists] = useState<boolean | null>(null);
@@ -151,7 +175,7 @@ export function WalletPanel() {
   const [revokeSpender, setRevokeSpender] = useState(SWAP_ROUTER_02_BASE);
   const [revokeConfirmed, setRevokeConfirmed] = useState(false);
   const balanceGeneration = useRef(0);
-  const [clock, setClock] = useState(0);
+  const [quoteExpired, setQuoteExpired] = useState(false);
   // Receipt-timeout lock: a submitted tx with unknown outcome blocks any
   // resubmission until the user confirms they checked BaseScan.
   const [unknownOutcome, setUnknownOutcome] = useState<{ hash: string | null; label: string } | null>(null);
@@ -189,12 +213,10 @@ export function WalletPanel() {
     return () => window.removeEventListener("pluco-wallet-changed", sync);
   }, []);
 
+  // Fresh quote resets expiry; QuoteCountdown reports the flip.
   useEffect(() => {
-    if (!quote) return;
-    const sync = window.setTimeout(() => setClock(Date.now()), 0);
-    const timer = window.setInterval(() => setClock(Date.now()), 1000);
-    return () => { window.clearTimeout(sync); window.clearInterval(timer); };
-  }, [quote]);
+    queueMicrotask(() => setQuoteExpired(false));
+  }, [quote?.quotedAt]);
 
   async function unlocked() {
     const stored = loadWallet();
@@ -514,7 +536,7 @@ export function WalletPanel() {
       setError("Get a quote first, then swap at that quoted rate.");
       return;
     }
-    if (clock > 0 && clock - quote.quotedAt > QUOTE_TTL_MS) {
+    if (Date.now() - quote.quotedAt > QUOTE_TTL_MS) {
       setQuote(null); setQuoteToken(null);
       setError("This quote has expired (valid 30 seconds). Get a fresh quote before swapping.");
       return;
@@ -754,7 +776,7 @@ export function WalletPanel() {
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <p className="eyebrow">Unlock</p>
-        <h2 className="mt-3 flex items-center gap-2 text-[20px]"><KeyRound size={18} aria-hidden="true" /> Enter your passphrase</h2>
+        <h2 className="mt-3 flex items-center gap-2 text-[18px]"><KeyRound size={18} aria-hidden="true" /> Enter your passphrase</h2>
         <form
           className="mt-4 flex max-w-[420px] gap-2"
           onSubmit={(event) => { event.preventDefault(); void unlock(); }}
@@ -801,7 +823,7 @@ export function WalletPanel() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[13px] text-mute">Legacy device wallet · recovery only</p>
-          <p className="num mt-1 text-[32px] font-semibold leading-none text-paper">
+          <p className="num mt-1 text-[28px] font-semibold leading-none text-paper">
             {totalKnown ? (formatUsdValue(totalUsd, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) ?? "$—") + (totalPartial ? " (partial)" : "") : "$—"}
           </p>
           <p className="mt-2 break-all font-mono text-[11px] text-faint">{address}</p>
@@ -948,7 +970,7 @@ export function WalletPanel() {
         <p className="eyebrow">Balances</p>
         {showEth ? (
           <p className="num mt-2 flex items-center gap-1.5 text-[12.5px] text-mute">
-            <TokenIcon symbol="ETH" size={20} /> <span title={eth === "—" ? undefined : eth + " ETH (exact)"}>{eth === "—" ? "—" : truncateDecimal(eth, 6)} ETH</span> · ETH {ethUsd > 0 ? formatUsdValue(ethUsd, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) ?? "—" : "—"}
+            <TokenIcon symbol="ETH" size={18} /> <span title={eth === "—" ? undefined : eth + " ETH (exact)"}>{eth === "—" ? "—" : truncateDecimal(eth, 6)} ETH</span> · ETH {ethUsd > 0 ? formatUsdValue(ethUsd, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) ?? "—" : "—"}
           </p>
         ) : null}
         {shownTokens.length ? (
@@ -956,7 +978,7 @@ export function WalletPanel() {
             {shownTokens.map((token) => (
               <li key={token.address} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[13px] text-paper">
                 <span className="flex min-w-0 items-center gap-2">
-                  <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" unverified={!CURATED_TOKENS.some((curated) => curated.address.toLowerCase() === token.address.toLowerCase())} />
+                  <TokenIcon symbol={token.symbol} address={token.address} size={32} chain="base" unverified={!CURATED_TOKENS.some((curated) => curated.address.toLowerCase() === token.address.toLowerCase())} />
                   <span title={token.name} className="min-w-0 truncate">{token.name}</span>
                   <span className="text-mute">({token.symbol})</span>
                 </span>
@@ -1276,16 +1298,13 @@ export function WalletPanel() {
                 <button type="submit" disabled={busy || (!swapAckUnverified && !CURATED_TOKENS.some((token) => token.address.toLowerCase() === swapTokenOut.trim().toLowerCase()))} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
                   {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <ArrowLeftRight size={13} aria-hidden="true" />} Get quote
                 </button>
-                {quote ? (() => {
-                  const secondsLeft = Math.max(0, Math.ceil((QUOTE_TTL_MS - ((clock || quote.quotedAt) - quote.quotedAt)) / 1000));
-                  return (
+                {quote ? (
                     <span className="num max-w-[460px] break-all text-[12px] leading-6 text-body" role="status">
                       {quoteToken ? formatUnits(quote.amountOut, quoteToken.decimals) + " " + quoteToken.symbol : quote.amountOut.toString() + " smallest units (decimals unread)"} expected out at fee {quote.fee / 10000}%.
                       {" "}Minimum received at 0.5% slippage: <strong className="text-paper">{quoteToken ? formatUnits(quote.amountOutMin, quoteToken.decimals) + " " + quoteToken.symbol : quote.amountOutMin.toString() + " smallest units"}</strong>.
-                      {" "}{secondsLeft > 0 ? "Quote expires in " + secondsLeft + "s." : "Quote expired — get a fresh quote."}
+                      {" "}<QuoteCountdown quotedAt={quote.quotedAt} onExpiredChange={setQuoteExpired} />
                     </span>
-                  );
-                })() : null}
+                ) : null}
                 {quote && swapImpact ? (
                   <span className="num max-w-[460px] text-[12px] leading-6 text-body" role="status">
                     {swapImpact.impactPct === null
@@ -1302,7 +1321,7 @@ export function WalletPanel() {
                   </label>
                 ) : null}
                 {quote ? (
-                  <button type="button" onClick={() => void doSwap()} disabled={busy || Boolean(unknownOutcome) || (clock > 0 && clock - quote.quotedAt > QUOTE_TTL_MS) || Boolean(swapImpact && (swapImpact.level === "confirm" || swapImpact.level === "no-reference") && !swapImpactConfirmed)} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
+                  <button type="button" onClick={() => void doSwap()} disabled={busy || Boolean(unknownOutcome) || quoteExpired || Boolean(swapImpact && (swapImpact.level === "confirm" || swapImpact.level === "no-reference") && !swapImpactConfirmed)} className="btn inline-flex items-center gap-1.5 text-[12px] disabled:opacity-50">
                     <ArrowLeftRight size={13} aria-hidden="true" /> Swap
                   </button>
                 ) : null}

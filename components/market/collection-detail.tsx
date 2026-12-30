@@ -1,9 +1,11 @@
 "use client";
 
 /**
- * One collection, OpenSea-style: banner with overlapping avatar, creator
- * line, social links from published metadata, a stats bar, and
- * Items / Activity / Offers tabs over live Base data.
+ * One collection, marketplace-style: banner with overlapping avatar,
+ * creator line, social links from published metadata, a stats bar, and
+ * Items / Activity / Offers tabs over live Base data. Registered and
+ * not-yet-registered (imported) user collections get the same page;
+ * registry standing is stated, never implied.
  *
  * Every number is read from chain: registry + token contract for supply,
  * catalog listings for floor/listed, ownerOf scan for holders, indexed
@@ -25,11 +27,14 @@ import {
   Globe,
   Grid2X2,
   HandCoins,
+  AtSign,
   Landmark,
   LayoutGrid,
   Loader2,
   Search,
   SearchX,
+  Send,
+  Settings2,
   Share2,
   ShoppingBag,
   Smartphone,
@@ -44,10 +49,12 @@ import { DiscordIcon, XIcon } from "@/components/ui/brand-icons";
 import {
   basescanAddress,
   readCollectionDetail,
+  readMarketFee,
   shortAddress,
   type ChainCollectionDetail,
 } from "@/lib/onchain";
 import { isAddress, loadChainConfig } from "@/lib/chain-config";
+import { formatPaymentAmount } from "@/lib/contracts";
 import { excludeWashSales, OFFERS_DISABLED_MESSAGE, WASH_EXCLUSION_NOTE } from "@/lib/market/display-core";
 import { duplicateNameKeys } from "@/lib/search-core";
 import { readCollectionMetadata, readContractURI, type CollectionMetadata } from "@/lib/collection-metadata";
@@ -76,6 +83,8 @@ import { ActivityTable } from "@/components/market/activity-table";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { cn } from "@/lib/cn";
+import { scanCountLabel } from "@/lib/market/structure-core";
+import { useWallet } from "@/components/account/wallet-provider";
 
 type Tab = "items" | "activity" | "offers";
 type ItemSort = "price-asc" | "price-desc" | "token-asc" | "rarity";
@@ -95,7 +104,7 @@ function Stat({ label, icon: Icon, children, hint }: { label: string; icon: Luci
         <Icon size={12} aria-hidden="true" className="shrink-0" />
         {label}
       </dt>
-      <dd className="num mt-1 flex items-center gap-1.5 truncate text-[16px] font-semibold text-paper sm:text-[18px]">
+      <dd className="num mt-1 flex items-center gap-1.5 truncate text-[16px] font-semibold text-paper sm:text-[16px]">
         {children}
       </dd>
       {hint ? <p className="mt-0.5 truncate text-[11px] text-faint">{hint}</p> : null}
@@ -108,6 +117,15 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   const invalid = Boolean(address) && !isAddress(address);
   const key = address.toLowerCase();
   const { catalog, loading: catalogLoading, error: catalogError, stale: catalogStale, catalogAgeSeconds } = useCatalog();
+  const { account } = useWallet();
+  // Marketplace fee read live from the contract (currently 2.5%, capped
+  // at 5%): disclosed on every collection page, never hard-coded.
+  const [marketFee, setMarketFee] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    void readMarketFee().then((fee) => { if (live) setMarketFee(fee); }).catch(() => undefined);
+    return () => { live = false; };
+  }, []);
 
   const [detail, setDetail] = useState<{ loading: boolean; data: ChainCollectionDetail | null; error: string | null }>({
     loading: Boolean(address) && !invalid,
@@ -302,7 +320,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   const offers = useMemo(
     // Offers config-disabled: no offer rows (browser-local records are not
     // bids) and no best-offer stat anywhere on this page.
-    () => (offersEnabled === false ? [] : [...(chainOffers ?? []), ...localOffers].sort((a, b) => b.priceEth - a.priceEth)),
+    () => (offersEnabled === false ? [] : [...(chainOffers ?? []), ...localOffers].sort((a, b) => (b.priceEth ?? -1) - (a.priceEth ?? -1))),
     [chainOffers, localOffers, offersEnabled]
   );
   const bestOfferRow = offers.length ? offers[0] : null;
@@ -333,7 +351,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   const visibleItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = items.filter((item) => {
-      if (status === "buy-now" && item.priceEth === null) return false;
+      if (status === "buy-now" && item.priceEth === null && !(item.listingId !== null && item.priceAmount)) return false;
       if (q && !item.name.toLowerCase().includes(q) && String(item.tokenId) !== q.replace(/^#/, "")) return false;
       for (const [type, values] of Object.entries(traitFilter)) {
         if (!values.length) continue;
@@ -383,10 +401,11 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
       <main className="wrap py-16">
         <EmptyState icon={SearchX} className="items-start text-left">
         <p className="eyebrow mt-4">Not found</p>
-        <h1 className="mt-4 text-3xl font-semibold">This collection isn&apos;t registered.</h1>
+        <h1 className="mt-4 text-3xl font-semibold">No collection at this address.</h1>
         <p className="mt-3 max-w-[480px] text-sm leading-6 text-body">
-          Nothing at that address is registered in the PLUCO registry on Base. If you just deployed
-          it, register it first and it will appear here.
+          No readable ERC-721 collection contract answers at that address on Base, so there is
+          no collection page to show. Check the contract address — a registered or imported
+          collection page lives at its contract address.
         </p>
         <Link href="/collections" className="link-underline mt-6 inline-flex items-center gap-1.5 text-sm text-paper">
           <ArrowLeft size={14} aria-hidden="true" /> Back to collections
@@ -405,7 +424,14 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
     meta?.website ? { label: "Website", href: meta.website, Icon: Globe } : null,
     meta?.twitter ? { label: "X (Twitter)", href: meta.twitter, Icon: XIcon } : null,
     meta?.discord ? { label: "Discord", href: meta.discord, Icon: DiscordIcon } : null,
+    meta?.instagram ? { label: "Instagram", href: meta.instagram, Icon: AtSign } : null,
+    meta?.telegram ? { label: "Telegram", href: meta.telegram, Icon: Send } : null,
   ].filter((row): row is NonNullable<typeof row> => row !== null && row.href.startsWith("https://"));
+  const registered = data.registered;
+  const isController = Boolean(account && (
+    account.toLowerCase() === data.artist.toLowerCase() ||
+    (data.contractOwner !== null && account.toLowerCase() === data.contractOwner.toLowerCase())
+  ));
 
   const toggleTrait = (type: string, value: string) => {
     setTraitFilter((current) => {
@@ -425,7 +451,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   return (
     <main className="pb-28 lg:pb-16">
       {/* Banner */}
-      <div className="relative h-[180px] overflow-hidden border-b border-line bg-surface-2 sm:h-[260px]">
+      <div className="relative h-[180px] overflow-hidden border-b border-line bg-surface-2 sm:h-[228px]">
         {banner ? (
           <GatewayImg src={banner} alt="" className="h-full w-full object-cover" />
         ) : cover ? (
@@ -519,7 +545,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
             <CategoryIcon category={category} size={14} />
             {category}{data.symbol ? " · " + data.symbol : ""}
           </p>
-          <h1 className="mt-1.5 flex flex-wrap items-center gap-2 text-[32px] font-semibold leading-tight tracking-[-0.02em] sm:text-[40px]">
+          <h1 className="mt-1.5 flex flex-wrap items-center gap-2 text-[28px] font-semibold leading-tight tracking-[-0.02em] sm:text-[35px]">
             {name}
             {data.active ? (
               <VerifiedBadge size={18} label="Active in the PLUCO registry — registration is not identity or authenticity verification" className="text-accent-2" />
@@ -527,27 +553,60 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           </h1>
           <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13.5px] text-body">
             <User size={14} aria-hidden="true" className="text-faint" />
-            Registered by{" "}
-            <Link href={"/profile/view/?address=" + data.artist} className="inline-flex min-h-11 items-center font-mono text-[13px] text-paper hover:underline">
-              {shortAddress(data.artist)}
-            </Link>
-            <span aria-hidden="true">·</span>
-            {data.active ? (
+            {registered === true && data.artist ? (
+              <>
+                Registered by{" "}
+                <Link href={"/profile/view/?address=" + data.artist} className="inline-flex min-h-11 items-center font-mono text-[13px] text-paper hover:underline">
+                  {shortAddress(data.artist)}
+                </Link>
+                <span aria-hidden="true">·</span>
+              </>
+            ) : data.contractOwner ? (
+              <>
+                Contract owner{" "}
+                <Link href={"/profile/view/?address=" + data.contractOwner} className="inline-flex min-h-11 items-center font-mono text-[13px] text-paper hover:underline">
+                  {shortAddress(data.contractOwner)}
+                </Link>
+                <span aria-hidden="true">·</span>
+              </>
+            ) : null}
+            {registered === true && data.active ? (
               <span className="inline-flex items-center gap-1"><VerifiedBadge size={14} label="Active in the registry — not identity-verified" />Active in the registry</span>
+            ) : registered === true ? (
+              <span className="inline-flex items-center gap-1"><Ban size={14} aria-hidden="true" />Delisted in the registry (hidden from discovery; listings cannot settle)</span>
+            ) : registered === false ? (
+              <span className="inline-flex items-center gap-1"><Ban size={14} aria-hidden="true" />Not registered on PLUCO yet — register it in Creator Studio to list and sell here</span>
             ) : (
-              <span className="inline-flex items-center gap-1"><Ban size={14} aria-hidden="true" />Not active in the registry (delisted by the registrant or the registry owner)</span>
+              <span className="inline-flex items-center gap-1"><TriangleAlert size={14} aria-hidden="true" />Registry status could not be read — shown from the contract itself</span>
             )}
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1"><Clock size={14} aria-hidden="true" className="text-faint" />Registered <span title={new Date(data.registeredAt * 1000).toLocaleString()}>{new Date(data.registeredAt * 1000).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</span></span>
+            {registered === true && data.registeredAt > 0 ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1"><Clock size={14} aria-hidden="true" className="text-faint" />Registered <span title={new Date(data.registeredAt * 1000).toLocaleString()}>{new Date(data.registeredAt * 1000).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</span></span>
+              </>
+            ) : null}
           </p>
+          {isController || registered === false ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {isController ? (
+                <Link href="/studio" className="btn-secondary text-[12px]"><Settings2 size={14} aria-hidden="true" />Manage in Creator Studio</Link>
+              ) : null}
+              {registered === false ? (
+                <Link href="/studio#import" className="btn text-[12px]">Register this collection</Link>
+              ) : null}
+            </div>
+          ) : null}
           {meta?.description ? (
             <p className="mt-3 max-w-[720px] text-[14px] leading-6 text-body">{meta.description}</p>
           ) : null}
           <p className="mt-3 max-w-[720px] text-[12px] leading-5 text-faint">
-            Registry listing confirms only that this contract was registered by the address above —
-            for a contract with no owner, anyone can register it. Artist identity, ownership,
-            artwork authenticity and provenance have not been independently verified; check the
-            contract address before buying.
+            {registered === true
+              ? "Registry listing confirms only that this contract was registered by the address above — for a contract with no owner, anyone can register it."
+              : "This page is read from the contract itself. Registration has not happened (or could not be confirmed), so PLUCO has not checked who controls this collection."}{" "}
+            Artist identity, ownership, artwork authenticity and provenance have not been
+            independently verified; there is no verification badge for that. Check the contract
+            address before buying.{" "}
+            <Link href="/verification" className="text-paper underline underline-offset-4">What PLUCO can and cannot verify</Link>
           </p>
           {metaWarning ? (
             <p role="alert" className="mt-3 flex max-w-[720px] items-start gap-2 border border-line px-3 py-2.5 text-[12px] leading-5 text-gold">
@@ -558,7 +617,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           {duplicateName ? (
             <p role="alert" className="mt-3 flex max-w-[720px] items-start gap-2 border border-line px-3 py-2.5 text-[12px] leading-5 text-gold">
               <TriangleAlert size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
-              <span>Another collection in the catalog uses this same name at a different contract. This page is contract <span className="font-mono">{shortAddress(data.address)}</span>, registered by <span className="font-mono">{shortAddress(data.artist)}</span> — verify the full contract address before buying.</span>
+              <span>Another collection in the catalog uses this same name at a different contract — names are not unique and copying a name is not proof of anything. This page is contract <span className="font-mono">{shortAddress(data.address)}</span>{data.artist ? <>, registered by <span className="font-mono">{shortAddress(data.artist)}</span></> : null} — verify the full contract address before buying.</span>
             </p>
           ) : null}
         </div>
@@ -571,11 +630,11 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <Stat label="Owners" icon={STAT_ICONS.owners} hint={owners?.partial ? "partial scan" : undefined}>
             {owners === null ? "…" : owners.owners === null ? "—" : compact(owners.owners)}
           </Stat>
-          <Stat label="Floor price" icon={STAT_ICONS.floor} hint={catalogLoading && !catalog ? "reading catalog…" : catalogError && !summary ? "catalog unavailable" : "in catalog scan"}>
+          <Stat label="Floor price" icon={STAT_ICONS.floor} hint={registered === false ? "register to list on PLUCO" : catalogLoading && !catalog ? "reading catalog…" : catalogError && !summary ? "catalog unavailable" : "in catalog scan"}>
             {floor === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(floor)} ETH</>}
           </Stat>
           <Stat label="Listed" icon={STAT_ICONS.listed} hint={catalogLoading && !catalog ? "reading catalog…" : catalogError && !summary ? "unknown — catalog unavailable" : listedPct === null ? "in catalog scan" : listedPercentLabel(listedPct) + " of items · scan"}>
-            {catalogLoading && !catalog ? "…" : catalogError && !summary ? "—" : compact(listedCount)}
+            {catalogLoading && !catalog ? "…" : catalogError && !summary ? "—" : scanCountLabel(listedCount, catalog?.listingsScanBoundHit)}
           </Stat>
           {offersEnabled === false ? null : (
             <Stat label="Best offer" icon={STAT_ICONS.bestOffer} hint={bestOfferSource ?? undefined}>
@@ -629,6 +688,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <span className="inline-flex items-center gap-1.5"><STAT_ICONS.mint size={14} aria-hidden="true" className="text-faint" />Mint price <span className="num text-paper">{data.mintPriceEth ? data.mintPriceEth + " ETH" : "—"}</span></span>
           <span className="inline-flex items-center gap-1.5"><ShoppingBag size={14} aria-hidden="true" className="text-faint" />Sale <span className="text-paper">{data.saleOpen === null ? "—" : data.saleOpen ? "Open" : "Closed"}</span></span>
           <span className="inline-flex items-center gap-1.5"><STAT_ICONS.royalty size={14} aria-hidden="true" className="text-faint" />Royalty <span className="num text-paper">{data.royaltyPercent === null ? "—" : data.royaltyPercent + "%"}</span></span>
+          <span className="inline-flex items-center gap-1.5"><STAT_ICONS.volume size={14} aria-hidden="true" className="text-faint" />Marketplace fee <span className="num text-paper">{marketFee === null ? "—" : marketFee + "%"}</span><span className="text-faint">read live, capped at 5% in the contract; deducted from the seller&apos;s proceeds on PLUCO sales</span></span>
           {saleStats?.lastSaleEth != null ? (
             <span className="inline-flex items-center gap-1.5">
               <STAT_ICONS.sales size={14} aria-hidden="true" className="text-faint" />
@@ -670,9 +730,9 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
             wallet/profile; not a tablist, so no tabpanel wiring owed. */}
         <div className="mt-8 flex gap-1 border-b border-line" role="group" aria-label="Collection sections">
           {([
-            ["items", "Items", items.length, Grid2X2],
-            ["activity", "Activity", events?.length ?? null, Activity],
-            ["offers", "Offers", offersEnabled === false ? null : offers.length, HandCoins],
+            ["items", "Items", itemsResult ? scanCountLabel(items.length, itemsResult.partial) : null, Grid2X2],
+            ["activity", "Activity", activityError && !events?.length ? null : events ? scanCountLabel(events.length, true) : null, Activity],
+            ["offers", "Offers", offersEnabled === false || (offersError && !offers.length) ? null : chainOffers === undefined ? null : scanCountLabel(offers.length, chainOffers !== null), HandCoins],
           ] as const).map(([value, label, count, Icon]) => (
             <button
               key={value}
@@ -686,7 +746,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
             >
               <Icon size={14} aria-hidden="true" />
               {label}
-              {count !== null ? <span className="num ml-1.5 text-[12px] text-faint">{compact(count)}</span> : null}
+              {count !== null ? <span className="num ml-1.5 text-[12px] text-faint" title={count.endsWith("+") ? "Count from a capped scan — the full total may be higher" : undefined}>{count}</span> : null}
             </button>
           ))}
         </div>
@@ -789,7 +849,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               </div>
             ) : (
               <EmptyState icon={items.length ? SearchX : STAT_ICONS.mint} className="mt-4 rounded-2xl border border-dashed border-line-strong p-10">
-                <h2 className="mt-4 text-[18px]">{items.length ? "No items match." : itemsResult?.partial || (itemsResult && !itemsResult.enumerated) ? "No items found in this scan." : "Nothing minted yet."}</h2>
+                <h2 className="mt-4 text-[16px]">{items.length ? "No items match." : itemsResult?.partial || (itemsResult && !itemsResult.enumerated) ? "No items found in this scan." : "Nothing minted yet."}</h2>
                 <p className="mx-auto mt-2 max-w-[420px] text-[13px] leading-6 text-mute">
                   {items.length
                     ? "Try a different search, status or trait filter."
@@ -800,8 +860,13 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           </section>
         ) : tab === "activity" ? (
           <section aria-label="Collection activity" className="mt-5">
-            {activityError ? <p role="alert" className="mb-3 flex items-center gap-2 text-[12.5px] text-mute"><TriangleAlert size={14} aria-hidden="true" />{activityError}</p> : null}
-            {events === null ? (
+            {activityError && events?.length ? <p role="alert" className="mb-3 flex items-center gap-2 text-[12.5px] text-mute"><TriangleAlert size={14} aria-hidden="true" />{activityError}</p> : null}
+            {activityError && !events?.length ? (
+              <p role="alert" className="flex items-start gap-2.5 rounded-2xl border border-line bg-surface px-5 py-6 text-[13px] leading-6 text-mute">
+                <TriangleAlert size={16} aria-hidden="true" className="mt-1 shrink-0" />
+                <span>Recent activity for this collection could not be read, so whether events exist is unknown — this is not an empty history. {activityError}</span>
+              </p>
+            ) : events === null ? (
               <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
                 <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading marketplace activity…
               </div>
@@ -831,6 +896,11 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-8 text-[13px] text-faint" role="status">
                 <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading the offer book…
               </div>
+            ) : offersError && !offers.length ? (
+              <p role="alert" className="flex items-start gap-2.5 rounded-2xl border border-line bg-surface px-5 py-6 text-[13px] leading-6 text-mute">
+                <TriangleAlert size={16} aria-hidden="true" className="mt-1 shrink-0" />
+                <span>The offer book could not be read, so whether offers exist is unknown — this is not an empty offer book. Use Retry above.</span>
+              </p>
             ) : offers.length ? (
               <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
                 <table className="w-full min-w-[640px] border-collapse text-left">
@@ -847,7 +917,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                     {offers.map((offer) => (
                       <tr key={offer.id} className="border-b border-line/60 last:border-0 hover:bg-paper/[.03]">
                         <td className="num px-4 py-3 text-[13px] font-semibold text-paper">
-                          <span className="inline-flex items-center gap-1.5"><EthIcon size={11} className="text-accent-2" />{formatEth(offer.priceEth)} ETH</span>
+                          {offer.priceEth !== null ? <span className="inline-flex items-center gap-1.5"><EthIcon size={11} className="text-accent-2" />{formatEth(offer.priceEth)} ETH</span> : <span>{offer.amount ? formatPaymentAmount(BigInt(offer.amount), offer.paymentToken) : "—"}</span>}
                         </td>
                         <td className="px-4 py-3 text-[13px]">
                           {offer.tokenId !== null ? (
@@ -881,7 +951,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
               </div>
             ) : (
               <EmptyState icon={HandCoins} className="rounded-2xl border border-dashed border-line-strong p-10">
-                <h2 className="mt-4 text-[18px]">No active offers.</h2>
+                <h2 className="mt-4 text-[16px]">No active offers.</h2>
                 <p className="mx-auto mt-2 max-w-[440px] text-[13px] leading-6 text-mute">
                   {chainOffers === null
                     ? "The onchain offer book is not enabled for this deployment yet."
@@ -895,6 +965,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
       </div>
 
       {/* Mobile sticky floor/buy bar: floor + cheapest listed item, always reachable. */}
+      {tab === "items" ? <div aria-hidden="true" className="h-[88px] lg:hidden" /> : null}
       {tab === "items" ? <div className="fixed inset-x-3 bottom-3 z-40 lg:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
         <div className="flex items-center gap-3 rounded-2xl border border-line-strong bg-ink/95 px-4 py-3 shadow-[0_18px_50px_rgba(0,0,0,.55)] backdrop-blur-xl">
           <div className="min-w-0 flex-1">

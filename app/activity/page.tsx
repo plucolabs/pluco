@@ -15,7 +15,7 @@ export default function ActivityPage() {
       <section className="border-b border-line">
         <div className="wrap py-10 sm:py-12">
           <p className="eyebrow">Activity</p>
-          <h1 className="mt-3 text-balance text-[34px] leading-[1.05] sm:text-[42px]">What the market is doing.</h1>
+          <h1 className="mt-3 text-balance text-[30px] leading-[1.05] sm:text-[37px]">What the market is doing.</h1>
           <p className="mt-3 max-w-[520px] text-[13px] leading-6 text-mute">
             Recent marketplace activity on Base from the last ~66 minutes.
           </p>

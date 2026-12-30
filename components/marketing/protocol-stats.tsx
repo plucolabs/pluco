@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { Layers, ListChecks, Percent } from "lucide-react";
 import { useCatalog } from "@/lib/market/use-catalog";
-import { readMarketFee } from "@/lib/onchain";
 
 /**
  * Protocol counts from the same shared catalog read as every other live
@@ -20,7 +19,7 @@ export function ProtocolStats() {
   const [feeSettled, setFeeSettled] = useState(false);
   useEffect(() => {
     let live = true;
-    void readMarketFee()
+    void import("@/lib/onchain").then(({ readMarketFee }) => readMarketFee())
       .then((fee) => { if (live) { setFeePercent(fee); setFeeSettled(true); } })
       .catch(() => { if (live) { setFeePercent(null); setFeeSettled(true); } });
     return () => { live = false; };
@@ -52,7 +51,7 @@ export function ProtocolStats() {
     <div className="grid gap-3 sm:grid-cols-3">
       {items.map((item) => (
         <div key={item.label} className="lift card px-6 py-6 text-left sm:text-center">
-          <p className="num text-[34px] font-semibold leading-none tracking-[-0.04em] sm:text-[40px]">
+          <p className="num text-[30px] font-semibold leading-none tracking-[-0.04em] sm:text-[35px]">
             {item.value}
           </p>
           <p className="mt-3 flex items-center gap-1.5 text-[11px] uppercase leading-5 tracking-[.18em] text-mute sm:justify-center">

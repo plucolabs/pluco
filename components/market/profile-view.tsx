@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Activity, ArrowUpRight, Brush, Check, Compass, Copy, ExternalLink, Grid2X2, Landmark, Loader2, PackageOpen, Palette, RefreshCw, Settings, Smartphone, Tag, TriangleAlert, Wallet } from "lucide-react";
+import { Activity, ArrowUpRight, Brush, Check, Compass, Copy, ExternalLink, Grid2X2, HandCoins, Heart, Landmark, Loader2, PackageOpen, Palette, RefreshCw, Settings, Smartphone, Tag, TriangleAlert, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { useWallet } from "@/components/account/wallet-provider";
@@ -15,8 +15,14 @@ import type { ActivityEvent, MarketItem } from "@/lib/market/types";
 import { readMarketActivity } from "@/lib/market/activity";
 import { mergeOwnedWithListings, readOwnedItems, type OwnedItemsResult } from "@/lib/market/owned";
 import { GatewayImg } from "@/components/ui/gateway-img";
+import { useWatchlist } from "@/lib/watchlist";
+import { loadOffers, asMarketOffer } from "@/lib/market/offers";
+import { readCollectionOffers } from "@/lib/market/collection-chain";
+import { loadChainConfig } from "@/lib/chain-config";
+import { catalogCountDisplay, profileOffers, splitFavorites } from "@/lib/market/structure-core";
+import type { Offer } from "@/lib/market/types";
 
-type Tab = "collected" | "listed" | "created" | "activity";
+type Tab = "collected" | "listed" | "created" | "favorited" | "offers" | "activity";
 
 type Shelf = {
   key: string;
@@ -44,6 +50,10 @@ export function ProfileView() {
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityNonce, setActivityNonce] = useState(0);
   const [addressCopied, setAddressCopied] = useState(false);
+  const watchlist = useWatchlist();
+  const [chainOffers, setChainOffers] = useState<Offer[] | null | undefined>(undefined);
+  const [offersError, setOffersError] = useState("");
+  const [offersNonce, setOffersNonce] = useState(0);
 
   const listed = useMemo(
     () => catalog ? catalog.items.filter((item) => item.seller?.toLowerCase() === address) : [],
@@ -88,6 +98,42 @@ export function ProfileView() {
   const created = useMemo(
     () => (catalog?.collections ?? []).filter((row) => row.artist?.toLowerCase() === address),
     [catalog, address]
+  );
+
+  // Favorited is this browser's watchlist, so it only exists on your own
+  // profile; another address's favorites are not public data and are
+  // never guessed.
+  const favorites = useMemo(() => splitFavorites(watchlist.ids), [watchlist.ids]);
+  const favoritedItems = useMemo(
+    () => (catalog?.items ?? []).filter((item) => favorites.itemIds.some((id) => id.toLowerCase() === item.id.toLowerCase())),
+    [catalog, favorites]
+  );
+  const favoritedUnresolved = useMemo(
+    () => favorites.itemIds.filter((id) => !(catalog?.items ?? []).some((item) => item.id.toLowerCase() === id.toLowerCase())),
+    [catalog, favorites]
+  );
+  const favoritedCollections = useMemo(
+    () => favorites.collectionAddresses.map((collectionAddress) => ({
+      address: collectionAddress,
+      summary: (catalog?.collections ?? []).find((row) => row.key.toLowerCase() === collectionAddress) ?? null,
+    })),
+    [catalog, favorites]
+  );
+
+  const localOffers = useMemo<Offer[]>(() => {
+    // offersNonce is the retry signal: re-read browser-local offers too.
+    void offersNonce;
+    if (typeof window === "undefined") return [];
+    return loadOffers(window.localStorage).map(asMarketOffer);
+  }, [offersNonce]);
+  const profileOfferRows = useMemo(
+    () => profileOffers(
+      [...(chainOffers ?? []), ...localOffers],
+      address,
+      (owned?.items ?? []).map((item) => item.id),
+      created.map((row) => row.key)
+    ),
+    [chainOffers, localOffers, address, owned, created]
   );
 
   useEffect(() => {
@@ -135,6 +181,41 @@ export function ProfileView() {
     return () => { live = false; };
   }, [address, activityNonce]);
 
+  useEffect(() => {
+    if (tab !== "offers" || !isAddress(address) || !owned) return;
+    let live = true;
+    void (async () => {
+      try {
+        const config = await loadChainConfig();
+        if (config.marketplaceOffersEnabled !== true) {
+          if (live) { setChainOffers(null); setOffersError(""); }
+          return;
+        }
+        const byCollection = new Map<string, { name: string; tokenIds: number[] }>();
+        for (const item of owned.items) {
+          const row = byCollection.get(item.collectionKey) ?? { name: item.collectionName, tokenIds: [] };
+          row.tokenIds.push(item.tokenId);
+          byCollection.set(item.collectionKey, row);
+        }
+        const rows = await Promise.all(
+          [...byCollection.entries()].map(([collectionKey, row]) =>
+            readCollectionOffers(collectionKey, row.name, row.tokenIds)
+          )
+        );
+        if (live) {
+          setChainOffers(rows.flatMap((row) => row ?? []));
+          setOffersError("");
+        }
+      } catch (cause: unknown) {
+        if (live) {
+          setChainOffers([]);
+          setOffersError(cause instanceof Error ? cause.message : "Onchain offers could not be read.");
+        }
+      }
+    })();
+    return () => { live = false; };
+  }, [tab, address, owned, offersNonce]);
+
   async function copyAddress() {
     try {
       await navigator.clipboard.writeText(address);
@@ -150,7 +231,7 @@ export function ProfileView() {
       <div className="mx-auto max-w-[620px] py-16 text-center">
         <div className="mx-auto grid h-14 w-14 place-items-center rounded-full border border-line bg-surface"><Wallet size={18} aria-hidden="true" /></div>
         <p className="eyebrow mt-5">Your PLUCO portfolio</p>
-        <h1 className="mt-3 text-[28px]">Your collection starts here.</h1>
+        <h1 className="mt-3 text-[24px]">Your collection starts here.</h1>
 <p className="mx-auto mt-3 max-w-[430px] text-[13px] leading-6 text-mute">Continue with email or connect a wallet to see NFTs held by your address, current listings and marketplace activity.</p>
             <div className="mt-6 flex flex-wrap justify-center gap-2">
               <Link href="/connect" className="btn"><Wallet size={14} aria-hidden="true" />Connect wallet</Link>
@@ -178,7 +259,7 @@ export function ProfileView() {
               <div className="grid h-12 w-12 place-items-center rounded-full border border-line bg-surface-2 font-mono text-[14px]">{address.slice(2, 4).toUpperCase()}</div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-mono text-[18px]">{shortAddress(address)}</h1>
+                  <h1 className="font-mono text-[16px]">{shortAddress(address)}</h1>
                   <button type="button" onClick={() => void copyAddress()} aria-label="Copy wallet address" className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3 text-[11px] text-mute transition hover:border-line-strong hover:text-paper">
                     {addressCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                     {addressCopied ? "Copied" : "Copy"}
@@ -190,14 +271,15 @@ export function ProfileView() {
           </div>
           <div className="flex flex-wrap gap-2">
             <a href={"https://basescan.org/address/" + address} target="_blank" rel="noreferrer" className="btn-secondary text-[11.5px]">View on explorer <ExternalLink size={14} aria-hidden="true" /></a>
-            {ownProfile ? <Link href="/connect" className="btn-secondary text-[11.5px]"><Settings size={14} aria-hidden="true" />Manage wallet</Link> : null}
+            {ownProfile ? <Link href="/connect#account-settings" className="btn-secondary text-[11.5px]"><Settings size={14} aria-hidden="true" />Account settings</Link> : null}
+            {ownProfile ? <Link href="/studio" className="btn-secondary text-[11.5px]"><Brush size={14} aria-hidden="true" />Creator Studio</Link> : null}
           </div>
         </div>
         <div className="relative mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
           {[
             { label: "Collected", value: ownedLoading ? "—" : ownedError && !owned ? "—" : String(collected.length), hint: ownedError && !owned ? "couldn't load ownership" : owned?.partial ? "some tokens may be missing" : "", icon: Grid2X2, retry: null },
-            { label: "Listed", value: catalogLoading ? "—" : catalogError && !catalog ? "—" : String(listed.length), hint: catalogError && !catalog ? "couldn't load listings" : "", icon: Tag, retry: null },
-            { label: "Created", value: catalogLoading ? "—" : catalogError && !catalog ? "—" : String(created.length), hint: "", icon: Palette, retry: null },
+            { label: "Listed", value: catalogCountDisplay({ loading: catalogLoading, sourceFailed: Boolean(catalog?.listingsError ?? catalogError), hasUsableData: Boolean(catalog?.items.length), count: listed.length, scanBoundHit: catalog?.listingsScanBoundHit }), hint: (catalog?.listingsError ?? catalogError) && !catalog?.items.length ? "couldn't load listings" : catalog?.listingsScanBoundHit ? "in catalog scan (capped)" : "in catalog scan", icon: Tag, retry: null },
+            { label: "Created", value: catalogCountDisplay({ loading: catalogLoading, sourceFailed: Boolean(catalog?.registryError ?? catalogError), hasUsableData: Boolean(catalog?.collections.length), count: created.length }), hint: (catalog?.registryError ?? catalogError) && !catalog?.collections.length ? "couldn't load collections" : "", icon: Palette, retry: null },
             {
               label: "Recent activity",
               value: activityLoading ? "—" : activityError ? null : String(events.length),
@@ -213,7 +295,7 @@ export function ProfileView() {
             <div key={stat.label} className="rounded-xl border border-line bg-surface/80 px-3 py-3 sm:px-4">
               <p className="flex items-center gap-1.5 text-[10px] text-mute"><stat.icon size={14} aria-hidden="true" />{stat.label}</p>
               {stat.value !== null ? (
-                <p className="num mt-1 text-[21px] font-semibold tracking-tight">{stat.value}</p>
+                <p className="num mt-1 text-[18px] font-semibold tracking-tight">{stat.value}</p>
               ) : (
                 <button type="button" onClick={stat.retry ?? undefined} className="focus-ring mt-1 inline-flex min-h-11 items-center gap-1.5 text-[12px] font-medium text-paper underline underline-offset-4">
                   <RefreshCw size={12} aria-hidden="true" /> Retry
@@ -237,15 +319,17 @@ export function ProfileView() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Toggle-button view switcher (aria-pressed), consistent with
               wallet/collection; not a tablist, so no tabpanel wiring owed. */}
-          <div className="flex items-center gap-1 rounded-full border border-line bg-surface p-1" role="group" aria-label="Portfolio sections">
+          <div className="scrollbar-hide -mx-1 flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-line bg-surface p-1 [mask-image:linear-gradient(90deg,#000_94%,transparent)]" role="group" aria-label="Portfolio sections">
             {([
               ["collected", "Collected", Grid2X2],
               ["listed", "Listed", Tag],
               ["created", "Created", Palette],
+              ...(ownProfile ? [["favorited", "Favorited", Heart] as const] : []),
+              ["offers", "Offers", HandCoins],
               ["activity", "Activity", Activity],
             ] as const).map(([value, label, Icon]) => (
               <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)}
-                className={"focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-2 text-[11.5px] transition " + (tab === value ? "bg-paper text-ink" : "text-mute hover:text-paper")}>
+                className={"focus-ring inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-[11.5px] transition " + (tab === value ? "bg-paper text-ink" : "text-mute hover:text-paper")}>
                 <Icon size={14} aria-hidden="true" /> {label}
               </button>
             ))}
@@ -257,7 +341,7 @@ export function ProfileView() {
             <p className="mb-3 text-[11.5px] leading-5 text-faint">
               Marketplace activity from the last ~66 minutes; older activity is not shown.
             </p>
-            {activityError ? (
+            {activityError && events.length ? (
               <p role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-xs text-mute">
                 <TriangleAlert size={14} aria-hidden="true" />
                 <span>Recent activity couldn&apos;t be loaded right now.</span>
@@ -268,8 +352,122 @@ export function ProfileView() {
             ) : null}
             {activityLoading ? (
               <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading recent marketplace activity…</div>
+            ) : activityError && !events.length ? (
+              <p role="alert" className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface px-5 py-6 text-[13px] text-mute">
+                <TriangleAlert size={14} aria-hidden="true" />
+                <span>Recent activity couldn&apos;t be loaded, so whether events involve this address is unknown — this is not an empty history.</span>
+                <button type="button" onClick={() => setActivityNonce((n) => n + 1)} className="focus-ring inline-flex min-h-11 items-center gap-1.5 underline underline-offset-4 text-paper">
+                  <RefreshCw size={12} aria-hidden="true" /> Retry
+                </button>
+              </p>
             ) : (
               <ActivityTable events={events} empty="No recent onchain marketplace events involve this address." />
+            )}
+          </div>
+        ) : tab === "favorited" ? (
+          <div className="mt-4">
+            <p className="mb-3 text-[11.5px] leading-5 text-faint">
+              Your watchlist, stored only in this browser. Favorited items in the current
+              catalog scan show live prices; the rest link straight to the item.
+            </p>
+            {favoritedCollections.length ? (
+              <ul className="mb-4 divide-y divide-line border border-line">
+                {favoritedCollections.map(({ address: collectionAddress, summary }) => (
+                  <li key={collectionAddress}>
+                    <Link href={"/collections/" + collectionAddress + "/"} className="focus-ring flex min-h-11 items-center justify-between gap-3 px-4 py-2.5">
+                      <span className="min-w-0 truncate text-[13.5px] font-medium text-paper">{summary?.name ?? shortAddress(collectionAddress)}</span>
+                      <span className="num shrink-0 text-[12px] text-mute">{summary?.floorEth != null ? "Floor " + formatEth(summary.floorEth) + " ETH" : "No floor in scan"}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {favoritedItems.length ? <ItemGrid items={favoritedItems} /> : null}
+            {favoritedUnresolved.length && !catalogLoading ? (
+              <ul className="mt-4 divide-y divide-line border border-line">
+                {favoritedUnresolved.map((id) => (
+                  <li key={id}>
+                    <Link href={"/items/" + encodeURIComponent(id) + "/"} className="focus-ring num flex min-h-11 items-center truncate px-4 py-2 text-[12.5px] text-body hover:text-paper">
+                      {id.includes(":") ? shortAddress(id.split(":")[0]) + " · #" + id.split(":").slice(1).join(":") : id}
+                      <span className="ml-2 text-faint">not in current catalog scan</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {!favoritedItems.length && !favoritedCollections.length && !favoritedUnresolved.length ? (
+              <EmptyState icon={Heart} className="rounded-2xl border border-line bg-surface px-5 py-12">
+                <p className="mt-4 text-[14px] font-medium">Nothing favorited yet</p>
+                <p className="mt-2 text-[12px] text-mute">Tap the heart on any item or collection and it appears here.</p>
+                <Link href="/explore" className="btn-secondary mt-5"><Compass size={14} aria-hidden="true" />Explore NFTs</Link>
+              </EmptyState>
+            ) : null}
+          </div>
+        ) : tab === "offers" ? (
+          <div className="mt-4">
+            <p className="mb-3 text-[11.5px] leading-5 text-faint">
+              Offers received are read from the onchain offer book for tokens this address
+              owns (newest 50 offers per item), plus collection-wide offers recorded in this
+              browser for collections it created. Offers made here are this browser&apos;s
+              records{ownProfile ? "" : " for this address"} — there is no global bidder index,
+              so offers made from other devices are not shown.
+            </p>
+            {chainOffers === null ? (
+              <p className="mb-3 flex items-start gap-2 border border-line bg-surface px-4 py-3.5 text-[12.5px] leading-5 text-mute">
+                <HandCoins size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+                <span>The onchain offer book is not enabled for this deployment yet; any offers below are browser-local records, not onchain bids.</span>
+              </p>
+            ) : null}
+            {offersError && !profileOfferRows.received.length && !profileOfferRows.made.length ? (
+              <p role="alert" className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface px-5 py-6 text-[13px] text-mute">
+                <TriangleAlert size={14} aria-hidden="true" />
+                <span>Onchain offers couldn&apos;t be read, so whether offers exist is unknown — this is not an empty offer book.</span>
+                <button type="button" onClick={() => { setChainOffers(undefined); setOffersNonce((n) => n + 1); }} className="focus-ring inline-flex min-h-11 items-center gap-1.5 underline underline-offset-4 text-paper">
+                  <RefreshCw size={12} aria-hidden="true" /> Retry
+                </button>
+              </p>
+            ) : chainOffers === undefined && ownedLoading ? (
+              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading offers…</div>
+            ) : (
+              <>
+                {([
+                  ["Offers received", profileOfferRows.received],
+                  ["Offers made", profileOfferRows.made],
+                ] as const).map(([label, rows]) => (
+                  <div key={label} className="mb-6">
+                    <h2 className="text-[15px] font-semibold">{label}</h2>
+                    {rows.length ? (
+                      <ul className="mt-3 divide-y divide-line border border-line">
+                        {rows.map((offer) => (
+                          <li key={offer.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5">
+                            <span className="num text-[13.5px] font-semibold text-paper">{formatEth(offer.priceEth)} ETH</span>
+                            {offer.tokenId !== null && offer.itemId ? (
+                              <Link href={"/items/" + encodeURIComponent(offer.itemId) + "/"} className="inline-flex min-h-11 items-center text-[13px] text-body hover:text-paper hover:underline">
+                                {offer.collectionName} <span className="num text-faint">#{offer.tokenId}</span>
+                              </Link>
+                            ) : (
+                              <Link href={"/collections/" + offer.collectionKey + "/"} className="inline-flex min-h-11 items-center text-[13px] text-body hover:text-paper hover:underline">
+                                Any item in {offer.collectionName}
+                              </Link>
+                            )}
+                            <span className="text-[11.5px] text-faint">
+                              {offer.source === "local" ? "This browser" : "Onchain"}
+                              {offer.from ? " · from " + shortAddress(offer.from) : ""}
+                              {offer.expiresAt ? " · expires " + new Date(offer.expiresAt * 1000).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : ""}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-2 text-[12.5px] text-mute">
+                        {label === "Offers received"
+                          ? "No active offers on tokens this address owns were found in the offer-book scan."
+                          : "No offers by this address are recorded in this browser."}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </>
             )}
           </div>
         ) : tab === "created" ? (
@@ -286,7 +484,7 @@ export function ProfileView() {
                         {cover ? (
                           <GatewayImg src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
                         ) : (
-                          <span className="grid size-full place-items-center text-[18px] font-semibold uppercase text-paper">{row.name.slice(0, 1)}</span>
+                          <span className="grid size-full place-items-center text-[16px] font-semibold uppercase text-paper">{row.name.slice(0, 1)}</span>
                         )}
                       </span>
                       <span className="min-w-0 flex-1">
@@ -321,7 +519,7 @@ export function ProfileView() {
                       {shelf.cover ? (
                         <GatewayImg src={shelf.cover} alt="" loading="lazy" decoding="async" className="size-full object-cover transition duration-500 group-hover:scale-[1.04]" />
                       ) : (
-                        <span className="grid size-full place-items-center text-[24px] font-semibold uppercase text-paper">{shelf.name.slice(0, 1)}</span>
+                        <span className="grid size-full place-items-center text-[21px] font-semibold uppercase text-paper">{shelf.name.slice(0, 1)}</span>
                       )}
                     </span>
                     <span className="block p-3.5">

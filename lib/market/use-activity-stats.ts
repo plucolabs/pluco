@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { readMarketActivity } from "./activity";
 import {
   activityStatsByCollection,
   type CollectionActivityStats,
@@ -21,7 +20,10 @@ function loadStats(): Promise<Map<string, CollectionActivityStats>> {
   // Expire the shared read so a later remount revalidates instead of
   // serving the first activity window of the session forever.
   if (!shared || Date.now() - shared.at >= FRESH_MS) {
-    const promise = readMarketActivity()
+    // Dynamic import: activity reads pull ethers, which browse
+    // first-load should not carry; stats paint as unknown until then.
+    const promise = import("./activity")
+      .then(({ readMarketActivity }) => readMarketActivity())
       .then((page) => activityStatsByCollection(page.events))
       .catch((error: unknown) => {
         if (shared?.promise === promise) shared = null;

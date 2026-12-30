@@ -39,6 +39,14 @@ Royalty and protocol fee come out of the sale price before the seller is credite
 
 `supabase/migrations/20261225000100_pluco_market_index.sql` defines `market_listings`,
 `market_sales`, `market_tokens`, and the views `token_stats` and `collection_stats`.
+`supabase/migrations/20261230000300_pluco_market_index_rls.sql` (mirrored at
+`supabase/pluco-market-index-rls.sql`) locks them down: row-level security on
+all three tables with no anon/authenticated policies, all privileges revoked
+from `anon`, `authenticated` and `public`, and both views set to
+`security_invoker`. The indexer writes with the service-role key, which
+bypasses RLS; the app never reads these tables with the anon key. The
+migration must be applied to the live Supabase project to take effect —
+hosting does not run database migrations.
 
 ## Indexing
 

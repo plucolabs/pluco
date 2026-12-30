@@ -7,7 +7,7 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { waitForReceipt } from "@/lib/rpc";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
-import { mismatchEvidence, resolveEvidenceUri, validateClaimDraft } from "@/lib/claim-validation";
+import { fetchEvidenceDocument, mismatchEvidence, validateClaimDraft } from "@/lib/claim-validation";
 
 const ABI = [
   "function nonces(address creator) view returns (uint256)",
@@ -31,13 +31,9 @@ const TYPES = {
 };
 
 async function verifyEvidenceDocument(uri: string, statement: string, contentHash: string): Promise<void> {
-  const url = resolveEvidenceUri(uri);
-  if (!url) throw new Error("Provide an HTTPS, IPFS or Arweave evidence URI.");
-  const response = await fetch(url, { cache: "no-store" });
-  if (!response.ok) throw new Error("The public evidence document could not be fetched. Check the URI and public CORS access.");
-  const declaredLength = Number(response.headers.get("content-length") || "0");
-  if (declaredLength > 1_000_000) throw new Error("Evidence document exceeds the 1 MB verification limit.");
-  const body = await response.text();
+  // Public-https guard + capped streaming read (manual redirects, every
+  // hop re-validated); ipfs/ar shapes are validated before any fetch.
+  const body = await fetchEvidenceDocument(uri);
   const mismatch = mismatchEvidence(body, statement, contentHash);
   if (mismatch) throw new Error(mismatch);
 }

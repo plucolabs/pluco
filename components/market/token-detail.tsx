@@ -20,7 +20,7 @@ import { Change24h, LiveIndicator, LivePrice } from "@/components/market/live-pr
 import { useWallet } from "@/components/account/wallet-provider";
 import { NATIVE_ETH, type CuratedToken } from "@/lib/tokens";
 import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
-import { chartSideFor, ohlcvUrl, parseOhlcvForToken } from "@/lib/token-chart";
+import { chartSideFor, ohlcvCacheKey, ohlcvUrl, parseOhlcvForToken, readOhlcvCache, writeOhlcvCache } from "@/lib/token-chart";
 import { baseProvider, readEthBalance, readToken } from "@/lib/wallet/assets";
 import { truncateDecimal } from "@/lib/wallet/trader-safety";
 import { formatUsdValue } from "@/lib/market/format";
@@ -42,7 +42,6 @@ export { parseOhlcv } from "@/lib/token-chart";
 export function TokenDetail({ token }: { token: CuratedToken }) {
   const feed = useTokenPrices();
   const { account } = useWallet();
-  const [clock, setClock] = useState(0);
   const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>(TIMEFRAMES[0]);
   const [chart, setChart] = useState<{ key: string; points: { t: number; close: number }[]; error: string | null } | null>(null);
   const [balance, setBalance] = useState<string | null>(null);
@@ -63,14 +62,18 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
   const chartSide = chartSideFor(chartTokenAddress, chartPrice) ?? "base";
   const chartKey = pairAddress ? pairAddress + ":" + chartSide + ":" + timeframe.id : null;
 
-  useEffect(() => {
-    queueMicrotask(() => setClock(Date.now()));
-    const timer = window.setInterval(() => setClock(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
+  // No page-level 1s clock: LiveIndicator owns its own leaf tick.
   useEffect(() => {
     if (!pairAddress || !chartKey) return;
+    const cacheKey = ohlcvCacheKey(pairAddress, chartSide, timeframe.id);
+    const cached = readOhlcvCache(cacheKey);
+    if (cached) {
+      queueMicrotask(() => setChart({
+        key: chartKey, points: cached,
+        error: cached.length > 1 ? null : "No chart data returned for this pool yet.",
+      }));
+      return;
+    }
     let liveFlag = true;
     const url = ohlcvUrl(pairAddress, timeframe, chartSide);
     fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(12_000) })
@@ -83,7 +86,10 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
         if (parsed.mismatch) throw new Error("Chart pool returned candles for a different token; not showing them.");
         return parsed.points;
       })
-      .then((points) => { if (liveFlag) setChart({ key: chartKey, points, error: points.length > 1 ? null : "No chart data returned for this pool yet." }); })
+      .then((points) => {
+        writeOhlcvCache(cacheKey, points);
+        if (liveFlag) setChart({ key: chartKey, points, error: points.length > 1 ? null : "No chart data returned for this pool yet." });
+      })
       .catch((cause: unknown) => {
         if (liveFlag) setChart({ key: chartKey, points: [], error: cause instanceof Error ? cause.message : "Chart data could not be loaded." });
       });
@@ -150,7 +156,7 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
       <div className="mt-2 flex flex-wrap items-center gap-4">
         <TokenIcon symbol={token.symbol} address={token.address} size={72} chain="base" />
         <div className="min-w-0">
-          <h1 className="flex flex-wrap items-center gap-2 text-[30px] leading-tight">
+          <h1 className="flex flex-wrap items-center gap-2 text-[26px] leading-tight">
             {token.name}
             <span className="text-mute">{token.symbol}</span>
             <span className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[10px] text-mute">
@@ -177,11 +183,11 @@ export function TokenDetail({ token }: { token: CuratedToken }) {
           </p>
         </div>
         <div className="w-full text-left sm:ml-auto sm:w-auto sm:text-right">
-          <p className="text-[30px] leading-tight"><LivePrice price={live} /></p>
+          <p className="text-[26px] leading-tight"><LivePrice price={live} /></p>
           <p className="mt-1 flex items-center gap-2 text-[12px] text-mute sm:justify-end">
             <span>24h</span><Change24h price={live} />
           </p>
-          <LiveIndicator feed={feed} now={clock} />
+          <LiveIndicator feed={feed} />
           {feed.pairListsStale ? <p className="mt-1 text-[10px] text-faint">Pool list is stale{feed.pairListsAt ? " (fetched " + new Date(feed.pairListsAt).toLocaleTimeString("en-US") + ")" : ""}; pool stats may lag.</p> : null}
         </div>
       </div>

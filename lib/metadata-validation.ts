@@ -5,11 +5,13 @@
  * checks every read path uses — so this verifier can never be weaker
  * than the renderer: private/reserved hosts, http:, embedded
  * credentials and placeholder ipfs:// paths are rejected here too.
- * Fetches go through fetchPublicJson (byte cap, JSON content-type,
- * redirect re-check, IPFS gateway fallback, no credentials/referrer).
+ * Fetches go through fetchPublicJson / fetchPublicHttps (byte cap, JSON
+ * content-type, manual per-hop-validated redirects capped at 3, IPFS
+ * gateway fallback, no credentials/referrer).
  */
 
 import {
+  fetchPublicHttps,
   fetchPublicJson,
   imageUriCandidates,
   ipfsGatewayUrls,
@@ -73,16 +75,13 @@ export function parsePublicTokenMetadata(value: unknown): PublicTokenMetadata {
 /** True when one candidate image URL serves an image over public https. */
 async function imageReachable(url: string): Promise<boolean> {
   try {
-    const response = await fetch(url, {
-      method: "GET",
-      cache: "no-store",
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
-      signal: AbortSignal.timeout(15_000),
-    });
+    // Manual redirects (max 3 hops), every hop re-validated as public
+    // https before it is requested; a redirect to a private/http target
+    // is never followed.
+    const response = await fetchPublicHttps(url, { timeoutMs: 15_000 });
+    if (!response) return false;
     const ok =
       response.ok &&
-      parsePublicHttpsUrl(response.url) !== null &&
       (response.headers.get("content-type")?.toLowerCase() ?? "").startsWith("image/");
     await response.body?.cancel().catch(() => undefined);
     return ok;

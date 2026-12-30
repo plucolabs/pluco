@@ -6,12 +6,16 @@ import { CollectionDetail } from "@/components/market/collection-detail";
 import { readCollection } from "@/lib/onchain";
 import { readCollectionMetadata, readContractURI } from "@/lib/collection-metadata";
 import { short } from "@/lib/chain-config";
+import { collectionIndexable, collectionRegistryState } from "@/lib/market/structure-core";
 
 type CollectionSeo = {
   name: string | null;
   category: string | null;
   /** The collection's real square (1:1) artwork, https URL, or null. */
   coverImage: string | null;
+  /** Registry standing as read; null = the registry could not be read. */
+  registered: boolean | null;
+  active: boolean | null;
 };
 
 /**
@@ -24,7 +28,7 @@ type CollectionSeo = {
  * request so generateMetadata and the page share one read.
  */
 const loadCollectionSeo = cache(async (address: string): Promise<CollectionSeo> => {
-  const empty: CollectionSeo = { name: null, category: null, coverImage: null };
+  const empty: CollectionSeo = { name: null, category: null, coverImage: null, registered: null, active: null };
   if (!/^0x[a-fA-F0-9]{40}$/.test(address.trim())) return empty;
   const result = await guardedRead(
     (async (): Promise<CollectionSeo> => {
@@ -40,6 +44,13 @@ const loadCollectionSeo = cache(async (address: string): Promise<CollectionSeo> 
         name: data?.name?.trim() || null,
         category: data?.category?.trim() || null,
         coverImage,
+        // A failed registry read is unknown, not unregistered; a clean
+        // empty row is confirmed unregistered. Only registered+active
+        // is indexable (see structure-core) — unregistered, delisted
+        // and unreadable collections keep their direct-link page but
+        // stay out of search indexes instead of minting soft-404s.
+        registered: registered.error || !registered.configured ? null : data !== null,
+        active: data ? data.active : null,
       };
     })(),
     4000
@@ -77,9 +88,13 @@ export async function generateMetadata({
   const seo = await loadCollectionSeo(canonicalAddress);
   const { title, description } = collectionTitleDescription(canonicalAddress, seo);
   const image = socialImage(seo.coverImage, `${title} collection artwork`);
+  const indexable = collectionIndexable(
+    collectionRegistryState({ registered: seo.registered, active: seo.active })
+  );
   return {
     title,
     description,
+    ...(indexable ? {} : { robots: { index: false, follow: true } }),
     alternates: { canonical },
     openGraph: {
       type: "website",

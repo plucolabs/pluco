@@ -16,7 +16,7 @@ import { cn } from "@/lib/cn";
  * The wallet is the PLUCO account: one sign-in collects and creates.
  */
 export function WalletButton({ className = "" }: { className?: string }) {
-  const { account, connecting } = useWallet();
+  const { account, connecting, preloadPrivy } = useWallet();
   const [open, setOpen] = useState(false);
   const [intent, setIntent] = useState<"login" | "signup">("login");
   const openerRef = useRef<HTMLButtonElement | null>(null);
@@ -32,18 +32,21 @@ export function WalletButton({ className = "" }: { className?: string }) {
   // the glass gradient plus z-[100] keeps hero content (z-10 wrappers)
   // from showing through or painting over the rows.
   const panelClass =
-    "glass fixed inset-x-3 top-[60px] z-[100] max-h-[calc(100dvh-76px)] overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-ink p-2 shadow-2xl backdrop-blur-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-[52px] sm:max-h-[calc(100dvh-128px)]";
+    "glass fixed inset-x-3 top-[52px] z-[100] max-h-[calc(100dvh-68px)] overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-ink p-2 shadow-2xl backdrop-blur-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-[52px] sm:max-h-[calc(100dvh-128px)]";
 
   // The legacy device wallet (and ethers with it) loads only when the
   // account panel opens — never as part of the shared header bundle.
   useEffect(() => {
     if (!open) return;
+    // Opening the sign-in panel is intent: start the Privy SDK load now
+    // so the email/Google rows enable as fast as possible.
+    preloadPrivy();
     let live = true;
     void import("@/lib/wallet/embedded-wallet")
       .then(({ loadWallet }) => { if (live) setEmbedded(loadWallet()?.address ?? null); })
       .catch(() => { if (live) setEmbedded(null); });
     return () => { live = false; };
-  }, [open]);
+  }, [open, preloadPrivy]);
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
@@ -95,6 +98,9 @@ export function WalletButton({ className = "" }: { className?: string }) {
         <button
           type="button"
           onClick={(event) => togglePanel("login", event.currentTarget)}
+          onMouseEnter={preloadPrivy}
+          onFocus={preloadPrivy}
+          onPointerDown={preloadPrivy}
           aria-haspopup="dialog"
           aria-controls="wallet-connect-panel"
           aria-expanded={open && intent === "login"}
@@ -106,6 +112,9 @@ export function WalletButton({ className = "" }: { className?: string }) {
         <button
           type="button"
           onClick={(event) => togglePanel("signup", event.currentTarget)}
+          onMouseEnter={preloadPrivy}
+          onFocus={preloadPrivy}
+          onPointerDown={preloadPrivy}
           aria-haspopup="dialog"
           aria-controls="wallet-connect-panel"
           aria-expanded={open && intent === "signup"}

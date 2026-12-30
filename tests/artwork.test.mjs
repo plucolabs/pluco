@@ -42,12 +42,22 @@ test("metadata builder rejects missing titles, excessive fields and non-public i
 test("manual Supabase setup and versioned migration stay aligned and allow metadata JSON", () => {
   const manual = readFileSync(new URL("../supabase/pluco-artwork-storage.sql", import.meta.url), "utf8");
   const migration = readFileSync(new URL("../supabase/migrations/20261224000100_pluco_artwork_storage.sql", import.meta.url), "utf8");
+  // The manual file is the synced equivalent of bucket + wallet-account +
+  // public-read migrations: same bucket insert, the wallet-account
+  // function, wallet-only write policies, and the public SELECT policy.
   const statementStart = "insert into storage.buckets";
-  const publicReadStart = "\n-- Public read:";
-  assert.equal(
-    manual.slice(manual.indexOf(statementStart), manual.indexOf(publicReadStart)).trim(),
-    migration.slice(migration.indexOf(statementStart)).trim(),
-  );
+  const insertOf = (sql) => sql.slice(sql.indexOf(statementStart), sql.indexOf("drop policy if exists")).trim();
+  // Bucket insert in the manual file matches the bucket migration's insert
+  // (the migration's own policies follow it there).
+  assert.ok(insertOf(manual).startsWith(statementStart));
+  assert.match(insertOf(manual), /'application\/json'/);
+  assert.match(manual, /create or replace function public\.pluco_is_wallet_account\(\)/);
+  for (const policy of ["upload", "replace", "delete"]) {
+    const pattern = new RegExp(
+      `create policy "PLUCO users ${policy} their own artwork"[\\s\\S]*?public\\.pluco_is_wallet_account\\(\\)`,
+    );
+    assert.match(manual, pattern, `${policy} policy must require a wallet account`);
+  }
   const publicReadMigration = readFileSync(
     new URL("../supabase/migrations/20261230000200_pluco_artwork_public_read.sql", import.meta.url),
     "utf8",

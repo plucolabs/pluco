@@ -65,7 +65,7 @@ const features = [
   {
     icon: ShieldCheck,
     title: "A wallet for every chain",
-    body: "One EVM Wallet: its address works on every supported EVM chain, and it holds Bitcoin too — created with your account or brought from any wallet app.",
+    body: "One EVM Wallet: its address works on the EVM chains PLUCO supports, and it holds Bitcoin too — created with your account or brought from any wallet app.",
   },
   {
     icon: Layers,
@@ -98,7 +98,7 @@ const faqs = [
   },
   {
     q: "Which chain is PLUCO on?",
-    a: "The marketplace runs on Base mainnet: gas is paid in ETH, and prices and sales are denominated in ETH. Your EVM Wallet is one EVM address that works on every supported EVM chain, and it holds Bitcoin too.",
+    a: "The marketplace runs on Base mainnet: gas is paid in ETH, and prices and sales are denominated in ETH. Your EVM Wallet is one EVM address that works on the EVM chains PLUCO supports, and it holds Bitcoin too.",
   },
   {
     q: "How do collectors pay?",
@@ -112,7 +112,7 @@ export function CreatorSteps({ showMore = true }: { showMore?: boolean }) {
       <div className="wrap">
         <div className="mx-auto max-w-[640px] text-center">
           <p className="eyebrow">For creators</p>
-          <h2 className="mt-4 text-balance text-[32px] leading-[1.05] sm:text-[46px]">
+          <h2 className="mt-4 text-balance text-[28px] leading-[1.05] sm:text-[40px]">
             From first upload to first sale in four steps.
           </h2>
           <p className="mt-4 text-[14px] leading-7 text-mute">
@@ -131,7 +131,7 @@ export function CreatorSteps({ showMore = true }: { showMore?: boolean }) {
                 <span className="step-num">{step.n}</span>
                 <step.icon size={18} aria-hidden="true" className="text-mute" />
               </span>
-              <h3 className="mt-4 text-[19px] leading-tight">{step.title}</h3>
+              <h3 className="mt-4 text-[17px] leading-tight">{step.title}</h3>
               <p className="mt-2.5 text-[13px] leading-6 text-mute">{step.body}</p>
             </li>
           ))}
@@ -156,7 +156,7 @@ export function CreatorFeatures() {
         <div className="grid gap-10 lg:grid-cols-[1fr_1.6fr] lg:items-start">
           <div className="lg:sticky lg:top-24">
             <p className="eyebrow">Why PLUCO</p>
-            <h2 className="mt-4 text-balance text-[32px] leading-[1.05] sm:text-[44px]">
+            <h2 className="mt-4 text-balance text-[28px] leading-[1.05] sm:text-[38px]">
               Built for the artist, with the rules in the open.
             </h2>
             <p className="mt-4 max-w-[380px] text-[14px] leading-7 text-mute">
@@ -188,7 +188,7 @@ export function CreatorFaq() {
         <div className="mx-auto max-w-[760px]">
           <div className="text-center">
             <p className="eyebrow">Questions</p>
-            <h2 className="mt-4 text-balance text-[32px] leading-[1.05] sm:text-[42px]">
+            <h2 className="mt-4 text-balance text-[28px] leading-[1.05] sm:text-[37px]">
               Good to know before you launch.
             </h2>
           </div>
@@ -214,7 +214,7 @@ export function CreatorCta() {
         <section className="relative overflow-hidden border-t border-line">
           <div className="wrap relative z-10 flex flex-col items-center py-16 text-center sm:py-24">
         <p className="eyebrow">Make it yours</p>
-        <h2 className="mt-4 max-w-[680px] text-balance text-[34px] leading-[1.04] sm:text-[52px]">
+        <h2 className="mt-4 max-w-[680px] text-balance text-[30px] leading-[1.04] sm:text-[46px]">
           The next piece someone falls for could be yours.
         </h2>
         <p className="mt-4 max-w-[480px] text-[14px] leading-7 text-mute">

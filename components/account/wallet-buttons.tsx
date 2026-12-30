@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, Fingerprint, Loader2, Mail, Wallet } from "lucide-react";
-import { CoinbaseIcon, GoogleIcon, WalletConnectIcon } from "@/components/ui/brand-icons";
+import { CoinbaseIcon, GoogleIcon, MetaMaskIcon, WalletConnectIcon } from "@/components/ui/brand-icons";
 import { useWallet } from "@/components/account/wallet-provider";
 
 export function WalletButtons({
@@ -13,7 +13,11 @@ export function WalletButtons({
   /** Which header button opened this list; Privy login itself is unified. */
   intent?: "login" | "signup";
 }) {
-  const { options, connect, connecting, error, emailWallet } = useWallet();
+  const { options, connect, connecting, error, emailWallet, preloadPrivy } = useWallet();
+  // This list only renders on sign-in surfaces / an opened sign-in
+  // panel, so mounting it is intent: load the Privy SDK now instead
+  // of idle-preloading it for every browse-only visitor.
+  useEffect(() => { preloadPrivy(); }, [preloadPrivy]);
   const [clicked, setClicked] = useState<string | null>(null);
 
   async function choose(id: string) {
@@ -110,18 +114,18 @@ export function WalletButtons({
       </span>
       <span className="h-px min-w-0 flex-1 bg-line" />
     </div>
-    {row("coinbase", <CoinbaseIcon size={20} />, "Coinbase Wallet", "Coinbase Wallet app or extension")}
+    {row("coinbase", <CoinbaseIcon size={18} />, "Coinbase Wallet", "Coinbase Wallet app or extension · all supported EVM chains requested")}
     {row(
       "metamask",
-      <span aria-hidden="true" className="grid h-5 w-5 shrink-0 place-items-center border border-line-strong text-[11px] font-bold">M</span>,
+      <MetaMaskIcon size={18} />,
       "MetaMask",
-      "MetaMask app or extension",
+      "MetaMask app or extension · all supported EVM chains requested",
     )}
     {row(
       "walletconnect",
-      <WalletConnectIcon size={20} />,
+      <WalletConnectIcon size={18} />,
       "WalletConnect",
-      "Bitget, Trust, Rainbow and other wallet apps",
+      "Bitget, Trust, Rainbow and other wallet apps · Base required, other supported chains optional",
     )}
     {injected.length ? (
       <div className="flex items-center gap-3 px-1 py-1" aria-hidden="true">

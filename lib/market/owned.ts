@@ -1,7 +1,7 @@
 "use client";
 
-import { Contract } from "ethers";
-import { readAllRegistry, getProvider } from "@/lib/onchain";
+import { Contract, Interface } from "ethers";
+import { readAllRegistry, getProvider, multicall, mapBounded } from "@/lib/onchain";
 import type { MarketItem } from "./types";
 import { fetchMetadataJson, parseTokenMetadata, type TokenMetadata } from "./uri";
 
@@ -60,12 +60,14 @@ export async function readOwnedItems(address: string): Promise<OwnedItemsResult>
   }
 
   const collections = registry.data;
-  let unsupportedCollections = 0;
-  let partial = false;
   const provider = getProvider();
-  const items: MarketItem[] = [];
 
-  for (const collection of collections) {
+  // Collections scan with bounded concurrency (registry order kept in
+  // the merged result); each returns its own partial/unsupported flags.
+  const perCollection = await mapBounded(collections, 4, async (collection) => {
+    let unsupportedCollections = 0;
+    let partial = false;
+    const items: MarketItem[] = [];
     const contract = new Contract(collection.address, OWNERSHIP_ABI, provider);
     let tokenIds: number[] = [];
     let enumerable = false;
@@ -75,12 +77,16 @@ export async function readOwnedItems(address: string): Promise<OwnedItemsResult>
       const count = Number(balance);
       if (count > MAX_TOKENS_PER_COLLECTION) partial = true;
       const bounded = Math.min(count, MAX_TOKENS_PER_COLLECTION);
-      tokenIds = await mapConcurrent(Array.from({ length: bounded }, (_, index) => index), CONCURRENCY,
-        async (index) => {
-          const tokenId = BigInt(await contract.tokenOfOwnerByIndex(address, index));
-          if (tokenId > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Token ID exceeds the supported portfolio range.");
-          return Number(tokenId);
-        });
+      const iface = new Interface(OWNERSHIP_ABI);
+      const idRows = await multicall(Array.from({ length: bounded }, (_, index) => ({
+        target: collection.address, iface, fragment: "tokenOfOwnerByIndex", args: [address, index],
+      })));
+      tokenIds = idRows.map((row) => {
+        if (!row) throw new Error("Enumerable token read failed.");
+        const tokenId = BigInt(row[0] as bigint);
+        if (tokenId > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Token ID exceeds the supported portfolio range.");
+        return Number(tokenId);
+      });
       enumerable = true;
     } catch {
       // Many ERC-721 contracts do not implement ERC-721 Enumerable.
@@ -119,22 +125,29 @@ export async function readOwnedItems(address: string): Promise<OwnedItemsResult>
         } catch {
           unsupportedCollections++;
           partial = true;
-          continue;
+          return { items, unsupportedCollections, partial };
         }
       }
     }
 
-    const owned = await mapConcurrent(tokenIds, CONCURRENCY, async (tokenId) => {
-      try {
-        if (!enumerable) {
-          const owner = String(await contract.ownerOf(tokenId));
-          if (owner.toLowerCase() !== address.toLowerCase()) return null;
-        }
-        const uri = String(await contract.tokenURI(tokenId));
-        return { tokenId, uri };
-      } catch {
-        return null;
+    // ownerOf (non-enumerable path) + tokenURI batch through
+    // Multicall3: one eth_call per 100 tokens instead of two per token.
+    // A null row drops that token, exactly the old per-token catch.
+    const tokenIface = new Interface(OWNERSHIP_ABI);
+    const tokenRows = await multicall(tokenIds.flatMap((tokenId) => [
+      ...(enumerable ? [] : [{ target: collection.address, iface: tokenIface, fragment: "ownerOf", args: [tokenId] }]),
+      { target: collection.address, iface: tokenIface, fragment: "tokenURI", args: [tokenId] },
+    ]));
+    const stride = enumerable ? 1 : 2;
+    const owned = tokenIds.map((tokenId, index) => {
+      const ownerRow = enumerable ? null : tokenRows[index * stride];
+      const uriRow = tokenRows[index * stride + (stride - 1)];
+      if (!enumerable) {
+        const owner = ownerRow ? String(ownerRow[0]) : "";
+        if (owner.toLowerCase() !== address.toLowerCase()) return null;
       }
+      if (!uriRow) return null;
+      return { tokenId, uri: String(uriRow[0]) };
     });
 
     const matches = owned.filter((entry): entry is { tokenId: number; uri: string } => entry !== null);
@@ -163,13 +176,14 @@ export async function readOwnedItems(address: string): Promise<OwnedItemsResult>
         source: "chain",
       });
     });
-  }
+    return { items, unsupportedCollections, partial };
+  });
 
   return {
-    items,
+    items: perCollection.flatMap((row) => row.items),
     scannedCollections: collections.length,
-    unsupportedCollections,
-    partial,
+    unsupportedCollections: perCollection.reduce((sum, row) => sum + row.unsupportedCollections, 0),
+    partial: perCollection.some((row) => row.partial),
     error: null,
   };
 }

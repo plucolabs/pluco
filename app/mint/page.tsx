@@ -17,6 +17,7 @@ import { getBaseProvider } from "@/lib/rpc";
 import { formatEthExact } from "@/lib/market/format";
 import { classifyTxError } from "@/lib/tx-errors";
 import { classifyCollection, uriAlreadyMinted, type CollectionCapabilities } from "@/components/creator/batch-c-core";
+import { COLLECTION_ARTIFACT } from "@/lib/contracts";
 
 const FEE_INTERFACE = new Interface([
   "function feeBps() view returns (uint96)",
@@ -198,7 +199,7 @@ export default function MintPage() {
   useEffect(() => {
     let live = true;
     const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
-    void fetch(basePath + "/contracts/VectolithOriginals.json")
+    void fetch(basePath + COLLECTION_ARTIFACT.path)
       .then((response) => {
         if (!response.ok) throw new Error("The verified collection ABI could not be loaded.");
         return response.json();
@@ -785,7 +786,7 @@ export default function MintPage() {
                 placeholder="Or paste a collection contract address (0x…)"
                 spellCheck={false}
                 aria-label="Collection contract address"
-                className="focus-ring min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper disabled:opacity-50"
+                className="focus-ring min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper disabled:opacity-50 min-h-11"
               />
               <button
                 type="button"
@@ -898,7 +899,7 @@ export default function MintPage() {
                     disabled={busy}
                     onChange={(e) => setUri(e.target.value)}
                     placeholder="ipfs://… or https://…"
-                    className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper disabled:opacity-50"
+                    className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper disabled:opacity-50 min-h-11"
                   />
                   <span className="mt-2 block text-xs leading-5 text-faint">This must link to a public ERC-721 metadata JSON document containing the piece name and image URL. It is not an image upload field.</span>
                 </label>

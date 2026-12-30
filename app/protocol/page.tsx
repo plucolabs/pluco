@@ -109,7 +109,7 @@ export default function ProtocolPage() {
           <div className="flex flex-wrap items-end justify-between gap-6">
             <div>
               <p className="eyebrow">Architecture</p>
-              <h2 className="mt-4 max-w-[560px] text-[28px] leading-[1.12] sm:text-[36px]">
+              <h2 className="mt-4 max-w-[560px] text-[24px] leading-[1.12] sm:text-[32px]">
                 How collections, sales and payments fit together.
               </h2>
             </div>
@@ -118,7 +118,7 @@ export default function ProtocolPage() {
             {layers.map((l) => (
               <article key={l.k} className="bg-ink p-8">
                 <span className="num text-[11px] tracking-[.18em] text-faint">{l.k}</span>
-                <h3 className="mt-6 text-[19px]">{l.t}</h3>
+                <h3 className="mt-6 text-[17px]">{l.t}</h3>
                 <p className="mt-2 max-w-[420px] text-[13px] leading-6 text-mute">{l.d}</p>
               </article>
             ))}
@@ -129,14 +129,14 @@ export default function ProtocolPage() {
       <section className="border-t border-line bg-surface">
         <div className="wrap py-20">
           <p className="eyebrow">For creators</p>
-          <h2 className="mt-4 text-[28px] leading-[1.12] sm:text-[36px]">Three steps to bring a collection to PLUCO.</h2>
+          <h2 className="mt-4 text-[24px] leading-[1.12] sm:text-[32px]">Three steps to bring a collection to PLUCO.</h2>
           <div className="mt-12 grid gap-px border-y border-line bg-paper/[.06] md:grid-cols-3">
             {steps.map(([t, d], i) => (
               <div key={t} className="bg-surface p-8">
                 <span className="num text-[11px] tracking-[.18em] text-faint">
                   {String(i + 1).padStart(2, "0")}
                 </span>
-                <h3 className="mt-6 text-[19px]">{t}</h3>
+                <h3 className="mt-6 text-[17px]">{t}</h3>
                 <p className="mt-2 text-[13px] leading-6 text-mute">{d}</p>
               </div>
             ))}
@@ -147,7 +147,7 @@ export default function ProtocolPage() {
       <section className="border-t border-line">
         <div className="wrap py-20">
           <p className="eyebrow">Deployed addresses</p>
-          <h2 className="mt-4 text-[28px] leading-[1.12] sm:text-[36px]">Verify, don&apos;t trust.</h2>
+          <h2 className="mt-4 text-[24px] leading-[1.12] sm:text-[32px]">Verify, don&apos;t trust.</h2>
           <div className="mt-10 border-t border-line">
             {contracts.map((c) => (
               <div

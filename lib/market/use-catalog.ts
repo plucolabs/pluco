@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { Catalog, loadCatalog } from "./catalog";
+import type { Catalog } from "./catalog";
 import { loadChainConfig } from "@/lib/chain-config";
-import { explainRpcError, withTimeout } from "@/lib/rpc";
+import { explainRpcError, withTimeout } from "@/lib/rpc-errors";
 
 type CatalogState = {
   loading: boolean;
@@ -36,7 +36,7 @@ function configIdentity(): Promise<string> {
   if (!identityPromise) {
     identityPromise = loadChainConfig()
       .then((config) =>
-        [config.chainId, config.marketplace, config.legacyMarketplace ?? "", config.registry, config.originals]
+        [config.chainId, config.marketplace, config.legacyMarketplace ?? "", config.unifiedMarketplace ?? "", config.registry, config.originals]
           .join(":")
           .toLowerCase()
       )
@@ -123,7 +123,14 @@ async function fetchCatalog(limit: number, force = false): Promise<Catalog> {
   if (!force && shared && shared.limit >= limit && Date.now() - shared.at < FRESH_MS) {
     return shared.promise;
   }
-  const promise = withTimeout(loadCatalog(limit), 30_000, "Reading Base timed out. Retry in a moment.").then(
+  // Dynamic import: the catalog reader pulls ethers + onchain reads.
+  // Browse first-load paints from the stored catalog / loading state
+  // without that chunk; it loads when a read is actually needed.
+  const promise = withTimeout(
+    import("./catalog").then(({ loadCatalog }) => loadCatalog(limit)),
+    30_000,
+    "Reading Base timed out. Retry in a moment."
+  ).then(
     (catalog) => {
       // Generation guard: a superseded read never overwrites fresher state.
       if (gen === generation && !catalog.error) store({ at: Date.now(), limit, identity, catalog });
@@ -195,7 +202,36 @@ export function useCatalog(limit = 220, enabled = true): CatalogState {
     });
     const cached = readStored(limit);
     if (cached && Date.now() - cached.at < FRESH_MS && nonce === 0) return;
-    fetchCatalog(limit, nonce > 0)
+    // Stale-while-revalidate: a stored catalog already painted, so the
+    // revalidation (and its ethers chunk) waits for idle instead of
+    // competing with first paint. Forced reloads and cold loads (no
+    // stored catalog) read immediately.
+    if (cached && nonce === 0) {
+      let cancelled = false;
+      let ran = false;
+      const run = () => {
+        if (cancelled || ran || !live) return;
+        ran = true;
+        void startFetch();
+      };
+      let idleId: number | null = null;
+      const timer = window.setTimeout(run, 2_500);
+      if ("requestIdleCallback" in window) {
+        idleId = window.requestIdleCallback(run, { timeout: 2_500 });
+      }
+      return () => {
+        cancelled = true;
+        live = false;
+        window.clearTimeout(timer);
+        if (idleId !== null && "cancelIdleCallback" in window) window.cancelIdleCallback(idleId);
+      };
+    }
+    void startFetch();
+    return () => {
+      live = false;
+    };
+    function startFetch() {
+      return fetchCatalog(limit, nonce > 0)
       .then((catalog) => {
         if (live) setFetched({ loading: false, catalog, error: catalog.error, at: Date.now() });
       })
@@ -209,9 +245,7 @@ export function useCatalog(limit = 220, enabled = true): CatalogState {
             : { loading: false, catalog: null, error: explainRpcError(err), at: null }
         );
       });
-    return () => {
-      live = false;
-    };
+    }
   }, [limit, nonce, enabled]);
 
   const catalog = fetched.catalog ?? snapshot?.catalog ?? null;

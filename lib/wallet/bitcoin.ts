@@ -944,11 +944,25 @@ export function parsePsbt(psbtHex: string): ParsedPsbt {
   return { tx: unsignedTx, inputs };
 }
 
+export type BitcoinPsbtOutput = {
+  valueSats: bigint;
+  /** Full scriptPubKey hex, so the review can show exactly where sats go. */
+  scriptHex: string;
+  /** Output pays this wallet's own P2WPKH script (change). */
+  isChange: boolean;
+  isOpReturn: boolean;
+};
+
 export type BitcoinPsbtSummary = {
   inputCount: number;
   totalInSats: bigint;
   totalOutSats: bigint;
   feeSats: bigint;
+  /** Sum of outputs paying this wallet back (change). */
+  changeSats: bigint;
+  /** What actually leaves the wallet: totalInSats - changeSats. */
+  netDebitSats: bigint;
+  outputs: BitcoinPsbtOutput[];
 };
 
 const MAX_BITCOIN_CONSENSUS_SATS = 21_000_000n * 100_000_000n;
@@ -1011,12 +1025,22 @@ export function validatePsbtForP2wpkh(psbtHex: string, address: string, publicKe
     totalIn += utxo.value;
   }
   let totalOut = 0n;
+  let changeSats = 0n;
+  const outputs: BitcoinPsbtOutput[] = [];
   for (const output of psbt.tx.outputs) {
     if (output.value < 0n || output.value > MAX_BITCOIN_CONSENSUS_SATS) {
       throw new Error("The Bitcoin transaction has an invalid output value.");
     }
     outputScriptDustCheck(output.script, output.value);
     totalOut += output.value;
+    const isChange = equalBytes(output.script, script);
+    if (isChange) changeSats += output.value;
+    outputs.push({
+      valueSats: output.value,
+      scriptHex: bytesToHex(output.script),
+      isChange,
+      isOpReturn: isOpReturn(output.script),
+    });
   }
   if (totalOut > totalIn) throw new Error("The Bitcoin transaction spends more than its inputs provide.");
   const feeSats = totalIn - totalOut;
@@ -1031,17 +1055,60 @@ export function validatePsbtForP2wpkh(psbtHex: string, address: string, publicKe
     totalInSats: totalIn,
     totalOutSats: totalOut,
     feeSats,
+    changeSats,
+    netDebitSats: totalIn - changeSats,
+    outputs,
   };
 }
 
-/** Validate a LI.FI Bitcoin-source quote's PSBT for this wallet. */
-export function validateLifiBitcoinPsbt(psbtHex: string, address: string, publicKeyHex: string): BitcoinPsbtSummary {
+/**
+ * Validate a LI.FI Bitcoin-source quote's PSBT for this wallet AND bind
+ * it to the quoted amount.
+ *
+ * LI.FI semantics (verified against a real BTC -> Base quote PSBT in
+ * tests/bitcoin.test.mjs): action.fromAmount is the sats the route
+ * consumes — the non-change outputs (bridge deposit + any route-fee
+ * output; the OP_RETURN memo carries 0) sum to exactly fromAmount,
+ * change returns to this wallet, and the miner fee is on top. So the
+ * net debit must satisfy:
+ *
+ *   totalIn - changeToSelf == fromAmount + feeSats
+ *
+ * Anything else — a PSBT that quietly pays extra sats to a third party,
+ * shrinks the change, or adds an output — is rejected before signing,
+ * however plausible its fee looks. There is deliberately no unbound
+ * variant: every LI.FI PSBT validation names the quoted fromAmount.
+ */
+export function validateLifiBitcoinPsbt(
+  psbtHex: string,
+  address: string,
+  publicKeyHex: string,
+  expectedFromAmountSats: bigint,
+): BitcoinPsbtSummary & { fromAmountSats: bigint } {
+  if (typeof expectedFromAmountSats !== "bigint" || expectedFromAmountSats <= 0n) {
+    throw new Error("The Bitcoin quote amount is missing, so the transaction cannot be bound to the quote. Nothing was signed.");
+  }
   const validated = validatePsbtForP2wpkh(psbtHex, address, publicKeyHex);
+  const expectedNetDebit = expectedFromAmountSats + validated.feeSats;
+  if (validated.netDebitSats !== expectedNetDebit) {
+    throw new Error(
+      "The Bitcoin transaction would debit " + validated.netDebitSats.toString() +
+      " sats (inputs " + validated.totalInSats.toString() + " minus change back to you " +
+      validated.changeSats.toString() + "), but the quote is " +
+      expectedFromAmountSats.toString() + " sats plus a " + validated.feeSats.toString() +
+      " sat network fee (" + expectedNetDebit.toString() + " sats total). " +
+      "It does not match the quote, so it was blocked before signing."
+    );
+  }
   return {
     inputCount: validated.inputCount,
     totalInSats: validated.totalInSats,
     totalOutSats: validated.totalOutSats,
     feeSats: validated.feeSats,
+    changeSats: validated.changeSats,
+    netDebitSats: validated.netDebitSats,
+    outputs: validated.outputs,
+    fromAmountSats: expectedFromAmountSats,
   };
 }
 
@@ -1083,13 +1150,22 @@ async function signValidatedPsbt(
   };
 }
 
-/** Sign every P2WPKH input of a validated LI.FI PSBT and return the raw signed transaction. */
+/**
+ * Sign every P2WPKH input of a LI.FI PSBT and return the raw signed
+ * transaction. The PSBT is re-validated AND re-bound to the quoted
+ * fromAmount here, at signing time, so a PSBT swapped in after review
+ * cannot drain more than fromAmount + fee.
+ */
 export async function signPsbtP2wpkh(input: {
   psbtHex: string;
   address: string;
   publicKey: string;
+  expectedFromAmountSats: bigint;
   signHash: BitcoinSigner;
 }): Promise<{ txHex: string; txid: string; feeSats: bigint; totalInSats: bigint; totalOutSats: bigint; inputCount: number }> {
+  // Binding check first (throws on any net-debit mismatch), then the
+  // full structural validation that produces the signing material.
+  validateLifiBitcoinPsbt(input.psbtHex, input.address, input.publicKey, input.expectedFromAmountSats);
   const validated = validatePsbtForP2wpkh(input.psbtHex, input.address, input.publicKey);
   return signValidatedPsbt(validated, input.publicKey, input.signHash);
 }

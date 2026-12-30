@@ -63,6 +63,8 @@ export function TokenIcon({
       aria-hidden="true"
       width={size}
       height={size}
+      loading="lazy"
+      decoding="async"
       onError={() => setFailedUrl(url)}
       className="shrink-0 rounded-full object-cover"
       style={{ width: size, height: size }}
@@ -106,6 +108,8 @@ export function TokenIcon({
           src={badge}
           alt=""
           aria-hidden="true"
+          loading="lazy"
+          decoding="async"
           className="object-cover"
           style={{ width: badgeSize, height: badgeSize }}
         />

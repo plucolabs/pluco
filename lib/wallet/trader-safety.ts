@@ -73,6 +73,27 @@ export function isAllowlistedLifiSpenderOnChain(chainId: number | null | undefin
 }
 
 /**
+ * A LI.FI quote action is bound to the signer only when BOTH
+ * action.fromAddress and action.toAddress are present and exactly the
+ * expected addresses (case-insensitive). For an EVM-source swap both
+ * must be the connected account — the output must land back in the same
+ * wallet, never a third party the quote chose. For a Bitcoin-source
+ * quote, from is the BTC address and to is the EVM account. A missing
+ * address is a mismatch, not a pass.
+ */
+export function lifiActionAddressesBound(
+  action: { fromAddress?: string | null; toAddress?: string | null } | null | undefined,
+  expectedFromAddress: string | null | undefined,
+  expectedToAddress: string | null | undefined,
+): boolean {
+  if (!action || !expectedFromAddress || !expectedToAddress) return false;
+  return (
+    lower(action.fromAddress) === lower(expectedFromAddress) &&
+    lower(action.toAddress) === lower(expectedToAddress)
+  );
+}
+
+/**
  * A token is verified only when a source explicitly said so. Missing,
  * unknown or any other status is unverified and needs acknowledgement;
  * "not flagged" is never treated as verified.
@@ -146,18 +167,27 @@ export const PRICE_IMPACT_WARN_PCT = 3;
  * input and output. Above 5% loss requires a separate confirmation;
  * with no usable reference the caller must warn (illiquid/discovered
  * tokens) and require that same separate confirmation.
+ *
+ * When outMinUsd (the reference value of estimate.toAmountMin, the
+ * worst case the signer actually guarantees) is supplied, the gate is
+ * evaluated on that minimum, not the expected output: a quote whose
+ * expected output looks fine but whose minimum is a >5% loss still
+ * requires the separate confirmation.
  */
 export function priceImpactGate(
   inUsd: number | null | undefined,
-  outUsd: number | null | undefined
+  outUsd: number | null | undefined,
+  outMinUsd?: number | null | undefined
 ): ImpactGate {
+  const effectiveOutUsd =
+    outMinUsd === undefined ? outUsd : outMinUsd;
   if (
-    inUsd === null || inUsd === undefined || outUsd === null || outUsd === undefined ||
-    !Number.isFinite(inUsd) || !Number.isFinite(outUsd) || inUsd <= 0 || outUsd < 0
+    inUsd === null || inUsd === undefined || effectiveOutUsd === null || effectiveOutUsd === undefined ||
+    !Number.isFinite(inUsd) || !Number.isFinite(effectiveOutUsd) || inUsd <= 0 || effectiveOutUsd < 0
   ) {
     return { impactPct: null, level: "no-reference" };
   }
-  const impactPct = (1 - outUsd / inUsd) * 100;
+  const impactPct = (1 - effectiveOutUsd / inUsd) * 100;
   if (impactPct > PRICE_IMPACT_CONFIRM_PCT) return { impactPct, level: "confirm" };
   if (impactPct > PRICE_IMPACT_WARN_PCT) return { impactPct, level: "warn" };
   return { impactPct, level: "ok" };

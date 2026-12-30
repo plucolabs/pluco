@@ -2,6 +2,8 @@ import { FallbackProvider, FetchRequest, JsonRpcProvider } from "ethers";
 import { parsePublicHttpsUrl } from "./market/uri.ts";
 import { evmChainById } from "./chains.ts";
 
+export { explainRpcError, withTimeout } from "./rpc-errors.ts";
+
 /**
  * Base mainnet RPC endpoints for onchain reads, in priority order.
  * A single public endpoint can hang or rate-limit, so reads go through a
@@ -92,23 +94,6 @@ export function getChainProvider(chainId: number): FallbackProvider {
   );
   chainProviders.set(chainId, provider);
   return provider;
-}
-
-/** Reject after `ms` so loading states always resolve to data or an error. */
-export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(message)), ms)),
-  ]);
-}
-
-/** Turn an RPC failure into a short, readable message for the UI. */
-export function explainRpcError(err: unknown, chainName = "Base"): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  if (/could not coalesce|request limit|rate limit|-32011|too many|failed to fetch|network|timeout|timed out/i.test(raw)) {
-    return "Couldn't reach " + chainName + " right now (the public RPC rate-limited the read). Retry in a moment.";
-  }
-  return raw.length > 160 ? raw.slice(0, 160) + "…" : raw;
 }
 
 /** Confirmation wait with a bound, so a stuck receipt cannot spin forever. */

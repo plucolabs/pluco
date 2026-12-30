@@ -40,7 +40,7 @@ export function HomeShowcase({
     <section className="wrap py-10 text-center sm:py-14 lg:py-16">
       <div className="flex flex-col items-center">
           <p className="eyebrow">{eyebrow}</p>
-          <h2 className="mt-3 text-balance text-[26px] leading-[1.1] sm:text-[34px]">{title}</h2>
+          <h2 className="mt-3 text-balance text-[23px] leading-[1.1] sm:text-[30px]">{title}</h2>
           <p className="mt-3 max-w-[480px] text-[13px] leading-6 text-mute">{body}</p>
         <Link href="/explore" className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-[13px] font-semibold text-paper hover:underline">
           View all items <ArrowRight size={14} aria-hidden="true" />
@@ -48,7 +48,7 @@ export function HomeShowcase({
       </div>
 
       {loading ? (
-        <div className="mt-8 flex min-h-[360px] items-center justify-center gap-3 py-10 text-[13px] text-faint">
+        <div className="mt-8 flex min-h-[315px] items-center justify-center gap-3 py-10 text-[13px] text-faint">
           <Loader2 size={14} aria-hidden="true" className="animate-spin" /> Loading artwork…
         </div>
       ) : error && items.length === 0 ? (
@@ -57,7 +57,7 @@ export function HomeShowcase({
         </EmptyState>
       ) : items.length === 0 ? (
         <EmptyState icon={ImageOff} className="mt-8 py-10">
-          <h3 className="mt-4 text-[19px]">The next piece could be yours.</h3>
+          <h3 className="mt-4 text-[17px]">The next piece could be yours.</h3>
           <p className="mt-2 max-w-[420px] text-[13px] leading-6 text-mute">Explore collections or create something to share with the community.</p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
             <Link href="/collections" className="btn-secondary"><LayoutGrid size={14} aria-hidden="true" />Browse collections</Link>

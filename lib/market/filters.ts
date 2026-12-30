@@ -50,7 +50,8 @@ export function matchesFilters(item: MarketItem, filters: FilterState): boolean 
     if (!query.split(/\s+/).every((term) => haystack.includes(term))) return false;
   }
 
-  if (filters.status === "buy-now" && item.priceEth === null) return false;
+  // Buy-now includes USDC listings; the ETH price range below stays ETH-only.
+  if (filters.status === "buy-now" && item.priceEth === null && !(item.listingId !== null && item.priceAmount)) return false;
   if (filters.categories.length && !filters.categories.includes(item.category)) return false;
   if (filters.collections.length && !filters.collections.includes(item.collectionKey)) return false;
 

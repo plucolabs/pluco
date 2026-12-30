@@ -49,7 +49,7 @@ export default function AboutPage() {
               <span className="num text-[11px] tracking-[.18em] text-faint">
                 {String(i + 1).padStart(2, "0")}
               </span>
-              <h2 className="mt-6 text-[19px]">{p.t}</h2>
+              <h2 className="mt-6 text-[17px]">{p.t}</h2>
               <p className="mt-2 text-[13px] leading-6 text-mute">{p.d}</p>
             </div>
           ))}
@@ -60,7 +60,7 @@ export default function AboutPage() {
         <div className="wrap grid gap-14 py-20 lg:grid-cols-[1fr_.9fr]">
           <Reveal>
             <p className="eyebrow">Status</p>
-            <h2 className="mt-4 max-w-[440px] text-[28px] leading-[1.12] sm:text-[34px]">
+            <h2 className="mt-4 max-w-[440px] text-[24px] leading-[1.12] sm:text-[30px]">
               Contracts deployed on Base.
             </h2>
             <p className="mt-5 max-w-[420px] text-[13px] leading-6 text-mute">

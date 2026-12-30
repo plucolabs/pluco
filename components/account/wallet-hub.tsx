@@ -12,6 +12,7 @@ import {
   EVM_CHAINS,
   chainKeyForId,
   chainNameForId,
+  evmChainById,
   explorerAddressUrl,
 } from "@/lib/chains";
 
@@ -27,6 +28,10 @@ export function WalletHub() {
   const receiveIsBitcoin = receiveChain === BITCOIN_CHAIN_ID;
   const receiveAddress = receiveIsBitcoin ? bitcoinAddress : account;
   const receiveLabel = receiveIsBitcoin ? "Bitcoin" : chainNameForId(receiveChain);
+  const nativeSymbol = chainId === null ? "ETH" : evmChainById(chainId)?.nativeSymbol ?? "ETH";
+  const receiveNativeSymbol = receiveIsBitcoin
+    ? "BTC"
+    : evmChainById(receiveChain)?.nativeSymbol ?? "ETH";
 
   const refreshBalance = useCallback(async () => {
     if (!account || !provider) {
@@ -56,9 +61,21 @@ export function WalletHub() {
 
   async function openFunding() {
     if (!account) return;
+    if (!receiveAddress) {
+      setNotice(receiveIsBitcoin
+        ? (isEmbeddedWallet
+          ? "The wallet's Bitcoin address is not ready yet, so there is nothing to copy. Reload the page if it does not appear."
+          : "Bitcoin is part of the email, Google or passkey account wallet. This external wallet has no Bitcoin address in this session — pick an EVM network to copy its address.")
+        : "No address is available to copy yet.");
+      return;
+    }
     const copied = await copyAddress();
     if (copied) {
-      setNotice("Address copied. Send the chain's token on any supported EVM chain to it, or BTC to the wallet's Bitcoin address, or use the Buy feature inside your wallet app. PLUCO does not sell crypto.");
+      setNotice(isEmbeddedWallet
+        ? "Address copied. PLUCO does not sell crypto and this account wallet has no built-in buy feature: buy on an exchange or in another wallet app you control, then send " +
+          receiveNativeSymbol + " on " + receiveLabel + " to this address. Start with a small test amount."
+        : "Address copied. PLUCO does not sell crypto. If your wallet app offers a Buy feature, funds bought there land in the same external wallet; otherwise send " +
+          receiveNativeSymbol + " on " + receiveLabel + " to this address. Start with a small test amount.");
     }
   }
 
@@ -80,11 +97,11 @@ export function WalletHub() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="eyebrow">Wallet</p>
-          <h2 className="mt-2 text-[24px]">{account ? "EVM Wallet" : "Log in or sign up"}</h2>
+          <h2 className="mt-2 text-[21px]">{account ? "EVM Wallet" : "Log in or sign up"}</h2>
           <p className="mt-2 max-w-[560px] text-[13px] leading-6 text-mute">
             {account
-              ? "One EVM Wallet: one EVM address that works on every supported EVM chain, and Bitcoin held in the same wallet at its Bitcoin address. PLUCO never asks for your recovery phrase or private key."
-              : "Continue with email, Google or a passkey and an EVM Wallet is created for you — one wallet for every supported EVM chain plus Bitcoin, synced across devices — or connect a wallet app you already own. PLUCO never asks for your recovery phrase or private key."}
+              ? "One EVM Wallet: one EVM address that works on the EVM chains PLUCO supports, and Bitcoin held in the same wallet at its Bitcoin address. PLUCO never asks for your recovery phrase or private key."
+              : "Continue with email, Google or a passkey and an EVM Wallet is created for you — one wallet for the EVM chains PLUCO supports plus Bitcoin, synced across devices — or connect a wallet app you already own. PLUCO never asks for your recovery phrase or private key."}
           </p>
         </div>
         {account ? (
@@ -101,20 +118,24 @@ export function WalletHub() {
         <div className="mt-6 grid gap-4 sm:grid-cols-[1fr_auto]">
           <div className="rounded-xl border border-line bg-ink p-4">
             <p className="text-[11px] text-faint">EVM Wallet address</p>
-            <p className="num mt-2 break-all text-[14px] text-paper">{receiveAddress}</p>
+            <p className="num mt-2 break-all text-[14px] text-paper">
+              {receiveAddress ?? (receiveIsBitcoin ? "Bitcoin address not available in this session" : "—")}
+            </p>
             <p className="mt-2 text-[11px] leading-5 text-mute">
               {receiveIsBitcoin
                 ? "Receive only Bitcoin at this address."
-                : "The same EVM address works on every supported EVM chain."}
+                : "The same EVM address works on the EVM chains PLUCO supports."}
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" onClick={() => void copyAddress()} className="btn-secondary">
-                <Copy size={13} /> {receiveIsBitcoin ? "Copy BTC address" : "Copy address"}
-              </button>
-              <a className="btn-secondary" href={explorerAddressUrl(receiveChain, receiveAddress ?? "")} target="_blank" rel="noreferrer">
-                <ExternalLink size={13} /> {receiveIsBitcoin ? "Mempool.space" : receiveLabel + " explorer"}
-              </a>
-            </div>
+            {receiveAddress ? (
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={() => void copyAddress()} className="btn-secondary">
+                  <Copy size={13} /> {receiveIsBitcoin ? "Copy BTC address" : "Copy address"}
+                </button>
+                <a className="btn-secondary" href={explorerAddressUrl(receiveChain, receiveAddress)} target="_blank" rel="noreferrer">
+                  <ExternalLink size={13} /> {receiveIsBitcoin ? "Mempool.space" : receiveLabel + " explorer"}
+                </a>
+              </div>
+            ) : null}
             <label className="mt-4 grid gap-1 border-t border-line pt-4 text-[11px] text-faint">
               Network to receive on
               <select
@@ -140,8 +161,8 @@ export function WalletHub() {
           </div>
           <div className="rounded-xl border border-line bg-ink p-4 sm:min-w-[190px]">
             <p className="text-[11px] text-faint">{onBase ? "Balance on Base" : "Balance on " + currentChainName}</p>
-            <p className="num mt-2 break-all text-[25px] leading-tight text-paper">
-              {refreshing && balance === null ? "…" : balance === null ? "— ETH" : balance + " ETH"}
+            <p className="num mt-2 break-all text-[22px] leading-tight text-paper">
+              {refreshing && balance === null ? "…" : balance === null ? "— " + nativeSymbol : balance + " " + nativeSymbol}
             </p>
             <button type="button" onClick={() => void refreshBalance()} disabled={refreshing} className="mt-1 inline-flex min-h-11 items-center gap-2 text-[12px] text-body hover:text-paper disabled:opacity-60">
               <RefreshCw size={12} aria-hidden="true" className={refreshing ? "animate-spin" : undefined} /> Refresh
@@ -184,7 +205,7 @@ export function WalletHub() {
       {notice && <p role="status" className="mt-3 text-[12px] leading-5 text-mute">{notice}</p>}
       <div className="mt-5 border-t border-line pt-4">
         <p className="text-[12px] leading-6 text-mute">
-          <strong className="font-medium text-paper">Import an existing wallet:</strong> open your trusted wallet app, use its Import wallet flow, and then return here to connect it. PLUCO never asks for your recovery phrase or private key. To fund this EVM Wallet, use its own Buy feature or send the chain&apos;s token on any supported chain to the address above.
+          <strong className="font-medium text-paper">Import an existing wallet:</strong> open your trusted wallet app, use its Import wallet flow, and then return here to connect it. PLUCO never asks for your recovery phrase or private key. PLUCO does not sell crypto: fund the account wallet by buying on an exchange or in another wallet app and sending to its address on the exact network; an external wallet app&apos;s own Buy feature, if it has one, funds that external wallet.
         </p>
       </div>
     </section>

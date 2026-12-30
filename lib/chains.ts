@@ -392,8 +392,8 @@ export function addChainParams(chain: EvmChain): {
 // Curated, verified tokens per chain (native first) from the verified LI.FI
 // token list read 2026-12-30; Base entries match lib/tokens.ts.
 const L = {
-  eth: "/tokens/eth.png", usdc: "/tokens/usdc.png", usdt: "/tokens/usdt.png", dai: "/tokens/dai.png", wbtc: "/tokens/wbtc.png",
-  link: "/tokens/link.png", uni: "/tokens/uni.png", aave: "/tokens/aave.png", aero: "/tokens/aero.png", cbbtc: "/tokens/cbbtc.webp",
+  eth: "/tokens/eth.webp", usdc: "/tokens/usdc.webp", usdt: "/tokens/usdt.webp", dai: "/tokens/dai.webp", wbtc: "/tokens/wbtc.webp",
+  link: "/tokens/link.webp", uni: "/tokens/uni.webp", aave: "/tokens/aave.webp", aero: "/tokens/aero.webp", cbbtc: "/tokens/cbbtc.webp",
   arb: "https://static.debank.com/image/coin/logo_url/arbitrum/854f629937ce94bebeb2cd38fb336de7.png",
   op: "https://optimistic.etherscan.io/token/images/optimism_32.png",
   pol: "https://static.debank.com/image/matic_token/logo_url/matic/6f5a6b6f0732a7a235131bd7804d357c.png",

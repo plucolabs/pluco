@@ -181,7 +181,7 @@ test("merge: >20% deviation from CoinGecko replaces price and drops pool stats",
 
 test("Retry-After parsing honours seconds, dates and the cap", async () => {
   const { parseRetryAfterMs, PAIR_LIST_INTERVAL_MS } = await import("../lib/token-prices.ts");
-  assert.equal(PAIR_LIST_INTERVAL_MS, 60_000);
+  assert.equal(PAIR_LIST_INTERVAL_MS, 300_000);
   assert.equal(parseRetryAfterMs("30"), 30_000);
   assert.equal(parseRetryAfterMs("9999"), 120_000);
   assert.equal(parseRetryAfterMs(null), null);

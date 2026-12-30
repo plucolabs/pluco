@@ -7,6 +7,7 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
+import { fetchEvidenceDocument, safeEvidenceHref } from "@/lib/claim-validation";
 
 const ABI = [
   "event CreatorClaimed(bytes32 indexed claimId,address indexed collection,uint256 indexed tokenId,address creator,bytes32 statementHash,bytes32 contentHash,uint64 validUntil,uint256 nonce,string evidenceURI)",
@@ -56,12 +57,14 @@ type ReportRow = {
 
 type WindowResult = { claims: ClaimRow[]; reports: ReportRow[] };
 
-/** Only https/ipfs/ar evidence URIs become links; anything else onchain stays inert text. */
+/**
+ * Sanitized href for an onchain evidence URI: only a public https URL, a
+ * real-CID ipfs:// URI (via gateway) or a well-formed ar:// URI becomes
+ * a link; anything else onchain (http, private hosts, javascript:,
+ * placeholder CIDs, malformed Arweave ids) stays inert text.
+ */
 function externalURI(uri: string): string | null {
-  if (uri.startsWith("ipfs://")) return "https://ipfs.io/ipfs/" + uri.slice(7);
-  if (uri.startsWith("ar://")) return "https://arweave.net/" + uri.slice(5);
-  if (/^https:\/\/[^\s]+$/.test(uri)) return uri;
-  return null;
+  return safeEvidenceHref(uri);
 }
 
 function EvidenceLink({ uri, label, className }: { uri: string; label: string; className: string }) {
@@ -75,14 +78,19 @@ function EvidenceLink({ uri, label, className }: { uri: string; label: string; c
 }
 
 async function verifyReportEvidence(uri: string, reason: string): Promise<void> {
-  const url = externalURI(uri);
-  if (!url) throw new Error("Provide a public HTTPS, IPFS or Arweave report document URI.");
-  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error("The public report document could not be fetched. Check its URI and CORS access.");
-  const declaredLength = Number(response.headers.get("content-length") || "0");
-  if (declaredLength > 1_000_000) throw new Error("Report document exceeds the 1 MB verification limit.");
-  const body = await response.text();
-  if (body.length > 1_000_000) throw new Error("Report document exceeds the 1 MB verification limit.");
+  // Public-https guard + capped streaming read (manual redirects, every
+  // hop re-validated); ipfs/ar shapes are validated before any fetch.
+  let body: string;
+  try {
+    body = await fetchEvidenceDocument(uri);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    throw new Error(
+      /Provide a public/.test(message)
+        ? "Provide a public HTTPS, IPFS or Arweave report document URI."
+        : "The public report document could not be fetched within the 1 MB verification limit. Check its URI and CORS access."
+    );
+  }
   let documentReason = body;
   try {
     const parsed = JSON.parse(body) as Record<string, unknown>;
@@ -198,7 +206,7 @@ function ReportForm({ claimId, contractAddress, onSubmitted }: {
     setMessage("");
     if (!account || !provider) { setMessage("Connect a wallet to submit a public report."); return; }
     if (reason.trim().length < 12) { setMessage("Describe the concern in at least 12 characters."); return; }
-    if (!/^(https:\/\/|ipfs:\/\/|ar:\/\/)[^\s]{1,504}$/.test(evidenceURI)) {
+    if (!safeEvidenceHref(evidenceURI)) {
       setMessage("Provide a public HTTPS, IPFS or Arweave report document URI.");
       return;
     }

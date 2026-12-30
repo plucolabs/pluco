@@ -161,7 +161,7 @@ export function EmptyState({
         <span className="grid h-11 w-11 place-items-center rounded-full border border-line bg-surface text-mute">
           <Icon size={18} aria-hidden="true" />
         </span>
-        {title ? <h2 className="mt-4 text-[18px]">{title}</h2> : null}
+        {title ? <h2 className="mt-4 text-[16px]">{title}</h2> : null}
         {children}
       </div>
     </div>

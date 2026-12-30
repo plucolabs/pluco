@@ -103,6 +103,8 @@ export type CollectionProfileInput = {
   website?: string;
   twitter?: string;
   discord?: string;
+  instagram?: string;
+  telegram?: string;
   /** Standard contract-level link; defaults to the website when omitted. */
   externalLink?: string;
 };
@@ -126,6 +128,8 @@ export type CollectionProfileMetadata = {
   website?: string;
   twitter?: string;
   discord?: string;
+  instagram?: string;
+  telegram?: string;
 };
 
 function profileUrl(value: string | undefined, label: string): string | undefined {
@@ -168,14 +172,85 @@ export function buildCollectionProfile(input: CollectionProfileInput): Collectio
   if (twitter) profile.twitter = twitter;
   const discord = profileUrl(input.discord, "Discord");
   if (discord) profile.discord = discord;
+  // Social links are host-allowlisted at publish time too, so a profile
+  // can never point an "Instagram" button at a lookalike host.
+  const instagram = (input.instagram ?? "").trim().replace(/^@/, "");
+  if (instagram) {
+    if (/^[A-Za-z0-9._]{1,30}$/.test(instagram) && !instagram.startsWith(".") && !instagram.endsWith(".")) {
+      profile.instagram = "https://www.instagram.com/" + instagram + "/";
+    } else {
+      const url = profileUrl(instagram, "Instagram");
+      if (!url || !["instagram.com", "www.instagram.com"].includes(new URL(url).hostname.toLowerCase()))
+        throw new Error("Enter an Instagram handle or a full https://www.instagram.com/ URL.");
+      profile.instagram = url;
+    }
+  }
+  const telegram = (input.telegram ?? "").trim().replace(/^@/, "");
+  if (telegram) {
+    if (/^[A-Za-z0-9_]{5,32}$/.test(telegram)) {
+      profile.telegram = "https://t.me/" + telegram;
+    } else {
+      const url = profileUrl(telegram, "Telegram");
+      if (!url || !["t.me", "telegram.me", "www.telegram.me"].includes(new URL(url).hostname.toLowerCase()))
+        throw new Error("Enter a Telegram handle or a full https://t.me/ URL.");
+      profile.telegram = url;
+    }
+  }
   return profile;
 }
 
-export function validateArtworkFile(file: { type: string; size: number }): string | null {
+/**
+ * Sniff an image type from its magic bytes (first 12+ bytes), or null
+ * when the header matches none of PNG/JPEG/WebP/GIF. The declared MIME
+ * type is attacker-controlled; the header is what storage and other
+ * marketplaces will actually serve.
+ */
+export function sniffArtworkImageType(header: Uint8Array): string | null {
+  const startsWith = (bytes: number[], offset = 0) =>
+    bytes.every((byte, index) => header[offset + index] === byte);
+  if (header.length >= 8 && startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  if (header.length >= 3 && startsWith([0xff, 0xd8, 0xff])) return "image/jpeg";
+  if (header.length >= 6 && startsWith([0x47, 0x49, 0x46, 0x38]) && (header[4] === 0x37 || header[4] === 0x39) && header[5] === 0x61) return "image/gif";
+  if (header.length >= 12 && startsWith([0x52, 0x49, 0x46, 0x46]) && startsWith([0x57, 0x45, 0x42, 0x50], 8)) return "image/webp";
+  return null;
+}
+
+export function validateArtworkFile(
+  file: { type: string; size: number },
+  header?: Uint8Array | null,
+): string | null {
   if (!IMAGE_TYPES[file.type]) return "Choose a PNG, JPEG, WebP or GIF image.";
   if (file.size <= 0) return "The selected image is empty.";
   if (file.size > MAX_ARTWORK_BYTES) return "The image must be 10 MB or smaller.";
+  if (header !== undefined && header !== null) {
+    const sniffed = sniffArtworkImageType(header);
+    if (sniffed !== file.type) {
+      return "The selected file's contents do not match its declared image type, so it was not uploaded. Choose a real PNG, JPEG, WebP or GIF image.";
+    }
+  }
   return null;
+}
+
+/**
+ * validateArtworkFile plus a magic-byte check of the actual file
+ * header, read client-side before upload. This stops a renamed
+ * non-image (or a different image type than declared) from reaching
+ * public storage under an image MIME type; it is a client-side check,
+ * not a substitute for server-side content verification (see
+ * SECURITY.md, upload-abuse residual).
+ */
+export async function validateArtworkFileContents(
+  file: { type: string; size: number; slice: (start: number, end: number) => { arrayBuffer: () => Promise<ArrayBuffer> } },
+): Promise<string | null> {
+  const basic = validateArtworkFile(file);
+  if (basic) return basic;
+  let header: Uint8Array;
+  try {
+    header = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  } catch {
+    return "The selected image could not be read. Choose it again.";
+  }
+  return validateArtworkFile(file, header);
 }
 
 export function artworkExtension(mimeType: string): string | null {

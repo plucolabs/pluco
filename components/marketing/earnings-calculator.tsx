@@ -8,7 +8,6 @@
 
 import { useEffect, useState } from "react";
 import { Calculator } from "lucide-react";
-import { readMarketFee } from "@/lib/onchain";
 import { saleSplitTotals } from "@/lib/earnings";
 import { formatEth } from "@/lib/market/format";
 
@@ -21,7 +20,7 @@ export function EarningsCalculator() {
 
   useEffect(() => {
     let live = true;
-    void readMarketFee()
+    void import("@/lib/onchain").then(({ readMarketFee }) => readMarketFee())
       .then((fee) => {
         if (!live) return;
         if (fee === null) setFeeFailed(true);
@@ -45,7 +44,7 @@ export function EarningsCalculator() {
       <div className="wrap grid gap-10 lg:grid-cols-2 lg:items-center">
         <div>
           <p className="eyebrow">Creator earnings</p>
-          <h2 className="mt-4 text-balance text-[32px] leading-[1.05] sm:text-[44px]">
+          <h2 className="mt-4 text-balance text-[28px] leading-[1.05] sm:text-[38px]">
             See exactly what a sale pays you.
           </h2>
           <p className="mt-4 max-w-[460px] text-[14px] leading-7 text-mute">

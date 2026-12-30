@@ -2,6 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { CURATED_TOKENS, NATIVE_ETH } from "./tokens.ts";
+import { noteFeedEthUsd } from "./eth-price.ts";
 
 /**
  * Live USD prices for the curated Base tokens.
@@ -27,9 +28,11 @@ import { CURATED_TOKENS, NATIVE_ETH } from "./tokens.ts";
 export const PRICE_POLL_MS = 20_000;
 export const PRICE_BACKOFF_CAP_MS = 120_000;
 const COINGECKO_MIN_INTERVAL_MS = 60_000;
-/** Full pair lists (deep-pool selection) refresh at most once a minute;
- *  the 20s price poll reuses the cached lists between refreshes. */
-export const PAIR_LIST_INTERVAL_MS = 60_000;
+/** Full pair lists (deep-pool selection) refresh at most every five
+ *  minutes; the 20s price poll reuses the cached lists between
+ *  refreshes (deep pools move slowly; this cuts five requests a
+ *  minute to one). */
+export const PAIR_LIST_INTERVAL_MS = 300_000;
 const FETCH_TIMEOUT_MS = 10_000;
 
 export type TokenPrice = {
@@ -396,7 +399,7 @@ async function fetchJson(url: string): Promise<unknown> {
 async function poll(): Promise<void> {
   try {
     // Batches and (when due) pair lists run in parallel, not in series.
-    // Pair lists refresh at most every 60s; a pair-list failure backs
+    // Pair lists refresh at most every five minutes; a pair-list failure backs
     // off (honouring Retry-After) and the cached lists keep serving
     // deep-pool selection meanwhile.
     const pairDue = Date.now() - pairListsAt >= PAIR_LIST_INTERVAL_MS && Date.now() >= pairNextAllowedAt;
@@ -443,6 +446,13 @@ async function poll(): Promise<void> {
     }
     failures = 0;
     retryAfterMs = 0;
+    // Share the WETH-derived ETH/USD rate with useEthUsd consumers so
+    // pages mounting this feed do not also poll CoinGecko for ETH/USD.
+    noteFeedEthUsd(
+      prices[NATIVE_ETH]?.priceUsd ??
+      prices["0x4200000000000000000000000000000000000006"]?.priceUsd ??
+      null
+    );
     setState({
       prices, updatedAt: Date.now(), stale: false, loading: false,
       pairListsAt,

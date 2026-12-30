@@ -81,7 +81,7 @@ export function TokenMarketList() {
 
   return (
     <section>
-      <h2 className="flex items-center gap-2 text-[18px] font-semibold"><Coins size={18} aria-hidden="true" className="text-mute" />Major Base-ecosystem tokens</h2>
+      <h2 className="flex items-center gap-2 text-[16px] font-semibold"><Coins size={18} aria-hidden="true" className="text-mute" />Major Base-ecosystem tokens</h2>
       <p className="mt-1 text-[11.5px] leading-5 text-faint">
         Native ETH, wrapped/staked ETH, stablecoins and major Base tokens. Prices update
         live from Base pools every 20 seconds.
@@ -101,7 +101,7 @@ export function TokenMarketList() {
                 onClick={() => setSelected(open ? null : token.symbol)}
                 className="flex min-w-0 flex-1 items-center gap-3 text-left"
               >
-                <TokenIcon symbol={token.symbol} address={token.address} size={40} chain="base" />
+                <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
                 <span className="min-w-0 flex-1">
                   <span className="block break-words text-[13px] font-medium text-paper">{token.name}</span>
                   <span className="num flex items-center gap-1 text-[11px] text-mute">

@@ -144,7 +144,22 @@ export async function ensureWalletSupabaseSession(
     throw new Error("Could not check your PLUCO wallet session: " + sessionError.message + " Nothing was uploaded.");
   }
   const link = readLink();
-  if (existing.session && walletLinkMatches(link, wallet, existing.session.user.id)) {
+  // Reuse only when BOTH the local link and the session's own web3
+  // identity name this wallet. The local link alone is browser storage
+  // (editable, and possibly stale after an account switch), so it must
+  // never be the only evidence that a stored session is this wallet's.
+  const existingWallet = existing.session
+    ? walletIdentityAddress(
+        existing.session.user.identities as unknown as
+          | { id?: string | null; provider?: string | null; identity_data?: Record<string, unknown> | null }[]
+          | undefined,
+      )
+    : null;
+  if (
+    existing.session &&
+    existingWallet === wallet &&
+    walletLinkMatches(link, wallet, existing.session.user.id)
+  ) {
     return { supabase, userId: existing.session.user.id };
   }
   if (existing.session) {

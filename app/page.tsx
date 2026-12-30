@@ -52,7 +52,7 @@ export default function HomePage() {
         <div className="wrap py-12 sm:py-16">
           <div className="mx-auto max-w-[640px] text-center">
             <p className="eyebrow">Onchain, right now</p>
-            <h2 className="mt-3 text-balance text-[26px] leading-[1.08] sm:text-[34px]">
+            <h2 className="mt-3 text-balance text-[23px] leading-[1.08] sm:text-[30px]">
               A live market, not a waitlist.
             </h2>
           </div>

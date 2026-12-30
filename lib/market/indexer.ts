@@ -18,7 +18,6 @@
  */
 
 import { useEffect, useState } from "react";
-import { marketplaceAddresses, readMarketActivityRange, readMarketHead } from "./activity";
 import {
   aggregateLifetime,
   coveragePercent,
@@ -97,6 +96,10 @@ function startScan() {
     let failures = 0;
     let cache = current?.cache ?? emptyIndex();
     try {
+      // Dynamic import: activity reads pull ethers; the lifetime scan
+      // is background work and must not weigh down browse first-load.
+      const { marketplaceAddresses, readMarketActivityRange, readMarketHead } =
+        await import("./activity");
       // Resolve the marketplace set first so the cache read is keyed to
       // it; nothing unkeyed is ever published as current history.
       const addresses = await marketplaceAddresses();

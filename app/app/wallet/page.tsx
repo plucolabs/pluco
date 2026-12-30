@@ -4,7 +4,7 @@
  * Portfolio: the account's EVM Wallet — one wallet across every supported
  * EVM chain and Bitcoin.
  *
- * ONE EVM address works on every EVM chain below; the account wallet also
+ * ONE EVM address works on each of those chains below; the account wallet also
  * holds Bitcoin at its Bitcoin address. Both are one wallet: one balance
  * list (grouped and filterable by chain, with the total in one place), one
  * Receive (network picker covering every EVM chain and Bitcoin), one Send
@@ -18,6 +18,10 @@ import { Check, Copy, ExternalLink, Loader2, QrCode, RefreshCw } from "lucide-re
 import Link from "next/link";
 import { WalletPanel } from "@/components/account/wallet-panel";
 import { EmbeddedWalletSetup } from "@/components/account/embedded-wallet-setup";
+import { AccountSettings } from "@/components/account/account-settings";
+import { WalletActivity } from "@/components/account/wallet-activity";
+import { ApprovalsManager } from "@/components/account/approvals-manager";
+import { NftHoldings } from "@/components/account/nft-holdings";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { WalletRecovery } from "@/components/account/wallet-recovery";
 import { WalletSend, type WalletSendAsset } from "@/components/account/wallet-send";
@@ -39,9 +43,28 @@ import {
   formatBtc,
   readBitcoinBalance,
   readChainHoldings,
+  readChainTokenBalances,
   type BitcoinAddressStats,
   type ChainHoldings,
 } from "@/lib/wallet/multichain";
+import {
+  fetchPortfolioPrices,
+  portfolioTotal,
+  priceKey,
+  priceUpdatedLabel,
+  type PortfolioPrices,
+  type PortfolioTotalRow,
+} from "@/lib/wallet/prices";
+import {
+  addCustomToken,
+  loadCustomTokens,
+  removeCustomToken,
+  saveCustomTokens,
+  type CustomToken,
+} from "@/lib/wallet/custom-tokens";
+import { readToken } from "@/lib/wallet/assets";
+import { getChainProvider } from "@/lib/rpc";
+import { bip21Uri, eip681Uri } from "@/lib/wallet/send-helpers";
 import { truncateDecimal } from "@/lib/wallet/trader-safety";
 import { NATIVE_ETH, tokenBySlug, tokenPagePath } from "@/lib/tokens";
 import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
@@ -73,6 +96,16 @@ export default function AppWallet() {
   const [receiveChain, setReceiveChain] = useState<number>(8453);
   const [receiveCopied, setReceiveCopied] = useState(false);
   const [receiveQr, setReceiveQr] = useState(false);
+  const [receiveAmount, setReceiveAmount] = useState("");
+  const [btcCopied, setBtcCopied] = useState(false);
+  const [prices, setPrices] = useState<PortfolioPrices | null>(null);
+  const [customTokens, setCustomTokens] = useState<CustomToken[]>([]);
+  const [customBalances, setCustomBalances] = useState<Record<string, bigint | null>>({});
+  const [importChain, setImportChain] = useState<number>(8453);
+  const [importAddress, setImportAddress] = useState("");
+  const [importBusy, setImportBusy] = useState(false);
+  const [importFailure, setImportFailure] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const priceFeed = useTokenPrices();
   const generation = useRef(0);
   const previousAccount = useRef<string | null>(account);
@@ -90,6 +123,11 @@ export default function AppWallet() {
         setReceiveQr(false);
         setChainFilter("all");
         setReceiveChain(8453);
+        setReceiveAmount("");
+        setCustomTokens(account ? loadCustomTokens(account) : []);
+        setCustomBalances({});
+        setImportFailure(null);
+        setImportNotice(null);
       });
     }
   }, [account]);
@@ -147,6 +185,124 @@ export default function AppWallet() {
     queueMicrotask(() => void loadBitcoin());
   }, [loadBitcoin]);
 
+  useEffect(() => {
+    queueMicrotask(() => setCustomTokens(account ? loadCustomTokens(account) : []));
+  }, [account]);
+
+  const loadPrices = useCallback(async (force = false) => {
+    if (!account) return;
+    const current = generation.current;
+    try {
+      const next = await fetchPortfolioPrices(
+        customTokens.map((token) => ({ chainId: token.chainId, address: token.address, symbol: token.symbol })),
+        force,
+      );
+      if (generation.current === current) setPrices(next);
+    } catch {
+      // fetchPortfolioPrices already converts source failures into an
+      // honest stale/empty state; nothing else to surface here.
+    }
+  }, [account, customTokens]);
+
+  useEffect(() => {
+    queueMicrotask(() => void loadPrices());
+  }, [loadPrices]);
+
+  const loadCustomBalances = useCallback(async () => {
+    if (!account || !customTokens.length) {
+      setCustomBalances({});
+      return;
+    }
+    const current = generation.current;
+    const byChain = new Map<number, CustomToken[]>();
+    for (const token of customTokens) {
+      byChain.set(token.chainId, [...(byChain.get(token.chainId) ?? []), token]);
+    }
+    const next: Record<string, bigint | null> = {};
+    await Promise.all([...byChain.entries()].map(async ([chainId, tokens]) => {
+      try {
+        const balances = await readChainTokenBalances(
+          chainId,
+          tokens.map((token) => ({
+            chainId, symbol: token.symbol, name: token.name, address: token.address,
+            decimals: token.decimals, logo: "", verificationStatus: "verified" as const,
+          })),
+          account,
+        );
+        tokens.forEach((token, index) => {
+          next[chainId + ":" + token.address.toLowerCase()] = balances[index] ?? null;
+        });
+      } catch {
+        tokens.forEach((token) => {
+          next[chainId + ":" + token.address.toLowerCase()] = null;
+        });
+      }
+    }));
+    if (generation.current === current) setCustomBalances(next);
+  }, [account, customTokens]);
+
+  useEffect(() => {
+    queueMicrotask(() => void loadCustomBalances());
+  }, [loadCustomBalances]);
+
+  /** Refresh everything: EVM balances, Bitcoin, custom tokens and prices. */
+  const refreshAll = useCallback(async () => {
+    await Promise.all([loadAll(), loadBitcoin(), loadCustomBalances(), loadPrices(true)]);
+  }, [loadAll, loadBitcoin, loadCustomBalances, loadPrices]);
+
+  async function importCustomToken() {
+    if (!account || importBusy) return;
+    setImportBusy(true);
+    setImportFailure(null);
+    setImportNotice(null);
+    try {
+      const address = importAddress.trim();
+      if (!/^0x[0-9a-fA-F]{40}$/.test(address) || /^0x0{40}$/i.test(address)) {
+        throw new Error("Enter a valid token contract address (not the zero address).");
+      }
+      const chainName = chainNameForId(importChain);
+      const provider = getChainProvider(importChain);
+      const code = await provider.getCode(address).catch(() => {
+        throw new Error("Could not read " + chainName + " right now (RPC failure), so the token was not imported. Try again in a moment.");
+      });
+      if (!code || code === "0x") {
+        throw new Error("No contract exists at that address on " + chainName + ", so it cannot be a token there. Check the network and full address.");
+      }
+      // Validated onchain: name/symbol/decimals/balance must all answer.
+      const token = await readToken(address, account, provider as unknown as Parameters<typeof readToken>[2])
+        .catch(() => {
+          throw new Error("That contract did not answer as an ERC-20 on " + chainName + " (name/symbol/decimals/balance), so it was not imported.");
+        });
+      const next = addCustomToken(customTokens, {
+        chainId: importChain,
+        address: token.address,
+        symbol: token.symbol,
+        name: token.name,
+        decimals: token.decimals,
+      });
+      if (!next) throw new Error("Custom token limit reached (50). Remove one before importing another.");
+      if (next === customTokens) {
+        setImportNotice(token.symbol + " on " + chainName + " is already in your wallet list.");
+      } else {
+        setCustomTokens(saveCustomTokens(account, next));
+        setImportNotice(
+          "Imported " + token.symbol + " (" + token.name + ") on " + chainName +
+          ". Custom tokens are unverified — confirm the full contract address before sending or trading.",
+        );
+      }
+      setImportAddress("");
+    } catch (cause) {
+      setImportFailure(cause instanceof Error ? cause.message : "Import failed. Nothing was added.");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  function removeImported(token: CustomToken) {
+    if (!account) return;
+    setCustomTokens(saveCustomTokens(account, removeCustomToken(customTokens, token.chainId, token.address)));
+  }
+
   async function copyText(value: string, onCopied: (ok: boolean) => void) {
     try {
       await navigator.clipboard.writeText(value);
@@ -162,32 +318,66 @@ export default function AppWallet() {
   const currentChainName = chainId === null ? "network unknown" : chainNameForId(chainId);
   const currentChainKey = chainId === null ? null : chainKeyForId(chainId);
 
-  let knownTotalUsd = 0;
-  let hasPriced = false;
-  let hasUnpriced = false;
+  const priceUsdFor = (priceChainId: number, address: string): number | null => {
+    const row = prices?.prices[priceKey(priceChainId, address)];
+    if (row) return row.priceUsd;
+    // Base curated feed is the live fallback for Base assets.
+    if (priceChainId === 8453) return priceFor(priceFeed, address)?.priceUsd ?? null;
+    return null;
+  };
+  const btcPriceUsd = priceUsdFor(BITCOIN_CHAIN_ID, BITCOIN_TOKEN_ADDRESS);
+
+  // Honest total: every chain/token/BTC row is priced, empty, or counted
+  // unpriced (loading, failed, unread or no price). NFTs are excluded.
+  const totalRows: PortfolioTotalRow[] = [];
   if (account) {
     for (const chain of EVM_CHAINS) {
       const loaded = holdings[chain.chainId];
-      if (loaded?.state !== "ready") continue;
+      if (!loaded || loaded.state === "loading") {
+        totalRows.push({ raw: null, decimals: 18, priceUsd: null, loading: true });
+        continue;
+      }
+      if (loaded.state === "failed") {
+        totalRows.push({ raw: null, decimals: 18, priceUsd: null });
+        continue;
+      }
       for (const { token, raw } of loaded.data.tokens) {
-        if (raw === null || raw <= 0n) continue;
-        if (chain.chainId === 8453) {
-          const units = Number(formatUnits(raw, token.decimals));
-          const price = priceFor(priceFeed, token.address);
-          const usd = usdValue(units, price) ?? (token.address === "0x0000000000000000000000000000000000000000" ? usdValue(units, basePrice) : null);
-          if (usd !== null) {
-            knownTotalUsd += usd;
-            hasPriced = true;
-          } else {
-            hasUnpriced = true;
-          }
-        } else {
-          hasUnpriced = true;
-        }
+        totalRows.push({
+          raw,
+          decimals: token.decimals,
+          priceUsd: priceUsdFor(chain.chainId, token.address),
+        });
       }
     }
-    if (bitcoin.state === "ready" && bitcoin.stats && bitcoin.stats.balanceSats > 0n) hasUnpriced = true;
+    for (const token of customTokens) {
+      const key = token.chainId + ":" + token.address.toLowerCase();
+      const read = key in customBalances;
+      totalRows.push({
+        raw: read ? customBalances[key] : null,
+        decimals: token.decimals,
+        priceUsd: priceUsdFor(token.chainId, token.address),
+        loading: !read,
+      });
+    }
+    if (isEmbeddedWallet) {
+      if (bitcoinAddress && bitcoin.state === "ready" && bitcoin.stats) {
+        totalRows.push({ raw: bitcoin.stats.balanceSats, decimals: 8, priceUsd: btcPriceUsd });
+      } else {
+        // BTC address/balance not read yet (or unavailable): unknown,
+        // never silently zero.
+        totalRows.push({
+          raw: null,
+          decimals: 8,
+          priceUsd: btcPriceUsd,
+          loading: bitcoin.state === "loading" || bitcoin.state === "idle",
+        });
+      }
+    }
   }
+  const total = portfolioTotal(totalRows);
+  const knownTotalUsd = total.knownUsd;
+  const hasPriced = total.hasPriced;
+  const hasUnpriced = !total.complete;
 
   const sendAssets: WalletSendAsset[] = [];
   if (account) {
@@ -205,8 +395,27 @@ export default function AppWallet() {
           decimals: token.decimals,
           logo: token.logo,
           balance: tokenAmount(raw, token.decimals),
+          rawBalance: raw.toString(),
+          priceUsd: priceUsdFor(chain.chainId, token.address),
         });
       }
+    }
+    for (const token of customTokens) {
+      const raw = customBalances[token.chainId + ":" + token.address.toLowerCase()];
+      if (raw === null || raw === undefined || raw <= 0n) continue;
+      if (sendAssets.some((asset) => asset.chainId === token.chainId &&
+          asset.address.toLowerCase() === token.address.toLowerCase())) continue;
+      sendAssets.push({
+        key: "custom:" + token.chainId + ":" + token.address,
+        chainId: token.chainId,
+        address: token.address,
+        symbol: token.symbol,
+        name: token.name + " (imported, unverified)",
+        decimals: token.decimals,
+        balance: tokenAmount(raw, token.decimals),
+        rawBalance: raw.toString(),
+        priceUsd: priceUsdFor(token.chainId, token.address),
+      });
     }
     if (isEmbeddedWallet && bitcoinAddress) {
       sendAssets.push({
@@ -218,6 +427,8 @@ export default function AppWallet() {
         decimals: 8,
         logo: BITCOIN_LOGO,
         balance: bitcoin.state === "ready" && bitcoin.stats ? formatBtc(bitcoin.stats.balanceSats) : "—",
+        rawBalance: bitcoin.state === "ready" && bitcoin.stats ? bitcoin.stats.balanceSats.toString() : undefined,
+        priceUsd: btcPriceUsd,
       });
     }
   }
@@ -231,9 +442,9 @@ export default function AppWallet() {
   return (
     <main className="max-w-[620px]">
       <p className="text-[11px] uppercase tracking-[.28em] text-faint">Portfolio</p>
-      <h1 className="mt-2 text-[24px] font-semibold text-paper">EVM Wallet</h1>
+      <h1 className="mt-2 text-[21px] font-semibold text-paper">EVM Wallet</h1>
       <p className="mt-1.5 text-[12px] leading-6 text-mute">
-        One wallet for every supported EVM chain and Bitcoin. BTC is one asset of this wallet.
+        One wallet for the EVM chains PLUCO supports and Bitcoin. BTC is one asset of this wallet.
       </p>
 
       <section aria-label="EVM Wallet" className="card mt-6 rounded-2xl p-5 sm:p-6">
@@ -250,7 +461,7 @@ export default function AppWallet() {
               </span>
             </div>
             <p className="mt-3 text-[12px] leading-6 text-mute">
-              One wallet, one EVM address that works on every supported chain — same wallet, same address, no bridge
+              One wallet, one EVM address that works on each EVM chain PLUCO supports — same wallet, same address, no bridge
               needed to hold tokens on any of them — and Bitcoin held at the wallet&apos;s Bitcoin address. Your
               wallet is currently on {currentChainName}; trading switches networks for the chain you pay from.
             </p>
@@ -258,7 +469,7 @@ export default function AppWallet() {
             <div className="mt-4 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => void loadAll()}
+                onClick={() => void refreshAll()}
                 disabled={refreshing}
                 className="btn-secondary disabled:opacity-60"
               >
@@ -289,7 +500,7 @@ export default function AppWallet() {
             </div>
             {showQr ? (
               <div id="wallet-address-qr" className="mt-4 border-t border-line pt-4">
-                <AddressQr value={account} label="Scan to send on any supported EVM chain" />
+                <AddressQr value={account} label="Scan to send on an EVM chain PLUCO supports" />
               </div>
             ) : null}
             {copyFailed ? (
@@ -320,22 +531,29 @@ export default function AppWallet() {
             <LiveIndicator feed={priceFeed} />
           </div>
           <p className="mt-1.5 text-[12px] leading-6 text-mute">
-            One list for the whole EVM Wallet: every supported EVM chain plus Bitcoin. Each chain reads its own
+            One list for the whole EVM Wallet: the EVM chains PLUCO supports plus Bitcoin. Each chain reads its own
             native balance and the verified tokens we track on it; a failed read shows as unknown (—), never as zero.
           </p>
 
           <div className="mt-4 flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-line bg-surface p-5">
             <div>
               <p className="text-[11px] uppercase tracking-[.18em] text-faint">Total value</p>
-              <p className="num mt-1.5 text-[24px] font-semibold text-paper">
+              <p className="num mt-1.5 text-[21px] font-semibold text-paper">
                 {hasPriced ? "≈ " + formatTokenPrice(knownTotalUsd) : "—"}
               </p>
               <p className="mt-1 text-[11px] leading-5 text-mute">
                 {hasUnpriced
-                  ? "Priced assets only — some held assets on other chains or Bitcoin have no price feed yet."
+                  ? "Priced assets only — " + total.unpricedCount + " balance/price read(s) are loading, failed or unpriced, so the true total may be higher. NFTs are not included."
                   : hasPriced
-                    ? "All held assets are priced."
-                    : "No priced holdings yet."}
+                    ? "All held token and Bitcoin balances are priced. NFTs are not included."
+                    : "No priced holdings yet. NFTs are not included."}
+              </p>
+              <p className="mt-1 text-[11px] leading-5 text-faint">
+                {prices && prices.updatedAt
+                  ? "Prices from CoinGecko and DexScreener, updated " + (priceUpdatedLabel(prices.updatedAt) ?? "") +
+                    (prices.stale ? " (stale — the latest refresh failed, showing last-known prices)" : "") + "."
+                  : "Reading prices from CoinGecko and DexScreener…"}
+                {prices?.failures.length ? " " + prices.failures.join("; ") + "." : ""}
               </p>
             </div>
             <label className="grid gap-1 text-[11px] text-mute">
@@ -362,8 +580,9 @@ export default function AppWallet() {
               const nativeAddress = chain.nativeTokenAddress.toLowerCase();
               const nativeRow = ready?.tokens.find((row) => row.token.address.toLowerCase() === nativeAddress);
               const nativeFormatted = nativeRow?.raw != null ? formatUnits(nativeRow.raw, chain.nativeDecimals) : null;
-              const nativeUsd = chain.chainId === 8453 && nativeFormatted !== null
-                ? usdValue(Number(nativeFormatted), basePrice)
+              const nativePrice = priceUsdFor(chain.chainId, chain.nativeTokenAddress);
+              const nativeUsd = nativeFormatted !== null && nativePrice !== null
+                ? Number(nativeFormatted) * nativePrice
                 : null;
               const tokenRows = (ready?.tokens ?? []).filter(
                 (row) => row.token.address.toLowerCase() !== nativeAddress && row.raw !== null && row.raw > 0n,
@@ -372,7 +591,7 @@ export default function AppWallet() {
                 <section key={chain.chainId} aria-label={chain.name + " balances"} className="rounded-2xl border border-line bg-surface p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="flex items-center gap-2 text-[14px] font-semibold text-paper">
-                      <ChainIcon chain={key} size={20} /> {chain.name}
+                      <ChainIcon chain={key} size={18} /> {chain.name}
                     </p>
                     <a
                       href={explorerAddressUrl(chain.chainId, account)}
@@ -392,8 +611,8 @@ export default function AppWallet() {
                   ) : (
                     <>
                       <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                        <TokenIcon symbol={chain.nativeSymbol} size={26} chain={key} logoUrl={chain.logo} />
-                        <span className="num text-[20px] font-semibold text-paper">
+                        <TokenIcon symbol={chain.nativeSymbol} size={22} chain={key} logoUrl={chain.logo} />
+                        <span className="num text-[18px] font-semibold text-paper">
                           {nativeRow?.raw != null ? tokenAmount(nativeRow.raw, chain.nativeDecimals) : "—"} {chain.nativeSymbol}
                         </span>
                         {chain.nativeSymbol === "ETH" ? (
@@ -403,6 +622,8 @@ export default function AppWallet() {
                         ) : null}
                         {nativeUsd !== null ? (
                           <span className="num text-[11px] text-mute">≈ {formatTokenPrice(nativeUsd)}</span>
+                        ) : nativeRow?.raw != null && nativeRow.raw > 0n ? (
+                          <span className="text-[11px] text-faint">USD price unavailable</span>
                         ) : null}
                       </div>
                       {ready?.error ? <p role="alert" className="mt-2 text-[11px] leading-5 text-gold">{ready.error}</p> : null}
@@ -412,13 +633,14 @@ export default function AppWallet() {
                             const value = raw as bigint;
                             const baseToken = chain.chainId === 8453 ? tokenBySlug(token.symbol) : undefined;
                             const hasPage = Boolean(baseToken && baseToken.address.toLowerCase() === token.address.toLowerCase());
-                            const usd = chain.chainId === 8453
-                              ? usdValue(Number(formatUnits(value, token.decimals)), priceFor(priceFeed, token.address))
+                            const tokenPrice = priceUsdFor(chain.chainId, token.address);
+                            const usd = tokenPrice !== null
+                              ? Number(formatUnits(value, token.decimals)) * tokenPrice
                               : null;
                             return (
                               <li key={token.address} className="flex items-center justify-between gap-3 py-2.5">
                                 <span className="flex min-w-0 items-center gap-2.5 text-[13px] text-paper">
-                                  <TokenIcon symbol={token.symbol} address={token.address} size={34} chain={key} logoUrl={token.logo} />
+                                  <TokenIcon symbol={token.symbol} address={token.address} size={30} chain={key} logoUrl={token.logo} />
                                   {hasPage && baseToken ? (
                                     <Link href={tokenPagePath(baseToken)} className="shrink-0 underline underline-offset-4" aria-label={token.symbol + " price and data"}>{token.symbol}</Link>
                                   ) : <span className="shrink-0">{token.symbol}</span>}
@@ -428,7 +650,9 @@ export default function AppWallet() {
                                   <span className="num block text-[13px] text-body" title={formatUnits(value, token.decimals) + " " + token.symbol + " (exact)"}>
                                     {tokenAmount(value, token.decimals)} {token.symbol}
                                   </span>
-                                  {usd !== null ? <span className="num block text-[11px] text-mute">≈ {formatTokenPrice(usd)}</span> : null}
+                                  {usd !== null
+                                    ? <span className="num block text-[11px] text-mute">≈ {formatTokenPrice(usd)}</span>
+                                    : <span className="block text-[11px] text-faint">USD price unavailable</span>}
                                 </span>
                               </li>
                             );
@@ -439,6 +663,41 @@ export default function AppWallet() {
                           No tracked {chain.short} tokens held. <Link href="/trade/" className="text-paper underline underline-offset-4">Trade on {chain.short}</Link>
                         </p>
                       )}
+                      {customTokens.filter((token) => token.chainId === chain.chainId).length ? (
+                        <ul className="mt-3 divide-y divide-line border-t border-line">
+                          {customTokens.filter((token) => token.chainId === chain.chainId).map((token) => {
+                            const raw = customBalances[token.chainId + ":" + token.address.toLowerCase()];
+                            const tokenPrice = priceUsdFor(token.chainId, token.address);
+                            const usd = raw !== null && raw !== undefined && raw > 0n && tokenPrice !== null
+                              ? Number(formatUnits(raw, token.decimals)) * tokenPrice
+                              : null;
+                            return (
+                              <li key={token.address} className="flex items-center justify-between gap-3 py-2.5">
+                                <span className="min-w-0 text-[13px] text-paper">
+                                  {token.symbol}{" "}
+                                  <span className="text-[11px] text-gold">imported · unverified</span>
+                                  <span className="block break-all font-mono text-[10px] text-faint">{token.address}</span>
+                                </span>
+                                <span className="shrink-0 text-right">
+                                  <span className="num block text-[13px] text-body">
+                                    {raw === null || raw === undefined ? "—" : tokenAmount(raw, token.decimals)} {token.symbol}
+                                  </span>
+                                  {usd !== null
+                                    ? <span className="num block text-[11px] text-mute">≈ {formatTokenPrice(usd)}</span>
+                                    : <span className="block text-[11px] text-faint">USD price unavailable</span>}
+                                  <button
+                                    type="button"
+                                    onClick={() => removeImported(token)}
+                                    className="mt-1 inline-flex min-h-11 items-center text-[11px] text-mute underline underline-offset-4 hover:text-paper"
+                                  >
+                                    Remove import
+                                  </button>
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : null}
                     </>
                   )}
                 </section>
@@ -449,7 +708,7 @@ export default function AppWallet() {
               <section aria-label="Bitcoin balances" className="rounded-2xl border border-line bg-surface p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="flex items-center gap-2 text-[14px] font-semibold text-paper">
-                    <ChainIcon chain="bitcoin" size={20} /> Bitcoin
+                    <ChainIcon chain="bitcoin" size={18} /> Bitcoin
                   </p>
                   {bitcoinAddress ? (
                     <a href={BITCOIN_EXPLORER + "/address/" + bitcoinAddress} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1 text-[11px] text-mute underline underline-offset-4 hover:text-paper">
@@ -460,8 +719,8 @@ export default function AppWallet() {
                 {bitcoinAddress ? (
                   <>
                     <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                      <TokenIcon symbol="BTC" address={BITCOIN_TOKEN_ADDRESS} size={26} chain="bitcoin" logoUrl={BITCOIN_LOGO} />
-                      <span className="num text-[20px] font-semibold text-paper">
+                      <TokenIcon symbol="BTC" address={BITCOIN_TOKEN_ADDRESS} size={22} chain="bitcoin" logoUrl={BITCOIN_LOGO} />
+                      <span className="num text-[18px] font-semibold text-paper">
                         {bitcoin.state === "ready" && bitcoin.stats
                           ? formatBtc(bitcoin.stats.balanceSats) + " BTC"
                           : bitcoin.state === "loading" ? "… BTC" : "— BTC"}
@@ -474,10 +733,27 @@ export default function AppWallet() {
                           ? (bitcoin.error || "Could not read the Bitcoin balance right now.")
                           : "Reading confirmed balance from mempool.space…"}
                     </p>
+                    {bitcoin.state === "ready" && bitcoin.stats && bitcoin.stats.balanceSats > 0n ? (
+                      <p className="num mt-1 text-[11px] text-mute">
+                        {btcPriceUsd !== null
+                          ? "≈ " + formatTokenPrice(Number(bitcoin.stats.balanceSats) / 1e8 * btcPriceUsd) +
+                            " · 1 BTC = " + formatTokenPrice(btcPriceUsd)
+                          : "USD price unavailable"}
+                      </p>
+                    ) : null}
                     <p className="num mt-3 break-all text-[12px] text-paper">{bitcoinAddress}</p>
-                    <button type="button" onClick={() => { setReceiveChain(BITCOIN_CHAIN_ID); setReceiveQr(true); }} className="btn-secondary mt-3 inline-flex min-h-11 items-center gap-1.5 text-[12px]">
-                      <QrCode size={13} aria-hidden="true" /> Receive BTC
-                    </button>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void copyText(bitcoinAddress, setBtcCopied)} className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]">
+                        {btcCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                        {btcCopied ? "Copied" : "Copy BTC address"}
+                      </button>
+                      <button type="button" onClick={() => { setReceiveChain(BITCOIN_CHAIN_ID); setReceiveQr(true); }} className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]">
+                        <QrCode size={13} aria-hidden="true" /> Receive BTC
+                      </button>
+                      <a href={BITCOIN_EXPLORER + "/address/" + bitcoinAddress} target="_blank" rel="noreferrer" className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]">
+                        <ExternalLink size={13} aria-hidden="true" /> Mempool.space
+                      </a>
+                    </div>
                   </>
                 ) : bitcoinUnavailable ? (
                   <p role="status" className="mt-2 text-[12px] leading-6 text-body">
@@ -534,8 +810,23 @@ export default function AppWallet() {
               <p className="mt-2 text-[11px] leading-5 text-mute">
                 {receiveIsBitcoin
                   ? "Send only Bitcoin to this address."
-                  : "Same address on every supported EVM chain — send only " + receiveLabel + " network assets to it."}
+                  : "Same address on the EVM chains PLUCO supports — send only " + receiveLabel + " network assets to it. " +
+                    "Assets sent on the wrong network may not be recoverable."}
               </p>
+              <label className="mt-3 grid max-w-[480px] gap-1 text-[11px] text-mute">
+                Request amount (optional, {receiveIsBitcoin ? "BTC" : (EVM_CHAINS.find((chain) => chain.chainId === receiveChain)?.nativeSymbol ?? "native token")})
+                <input
+                  value={receiveAmount}
+                  onChange={(event) => setReceiveAmount(event.target.value)}
+                  placeholder="0.0"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+                />
+                <span className="text-faint">
+                  When set, the QR code becomes a payment request ({receiveIsBitcoin ? "BIP21" : "EIP-681"}) carrying this amount.
+                </span>
+              </label>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" onClick={() => void copyText(receiveAddress, setReceiveCopied)} className="btn-secondary">
                   {receiveCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
@@ -555,10 +846,89 @@ export default function AppWallet() {
               </div>
               {receiveQr ? (
                 <div className="mt-4 border-t border-line pt-4">
-                  <AddressQr value={receiveAddress} label={receiveIsBitcoin ? "Scan to send Bitcoin" : "Scan to send on " + receiveLabel} />
+                  <AddressQr
+                    value={receiveIsBitcoin
+                      ? bip21Uri(receiveAddress, receiveAmount.trim() || undefined)
+                      : eip681Uri({ chainId: receiveChain, address: receiveAddress, amount: receiveAmount.trim() || undefined })}
+                    label={(receiveIsBitcoin ? "Scan to send Bitcoin" : "Scan to send on " + receiveLabel) +
+                      (receiveAmount.trim() ? " · " + receiveAmount.trim() + " requested" : "")}
+                  />
                 </div>
               ) : null}
             </>
+          ) : null}
+          <div className="mt-5 border-t border-line pt-4 text-[12px] leading-6 text-mute">
+            <p className="font-medium text-paper">Funding this wallet</p>
+            {isEmbeddedWallet ? (
+              <p className="mt-1">
+                PLUCO does not sell crypto and this account wallet has no built-in buy feature. To fund it, buy on
+                an exchange or in another wallet app you control, then withdraw/send to the address above on the
+                exact network you selected — for example {receiveIsBitcoin ? "BTC on the Bitcoin network" : (EVM_CHAINS.find((chain) => chain.chainId === receiveChain)?.nativeSymbol ?? "the native token") + " on " + receiveLabel}.
+                Start with a small test amount and check it arrives before sending more.
+              </p>
+            ) : (
+              <p className="mt-1">
+                PLUCO does not sell crypto. If your wallet app offers a Buy feature, you can buy inside that app
+                and the funds land in the same external wallet; otherwise buy on an exchange and withdraw to the
+                address above on the exact network you selected. Start with a small test amount.
+              </p>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {account ? (
+        <section aria-label="Import token" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+          <h2 className="text-[16px] font-semibold text-paper">Import a token</h2>
+          <p className="mt-1.5 text-[12px] leading-6 text-mute">
+            Add any ERC-20 by contract address on its chain. The contract is validated onchain (code, name,
+            symbol, decimals, balance) before it is added. Imported tokens are unverified and show no remote
+            logo — anyone can deploy a token with a familiar symbol, so confirm the full address from a trusted
+            source.
+          </p>
+          <div className="mt-3 flex max-w-[560px] flex-wrap gap-2">
+            <label className="grid gap-1 text-[11px] text-mute">
+              Chain
+              <select
+                value={String(importChain)}
+                onChange={(event) => setImportChain(Number(event.target.value))}
+                className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+              >
+                {EVM_CHAINS.map((chain) => (
+                  <option key={chain.chainId} value={String(chain.chainId)}>{chain.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="grid min-w-0 flex-1 gap-1 text-[11px] text-mute">
+              Token contract address
+              <input
+                value={importAddress}
+                onChange={(event) => setImportAddress(event.target.value)}
+                placeholder="0x…"
+                spellCheck={false}
+                autoComplete="off"
+                className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
+              />
+            </label>
+            <span className="flex items-end">
+              <button
+                type="button"
+                disabled={importBusy || !importAddress.trim()}
+                onClick={() => void importCustomToken()}
+                className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px] disabled:opacity-50"
+              >
+                {importBusy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : null}
+                Import token
+              </button>
+            </span>
+          </div>
+          {importFailure ? <p role="alert" className="mt-2 text-[12px] leading-5 text-gold">{importFailure}</p> : null}
+          {importNotice ? <p role="status" className="mt-2 text-[12px] leading-5 text-body">{importNotice}</p> : null}
+          {customTokens.length ? (
+            <p className="mt-2 text-[11px] text-faint">
+              {customTokens.length} imported token{customTokens.length === 1 ? "" : "s"} stored for this account in
+              this browser; remove one from its balance row above.
+            </p>
           ) : null}
         </section>
       ) : null}
@@ -567,9 +937,9 @@ export default function AppWallet() {
         <section aria-label="Send" className="mt-8 rounded-2xl border border-line bg-surface p-5">
           <h2 className="text-[16px] font-semibold text-paper">Send</h2>
           <p className="mt-1.5 text-[12px] leading-6 text-mute">
-            Send any asset in your EVM Wallet — an EVM token on any supported chain or Bitcoin.
+            Send any asset in your EVM Wallet — an EVM token on a chain PLUCO supports or Bitcoin.
           </p>
-          <WalletSend assets={sendAssets} onSent={() => { void loadAll(); void loadBitcoin(); }} />
+          <WalletSend assets={sendAssets} onSent={() => void refreshAll()} />
         </section>
       ) : null}
 
@@ -577,10 +947,35 @@ export default function AppWallet() {
         <section aria-label="Trade" className="mt-8 rounded-2xl border border-line bg-surface p-5">
           <h2 className="text-[16px] font-semibold text-paper">Trade</h2>
           <p className="mt-1.5 text-[12px] leading-6 text-mute">
-            Swap and trade every token in your EVM Wallet across chains — BTC is just another token you can pay with or
-            receive into.
+            {isEmbeddedWallet
+              ? "Swap and trade every token in your EVM Wallet across chains — BTC is just another token you can pay with or receive into."
+              : "Swap and trade EVM tokens across chains with your connected wallet. Bitcoin trading needs the email, Google or passkey account wallet, because an external wallet app has no Bitcoin wallet in this session."}
           </p>
           <Link href="/trade/" className="btn-secondary mt-3 inline-flex min-h-11 items-center">Open token market</Link>
+        </section>
+      ) : null}
+
+      {account ? (
+        <section aria-label="NFT holdings" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+          <NftHoldings />
+        </section>
+      ) : null}
+
+      {account ? (
+        <section aria-label="Wallet activity" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+          <WalletActivity />
+        </section>
+      ) : null}
+
+      {account ? (
+        <section aria-label="Approvals" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+          <ApprovalsManager />
+        </section>
+      ) : null}
+
+      {account ? (
+        <section aria-label="Account settings" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+          <AccountSettings />
         </section>
       ) : null}
 
@@ -590,18 +985,31 @@ export default function AppWallet() {
         </section>
       ) : null}
 
-      <section aria-label="Legacy device wallet" className="mt-10">
-        <h2 className="text-[16px] font-semibold text-paper">Legacy device wallet</h2>
-        <p className="mt-1.5 max-w-[560px] text-[12.5px] leading-6 text-mute">
-          Older PLUCO wallets stored only in this browser, protected by a passphrase.
-          This is separate from the connected account above and does not sync across
-          devices — keep its recovery phrase backed up.
-        </p>
-        <div className="mt-6 grid gap-8">
-          <WalletPanel />
-          <EmbeddedWalletSetup />
-        </div>
-      </section>
+      {account ? (
+        <section aria-label="Legacy device wallet" className="mt-10 rounded-2xl border border-line bg-surface p-5">
+          <h2 className="text-[16px] font-semibold text-paper">Legacy device wallet</h2>
+          <p className="mt-1.5 max-w-[560px] text-[12.5px] leading-6 text-mute">
+            Older PLUCO wallets stored only in this browser are separate from the account above. Recovery and
+            withdrawal live on their own page so the signed-in wallet stays uncluttered.
+          </p>
+          <Link href="/wallet/" className="btn-secondary mt-3 inline-flex min-h-11 items-center text-[12px]">
+            Open legacy wallet recovery
+          </Link>
+        </section>
+      ) : (
+        <section aria-label="Legacy device wallet" className="mt-10">
+          <h2 className="text-[16px] font-semibold text-paper">Legacy device wallet</h2>
+          <p className="mt-1.5 max-w-[560px] text-[12.5px] leading-6 text-mute">
+            Older PLUCO wallets stored only in this browser, protected by a passphrase.
+            This is separate from the connected account above and does not sync across
+            devices — keep its recovery phrase backed up.
+          </p>
+          <div className="mt-6 grid gap-8">
+            <WalletPanel />
+            <EmbeddedWalletSetup />
+          </div>
+        </section>
+      )}
     </main>
   );
 }

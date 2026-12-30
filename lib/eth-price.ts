@@ -64,12 +64,35 @@ const UNAVAILABLE: EthUsdState = { rate: null, available: false };
 
 let state: EthUsdState = UNAVAILABLE;
 let settledAt = 0;
+/**
+ * ETH/USD published by the token-prices feed (WETH pool price) while
+ * that feed is mounted. When fresh it wins and CoinGecko is not
+ * polled at all; browse surfaces without the feed keep the direct
+ * CoinGecko path below.
+ */
+let feedRate: { rate: number; at: number } | null = null;
+const FEED_FRESH_MS = 90_000;
+
+export function noteFeedEthUsd(rate: number | null): void {
+  if (rate === null || !Number.isFinite(rate) || rate <= 0) return;
+  const changed = !feedRate || feedRate.rate !== rate;
+  feedRate = { rate, at: Date.now() };
+  if (changed) {
+    snapshotCache = null;
+    for (const listener of listeners) listener();
+  }
+}
+
+function freshFeedRate(): number | null {
+  return feedRate && Date.now() - feedRate.at < FEED_FRESH_MS ? feedRate.rate : null;
+}
 let inFlight: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
 function setState(next: EthUsdState) {
   if (state.rate === next.rate && state.available === next.available) return;
   state = next;
+  snapshotCache = null;
   for (const listener of listeners) listener();
 }
 
@@ -100,6 +123,8 @@ async function fetchRate(): Promise<void> {
 
 function ensureFresh() {
   if (typeof window === "undefined" || inFlight) return;
+  // The token-prices WETH feed already supplies a fresh rate.
+  if (freshFeedRate() !== null) return;
   if (settledAt !== 0 && Date.now() - settledAt < ETH_USD_CACHE_MS) return;
   inFlight = fetchRate();
 }
@@ -117,10 +142,21 @@ const subscribe = (listener: () => void) => {
  * tick while any consumer stays mounted so a long-lived page does not
  * keep showing an old rate.
  */
+let snapshotCache: { feed: number | null; base: EthUsdState; value: EthUsdState } | null = null;
+function currentSnapshot(): EthUsdState {
+  const feed = freshFeedRate();
+  if (snapshotCache && snapshotCache.feed === feed && snapshotCache.base === state) {
+    return snapshotCache.value;
+  }
+  const value = feed !== null ? { rate: feed, available: true } : state;
+  snapshotCache = { feed, base: state, value };
+  return value;
+}
+
 export function useEthUsd(): EthUsdState {
   const snapshot = useSyncExternalStore(
     subscribe,
-    () => state,
+    currentSnapshot,
     () => UNAVAILABLE
   );
   useEffect(() => {

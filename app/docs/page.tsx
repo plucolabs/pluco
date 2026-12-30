@@ -50,9 +50,9 @@ const guides = [
 ];
 
 const faqs = [
-  ["What is PLUCO?", "PLUCO is a digital art marketplace on Base where people can discover, collect, create and sell artwork. You can also trade tokens across every supported EVM chain — and trade Bitcoin — with live routing quotes."],
-  ["Do I need a wallet?", "You can browse without connecting anything. Collecting, creating and selling all use one account: your wallet. Continue with email, Google or a passkey and an EVM Wallet is created for you — one wallet whose EVM address works on every supported EVM chain and that holds Bitcoin too — or connect a wallet app you already use. The same account collects and creates, with no separate creator signup or approval."],
-  ["Can I swap tokens across chains on PLUCO?", "Yes. The token market swaps tokens on every supported EVM chain, the same chain or across chains, and can buy Bitcoin to your EVM Wallet's Bitcoin address or sell Bitcoin for an EVM token with live quotes, exact-amount approvals and transactions signed in your wallet. One EVM address works on every EVM chain, so there is no bridge step of your own. PLUCO adds 0% swap fee, but LI.FI routing charges about 0.25% of the swap amount, on top of the pool fee, price impact and the pay chain's gas; the quote shows the amounts before you sign. Unverified tokens may be risky."],
+  ["What is PLUCO?", "PLUCO is a digital art marketplace on Base where people can discover, collect, create and sell artwork. You can also trade tokens across the EVM chains PLUCO supports — and trade Bitcoin — with live routing quotes."],
+  ["Do I need a wallet?", "You can browse without connecting anything. Collecting, creating and selling all use one account: your wallet. Continue with email, Google or a passkey and an EVM Wallet is created for you — one wallet whose EVM address works on the EVM chains PLUCO supports and that holds Bitcoin too — or connect a wallet app you already use. The same account collects and creates, with no separate creator signup or approval."],
+  ["Can I swap tokens across chains on PLUCO?", "Yes. The token market swaps tokens across the EVM chains PLUCO supports, the same chain or across chains, and can buy Bitcoin to your EVM Wallet's Bitcoin address or sell Bitcoin for an EVM token with live quotes, exact-amount approvals and transactions signed in your wallet. One EVM address works on each of those chains, so there is no bridge step of your own. PLUCO adds 0% swap fee, but LI.FI routing charges about 0.25% of the swap amount, on top of the pool fee, price impact and the pay chain's gas; the quote shows the amounts before you sign. Unverified tokens may be risky."],
   ["How do I buy a piece?", "Open an available listing, review the artwork and price, connect your wallet, and confirm the purchase in your wallet. Always review the transaction details before approving."],
   ["How do I create and sell artwork?", "Sign in with your wallet, create a collection, create a piece and list it for sale. Your wallet will ask you to approve the relevant onchain actions. The first time you upload artwork or publish a collection profile it also asks for one free sign-in signature that links the upload to your wallet account."],
   ["Where is my artwork stored?", "Artwork media and token ownership are separate. The token records ownership onchain, while the media is served from the storage location associated with the artwork. Availability can depend on that storage provider."],
@@ -65,7 +65,7 @@ export default function DocsPage() {
       <section className="border-b border-line">
         <div className="wrap flex flex-col items-center py-14 text-center sm:py-18">
           <p className="eyebrow">PLUCO help centre</p>
-          <h1 className="mt-4 max-w-[760px] text-balance text-[38px] leading-[1.04] sm:text-[54px]">Everything you need to know.</h1>
+          <h1 className="mt-4 max-w-[760px] text-balance text-[33px] leading-[1.04] sm:text-[47px]">Everything you need to know.</h1>
           <p className="mt-4 max-w-[540px] text-[14px] leading-7 text-mute">Straightforward guidance for discovering, collecting, creating, and selling on PLUCO.</p>
         </div>
       </section>
@@ -77,7 +77,7 @@ export default function DocsPage() {
               <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-surface-2">
                 <Icon size={18} strokeWidth={1.7} />
               </div>
-              <h2 className="mt-5 text-[19px]">{title}</h2>
+              <h2 className="mt-5 text-[17px]">{title}</h2>
               <p className="mt-2 min-h-[48px] text-[13px] leading-6 text-mute">{description}</p>
               <div className="mt-5 flex flex-col items-start gap-3">
                 {links.map(([label, href]) => (
@@ -95,7 +95,7 @@ export default function DocsPage() {
         <div className="wrap max-w-[820px] py-14 sm:py-16">
           <div className="text-center">
             <p className="eyebrow">Common questions</p>
-            <h2 className="mt-3 text-[28px] sm:text-[36px]">Frequently asked questions</h2>
+            <h2 className="mt-3 text-[24px] sm:text-[32px]">Frequently asked questions</h2>
           </div>
           <div className="mt-8 divide-y divide-line border-y border-line">
             {faqs.map(([question, answer]) => (

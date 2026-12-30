@@ -6,7 +6,7 @@ pluco-tile-dark.png        Rounded black tile with the white wordmark, for READM
 pluco-tile-light.png       Rounded tile variant for light mode.
 pluco-badge.png            Square badge, for share cards.
 vectolith-logo.svg         Vector wordmark.
-alien-glyph-circuitry.webp Alien-glyph circuitry artwork, used as the share-card / identity backdrop.
+alien-glyph-circuitry-v2.webp Alien-glyph circuitry artwork, used as the share-card / identity backdrop.
 
 Brand palette: black (#0a0a0a) and white (#f4f3f1). The interface identity
 is black and white — no brand accent colour. Colour appears only as

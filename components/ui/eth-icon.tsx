@@ -2,6 +2,6 @@
 export function EthIcon({ size = 12, className = "" }: { size?: number; className?: string }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src="/tokens/eth.png" alt="ETH" width={size} height={size} className={className} />
+    <img src="/tokens/eth.webp" alt="ETH" width={size} height={size} loading="lazy" decoding="async" className={className} />
   );
 }

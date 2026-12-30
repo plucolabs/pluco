@@ -32,6 +32,7 @@ export type SaleBreakdown = {
 export type MarketplaceConfigLike = {
   marketplace?: string | null;
   legacyMarketplace?: string | null;
+  unifiedMarketplace?: string | null;
   marketplaceOffersEnabled?: boolean;
 };
 
@@ -53,7 +54,9 @@ export function marketplaceVersionFor(
   const norm = (value?: string | null) => value?.trim().toLowerCase() || null;
   const current = norm(config.marketplace);
   const legacy = norm(config.legacyMarketplace);
+  const unified = norm(config.unifiedMarketplace);
   const target = norm(address) ?? current;
+  if (target && unified && target === unified) return "unified";
   if (target && legacy && target === legacy && target !== current) return "v1";
   if (target && current && target === current) {
     const cutover = config.marketplaceOffersEnabled === true || Boolean(legacy && legacy !== current);

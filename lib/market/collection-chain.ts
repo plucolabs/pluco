@@ -14,17 +14,19 @@ import { loadChainConfig } from "@/lib/chain-config";
 import { fetchMetadataJson, parseTokenMetadata, type TokenMetadata } from "./uri";
 import { withRarity } from "./rarity";
 import type { MarketItem, Offer } from "./types";
+import {
+  UNIFIED_MARKETPLACE_ABI,
+  decodeOfferTuple,
+  isEthPayment,
+  paymentTokenInfo,
+} from "@/lib/contracts";
 
 const TOKEN_ABI = [
   "function ownerOf(uint256 tokenId) view returns (address)",
   "function tokenURI(uint256 tokenId) view returns (string)",
 ];
 
-const OFFER_ABI = [
-  "function getOfferCount(address collection,uint256 tokenId) view returns(uint256)",
-  "function getOffers(address collection,uint256 tokenId,uint256 offset,uint256 limit) view returns(uint256[])",
-  "function offers(uint256 offerId) view returns(address bidder,address collection,uint256 tokenId,uint256 amount,uint64 expiresAt,bool active)",
-];
+const OFFER_ABI = UNIFIED_MARKETPLACE_ABI;
 
 export const OWNER_SCAN_CAP = 2000;
 /** Onchain offers read per token: only the newest 50 offer ids are scanned. */
@@ -198,8 +200,9 @@ export async function readCollectionOffers(
   tokenIds: number[]
 ): Promise<Offer[] | null> {
   const config = await loadChainConfig();
-  if (config.marketplaceOffersEnabled !== true || !config.marketplace) return null;
-  const market = new Contract(config.marketplace, OFFER_ABI, getProvider());
+  // Effective gate: flag on AND a unified marketplace configured.
+  if (config.marketplaceOffersEnabled !== true || !config.unifiedMarketplace) return null;
+  const market = new Contract(config.unifiedMarketplace, [...OFFER_ABI], getProvider());
   const now = Math.floor(Date.now() / 1000);
   let failures = 0;
   const scanned = tokenIds.slice(0, ITEM_SCAN_CAP);
@@ -212,17 +215,23 @@ export async function readCollectionOffers(
       const rows = await Promise.all(
         ids.map(async (id) => {
           const row = await market.offers(id);
-          return {
+          const decoded = decodeOfferTuple(row);
+        if (!decoded) throw new Error("Offer row could not be decoded.");
+        const eth = isEthPayment(decoded.paymentToken);
+        return {
             id: "offer-" + id.toString(),
             itemId: address.toLowerCase() + ":" + tokenId,
             collectionKey: address.toLowerCase(),
             collectionName,
             tokenId,
-            priceEth: Number(formatEther(BigInt(row[3]))),
-            from: String(row[0]),
+            priceEth: eth ? Number(formatEther(decoded.amount)) : null,
+            paymentToken: decoded.paymentToken,
+            amount: decoded.amount.toString(),
+            paymentSymbol: paymentTokenInfo(decoded.paymentToken).symbol,
+            from: decoded.bidder,
             at: null,
-            expiresAt: Number(BigInt(row[4])),
-            active: Boolean(row[5]),
+            expiresAt: Number(decoded.expiresAt),
+            active: decoded.active,
           };
         })
       );
@@ -238,5 +247,5 @@ export async function readCollectionOffers(
   return perToken
     .flat()
     .map(({ active: _active, ...offer }) => ({ ...offer, source: "chain" as const }))
-    .sort((a, b) => b.priceEth - a.priceEth);
+    .sort((a, b) => (b.priceEth ?? -1) - (a.priceEth ?? -1));
 }

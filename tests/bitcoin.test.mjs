@@ -236,15 +236,20 @@ test("PSBT for this wallet validates and signs with BIP143 hashes", async () => 
     lockTime: 0,
   };
   const psbt = buildPsbt(tx, [{ witnessUtxo: { value: 60000n, script } }]);
-  const summary = validateLifiBitcoinPsbt(psbt, address, BIP143_PUBKEY);
+  const summary = validateLifiBitcoinPsbt(psbt, address, BIP143_PUBKEY, 49837n);
   assert.equal(summary.inputCount, 1);
   assert.equal(summary.totalInSats, 60000n);
   assert.equal(summary.feeSats, 163n);
+  assert.equal(summary.changeSats, 10000n);
+  assert.equal(summary.netDebitSats, 49837n + 163n);
+  assert.equal(summary.outputs.length, 2);
+  assert.equal(summary.outputs[1].isChange, true);
   const seen = [];
   const signed = await signPsbtP2wpkh({
     psbtHex: "0x" + psbt,
     address,
     publicKey: BIP143_PUBKEY,
+    expectedFromAmountSats: 49837n,
     signHash: async (hash) => {
       seen.push(hash);
       return "0x" + "11".repeat(64) + "01";
@@ -269,15 +274,15 @@ test("PSBT validation refuses other addresses, high fees, other sighash types an
     lockTime: 0,
   };
   const foreign = buildPsbt(tx, [{ witnessUtxo: { value: 50000n, script: otherScript } }]);
-  assert.throws(() => validateLifiBitcoinPsbt(foreign, address, BIP143_PUBKEY), /different Bitcoin address/);
-  assert.throws(() => validateLifiBitcoinPsbt(foreign, "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", BIP143_PUBKEY), /does not match the wallet's signing key/);
+  assert.throws(() => validateLifiBitcoinPsbt(foreign, address, BIP143_PUBKEY, 49000n), /different Bitcoin address/);
+  assert.throws(() => validateLifiBitcoinPsbt(foreign, "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", BIP143_PUBKEY, 49000n), /does not match the wallet's signing key/);
 
   const highFeeTx = { ...tx, outputs: [{ value: 350000n, script: otherScript }] };
   const highFee = buildPsbt(highFeeTx, [{ witnessUtxo: { value: 500000n, script } }]);
-  assert.throws(() => validateLifiBitcoinPsbt(highFee, address, BIP143_PUBKEY), /unreasonably high/);
+  assert.throws(() => validateLifiBitcoinPsbt(highFee, address, BIP143_PUBKEY, 350000n), /unreasonably high/);
 
   const wrongSigHash = buildPsbt(tx, [{ witnessUtxo: { value: 50000n, script }, sighashType: 2 }]);
-  assert.throws(() => validateLifiBitcoinPsbt(wrongSigHash, address, BIP143_PUBKEY), /SIGHASH_ALL/);
+  assert.throws(() => validateLifiBitcoinPsbt(wrongSigHash, address, BIP143_PUBKEY, 49000n), /SIGHASH_ALL/);
 
   assert.throws(() => parsePsbt("deadbeef"), /not a PSBT/);
   assert.throws(() => parsePsbt(LIFI_BTC_PSBT.slice(0, -20)), /Unexpected end|PSBT/);
@@ -308,4 +313,87 @@ test("BTC amount and mempool.space response parsing", () => {
 
   const vsize = estimateP2wpkhVsize(1, [bitcoinAddressScript("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4")]);
   assert.equal(vsize, 110);
+});
+
+test("LI.FI PSBT net debit is bound to fromAmount + fee (drain attempts rejected)", async () => {
+  const address = p2wpkhAddress(BIP143_PUBKEY);
+  const script = p2wpkhScript(BIP143_PUBKEY);
+  const otherScript = bitcoinAddressScript("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
+  const baseTx = {
+    version: 2,
+    inputs: [{ txid: "cc".repeat(32), vout: 0, sequence: 0xfffffffd }],
+    outputs: [
+      { value: 49837n, script: otherScript },
+      { value: 10000n, script },
+    ],
+    lockTime: 0,
+  };
+  const input = [{ witnessUtxo: { value: 60000n, script } }];
+  const honest = buildPsbt(baseTx, input);
+  const summary = validateLifiBitcoinPsbt(honest, address, BIP143_PUBKEY, 49837n);
+  assert.equal(summary.netDebitSats, summary.fromAmountSats + summary.feeSats);
+
+  // Drain 1: change shrunk, extra sats to the third party, fee unchanged.
+  const shrunkChange = buildPsbt({
+    ...baseTx,
+    outputs: [
+      { value: 54837n, script: otherScript },
+      { value: 5000n, script },
+    ],
+  }, input);
+  assert.throws(
+    () => validateLifiBitcoinPsbt(shrunkChange, address, BIP143_PUBKEY, 49837n),
+    /does not match the quote/,
+  );
+
+  // Drain 2: an extra third-party output appears, change untouched,
+  // fee still plausible (input raised to cover it).
+  const extraOutput = buildPsbt({
+    ...baseTx,
+    outputs: [
+      { value: 49837n, script: otherScript },
+      { value: 20000n, script: otherScript },
+      { value: 10000n, script },
+    ],
+  }, [{ witnessUtxo: { value: 80000n, script } }]);
+  assert.throws(
+    () => validateLifiBitcoinPsbt(extraOutput, address, BIP143_PUBKEY, 49837n),
+    /does not match the quote/,
+  );
+
+  // Drain 3: no change at all — everything leaves the wallet.
+  const noChange = buildPsbt({
+    ...baseTx,
+    outputs: [{ value: 59837n, script: otherScript }],
+  }, input);
+  assert.throws(
+    () => validateLifiBitcoinPsbt(noChange, address, BIP143_PUBKEY, 49837n),
+    /does not match the quote/,
+  );
+
+  // Signing re-binds: a drain PSBT never reaches the signer.
+  let signCalls = 0;
+  await assert.rejects(
+    signPsbtP2wpkh({
+      psbtHex: shrunkChange,
+      address,
+      publicKey: BIP143_PUBKEY,
+      expectedFromAmountSats: 49837n,
+      signHash: async () => { signCalls += 1; return "0x" + "11".repeat(64) + "01"; },
+    }),
+    /does not match the quote/,
+  );
+  assert.equal(signCalls, 0);
+
+  // No quoted amount, no validation.
+  assert.throws(() => validateLifiBitcoinPsbt(honest, address, BIP143_PUBKEY, 0n), /quote amount is missing/);
+});
+
+test("real LI.FI PSBT binds to its 500000-sat quote plus fee", () => {
+  // Outputs: 498750 bridge + 0 OP_RETURN + 340409 change + 1250 route fee;
+  // input 841373, miner fee 964. Net debit 500964 = 500000 + 964.
+  const parsed = parsePsbt(LIFI_BTC_PSBT);
+  const change = parsed.tx.outputs[2];
+  assert.equal(change.value, 340409n);
+  assert.equal(841373n - change.value, 500000n + 964n);
 });

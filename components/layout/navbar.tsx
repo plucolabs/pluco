@@ -28,15 +28,18 @@ import { Logo } from "@/components/layout/logo";
 import { WalletButton } from "../account/wallet-button";
 // Alerts (activity polling) and search results (catalog reads) are
 // split out of the header bundle: search loads on first focus/query,
-// alerts as its own chunk behind a same-size placeholder.
+// alerts only mounts when there is something to alert on (connected
+// account or a non-empty watchlist) behind a same-size placeholder,
+// so browse-only visitors never download its chunk.
 const AlertsButton = dynamic(() => import("./alerts-button").then((m) => m.AlertsButton), {
   ssr: false,
-  loading: () => <span aria-hidden="true" className="inline-flex h-11 w-10 sm:w-11" />,
+  loading: () => <span aria-hidden="true" className="inline-flex h-11 w-11" />,
 });
 const SearchResults = dynamic(() => import("./search-results").then((m) => m.SearchResults), { ssr: false });
 import { WalletAvatar } from "../account/wallet-avatar";
 import { useWallet } from "../account/wallet-provider";
 import { searchPatternRoutes } from "@/lib/search-core";
+import { watchlistHasItems, WATCHLIST_EVENT } from "@/lib/watchlist";
 
 const primary = [
   { label: "Explore", href: "/explore", icon: Compass },
@@ -98,7 +101,7 @@ const accountLinks = [
   { label: "Portfolio", href: "/app/wallet", icon: Wallet },
   { label: "Watchlist", href: "/watchlist", icon: Heart },
   { label: "Community", href: "/community", icon: Users },
-  { label: "Account", href: "/connect", icon: Settings },
+  { label: "Account settings", href: "/connect#account-settings", icon: Settings },
 ];
 
 export function Navbar() {
@@ -120,6 +123,21 @@ export function Navbar() {
   const pathname = usePathname();
 
   const address = account;
+  // Alerts chunk gate: mount only with an account or watched items.
+  // The placeholder keeps the exact h-11 w-11 slot, so the compact
+  // navbar never shifts when alerts mount (connect / first heart).
+  const [hasWatchlist, setHasWatchlist] = useState(false);
+  useEffect(() => {
+    const check = () => setHasWatchlist(watchlistHasItems());
+    check();
+    window.addEventListener(WATCHLIST_EVENT, check);
+    window.addEventListener("storage", check);
+    return () => {
+      window.removeEventListener(WATCHLIST_EVENT, check);
+      window.removeEventListener("storage", check);
+    };
+  }, []);
+  const alertsWanted = Boolean(address) || hasWatchlist;
 
   function search(event: React.FormEvent) {
     event.preventDefault();
@@ -251,7 +269,7 @@ export function Navbar() {
               wallet panel inside it) above hero z-10 wrappers; the account
               drawer below sits higher still at z-[110]. */}
           <header className="fixed inset-x-0 top-0 z-[90] border-b border-line bg-ink/95 backdrop-blur-xl">
-        <div className="wrap relative flex h-[64px] items-center gap-2 px-[12px] min-[400px]:px-[18px] sm:gap-5 sm:px-6">
+        <div className="wrap relative flex h-[56px] items-center gap-2 px-[12px] min-[400px]:px-[18px] sm:gap-5 sm:px-6">
           <div className="flex min-w-0 items-center">
             <Logo small />
           </div>
@@ -328,7 +346,11 @@ export function Navbar() {
                 >
                   {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
                 </button>
-            <AlertsButton account={address} />
+            {alertsWanted ? (
+              <AlertsButton account={address} />
+            ) : (
+              <span aria-hidden="true" className="inline-flex h-11 w-11" />
+            )}
             {address ? (
               <button
                 type="button"
@@ -338,7 +360,7 @@ export function Navbar() {
                 onClick={() => { setMenuOpen(false); setOpen((value) => !value); }}
                 className="focus-ring inline-flex h-11 min-w-11 items-center justify-center rounded-full transition hover:opacity-90"
               >
-                <WalletAvatar address={address} size={36} />
+                <WalletAvatar address={address} size={32} />
               </button>
             ) : (
               <WalletButton className="px-2.5 text-[11.5px] min-[400px]:px-3 min-[400px]:text-[12px]" />
@@ -441,7 +463,7 @@ export function Navbar() {
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <WalletAvatar address={address ?? ""} size={40} />
+                <WalletAvatar address={address ?? ""} size={36} />
                 <div className="min-w-0">
                   <p className="break-words text-[15px] font-semibold text-paper">{activeName || "Wallet"}</p>
                   <p className="mt-0.5 truncate font-mono text-[11px] text-mute" title={address ?? undefined}>

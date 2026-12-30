@@ -52,7 +52,7 @@ export function AlertsButton({ account }: { account: string | null }) {
           if (open) markAllSeen();
           setOpen((value) => !value);
         }}
-        className="focus-ring relative inline-flex h-11 w-10 items-center justify-center rounded-full sm:w-11 text-body transition hover:bg-paper/[.06] hover:text-paper"
+        className="focus-ring relative inline-flex h-11 w-11 items-center justify-center rounded-full text-body transition hover:bg-paper/[.06] hover:text-paper"
       >
         <Bell size={18} aria-hidden="true" />
         {unseenCount > 0 ? (
@@ -63,7 +63,7 @@ export function AlertsButton({ account }: { account: string | null }) {
       </button>
 
       {open ? (
-        <div id="navbar-alerts-panel" className="fixed inset-x-3 top-[60px] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-[calc(100%+8px)] sm:w-[340px]" role="dialog" aria-label="Alerts">
+        <div id="navbar-alerts-panel" className="fixed inset-x-3 top-[52px] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-[calc(100%+8px)] sm:w-[340px]" role="dialog" aria-label="Alerts">
           <div className="flex items-center justify-between gap-3">
             <p className="text-[14px] font-semibold text-paper">Alerts</p>
             <span className="flex items-center gap-1">
@@ -79,7 +79,7 @@ export function AlertsButton({ account }: { account: string | null }) {
               the recent activity window. Heart an item to start watching it.
             </p>
           ) : (
-            <ul className="mt-2 max-h-[320px] divide-y divide-line overflow-y-auto">
+            <ul className="mt-2 max-h-[280px] divide-y divide-line overflow-y-auto">
               {alerts.slice(0, 20).map((alert) => (
                 <li key={alert.id}>
                   <Link

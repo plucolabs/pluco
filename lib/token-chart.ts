@@ -89,3 +89,27 @@ export function parseOhlcvForToken(
   }
   return { points: parseOhlcv(json), denominatedIn, mismatch: false };
 }
+
+/** Candles change at most once a minute for these timeframes; cache
+ *  per pair+side+timeframe so timeframe toggling does not refetch. */
+export const OHLCV_CACHE_MS = 60_000;
+const ohlcvCache = new Map<string, { at: number; points: OhlcvPoint[] }>();
+
+export function ohlcvCacheKey(pairAddress: string, side: ChartSide, timeframeId: string): string {
+  return pairAddress.toLowerCase() + ":" + side + ":" + timeframeId;
+}
+
+export function readOhlcvCache(key: string, now = Date.now()): OhlcvPoint[] | null {
+  const hit = ohlcvCache.get(key);
+  if (!hit) return null;
+  if (now - hit.at >= OHLCV_CACHE_MS) {
+    ohlcvCache.delete(key);
+    return null;
+  }
+  return hit.points;
+}
+
+export function writeOhlcvCache(key: string, points: OhlcvPoint[], now = Date.now()): void {
+  if (ohlcvCache.size >= 100) ohlcvCache.delete(ohlcvCache.keys().next().value as string);
+  ohlcvCache.set(key, { at: now, points });
+}

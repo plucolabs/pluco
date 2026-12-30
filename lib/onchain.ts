@@ -12,41 +12,22 @@ import { loadChainConfig } from "./chain-config";
 import { BASE_RPC_URL, getBaseProvider } from "./rpc";
 import { isTransientRpcError, mapBounded } from "./market/format";
 import { listingScanWindow } from "./market/listing-scan";
+import {
+  COLLECTION_ABI,
+  REGISTRY_ABI,
+  ZERO_ADDRESS,
+  decodeListingTuple,
+  isEthPayment,
+  marketplaceAbi,
+  paymentTokenInfo,
+  type MarketplaceKind,
+} from "./contracts";
 
 export { isTransientRpcError, mapBounded };
 
 export const BASE_RPC = BASE_RPC_URL;
 
-const REGISTRY_ABI = [
-  "function page(uint256 offset, uint256 limit) view returns ((address collection, address artist, string name, string category, string metadataURI, uint64 registeredAt, bool active)[])",
-  "function get(address collection) view returns ((address collection, address artist, string name, string category, string metadataURI, uint64 registeredAt, bool active))",
-  "function collectionCount() view returns (uint256)",
-  "function isActive(address collection) view returns (bool)",
-  "function artistOf(address collection) view returns (address)",
-];
-
-const MARKETPLACE_ABI = [
-  "function listingCount() view returns (uint256)",
-  "function listings(uint256 listingId) view returns (address seller, address collection, uint256 tokenId, uint256 price, bool active)",
-  "function activeListing(address collection, uint256 tokenId) view returns (uint256)",
-  "function feeBps() view returns (uint96)",
-];
-
-const TOKEN_ABI = [
-  "function name() view returns (string)",
-  "function symbol() view returns (string)",
-  "function totalSupply() view returns (uint256)",
-  "function totalMinted() view returns (uint256)",
-  "function maxSupply() view returns (uint256)",
-  "function MAX_SUPPLY() view returns (uint256)",
-  "function mintPrice() view returns (uint256)",
-  "function saleOpen() view returns (bool)",
-  "function tokenURI(uint256 tokenId) view returns (string)",
-  "function ownerOf(uint256 tokenId) view returns (address)",
-  "function getApproved(uint256 tokenId) view returns (address)",
-  "function isApprovedForAll(address owner,address operator) view returns (bool)",
-  "function royaltyInfo(uint256 tokenId, uint256 salePrice) view returns (address receiver, uint256 amount)",
-];
+const TOKEN_ABI = COLLECTION_ABI;
 
 export function getProvider() {
   return getBaseProvider();
@@ -121,11 +102,17 @@ export type ChainCollection = {
 export type ChainListing = {
   listingId: number;
   marketplace: string;
+  marketplaceKind: MarketplaceKind;
   seller: string;
   collection: string;
   collectionName: string;
   category: string;
   tokenId: number;
+  /** Raw price in payment-token units (wei for ETH, micro-USDC for USDC). */
+  priceAmount: string;
+  paymentToken: string;
+  paymentSymbol: "ETH" | "USDC" | null;
+  /** ETH listings only; empty string for ERC-20 listings. */
   priceWei: string;
   priceEth: string;
   tokenURI: string;
@@ -139,6 +126,16 @@ export type ChainCollectionDetail = ChainCollection & {
   saleOpen: boolean | null;
   /** Creator royalty as a percent of sale price (royaltyInfo on 10,000). */
   royaltyPercent: number | null;
+  /**
+   * Registry standing as actually read: true when the registry holds a
+   * row, false when it confirms none exists (an imported / not-yet-
+   * registered user collection, which still gets the full collection
+   * page), null when the registry read itself failed (unknown — never
+   * presented as unregistered).
+   */
+  registered: boolean | null;
+  /** Contract owner() when the contract exposes one; null otherwise. */
+  contractOwner: string | null;
 };
 
 export type ReadResult<T> = { data: T; error: string | null; configured: boolean };
@@ -191,7 +188,7 @@ export async function readCollection(address: string): Promise<ReadResult<ChainC
   try {
     const registry = new Contract(config.registry, REGISTRY_ABI, getProvider());
     const raw = (await registry.get(address)) as Parameters<typeof toCollection>[0];
-    if (raw.collection === "0x0000000000000000000000000000000000000000") {
+    if (raw.collection === ZERO_ADDRESS) {
       return { data: null, error: null, configured: true };
     }
     return { data: toCollection(raw), error: null, configured: true };
@@ -200,35 +197,102 @@ export async function readCollection(address: string): Promise<ReadResult<ChainC
   }
 }
 
-/** Token-level detail for a collection page (supply, price, royalty, sale state). */
+const COLLECTION_PROBE_ABI = [
+  ...TOKEN_ABI,
+  "function owner() view returns (address)",
+  "function supportsInterface(bytes4 interfaceId) view returns (bool)",
+];
+
+/**
+ * Token-level detail for a collection page (supply, price, royalty, sale
+ * state). A user collection that is not in the registry yet — deployed
+ * elsewhere, imported by address, or a launch whose registration was
+ * interrupted — is first-class: its page is built from the contract
+ * itself (name, symbol, supply, royalty, owner, contractURI) with the
+ * same treatment as a registered collection, and its unregistered
+ * standing is stated plainly (the marketplace contract rejects listings
+ * until it is registered, so no floor is claimed for it). Only an
+ * address with no readable ERC-721 contract behind it returns null.
+ */
 export async function readCollectionDetail(address: string): Promise<ReadResult<ChainCollectionDetail | null>> {
-  const base = await readCollection(address);
-  if (!base.data) return { data: null, error: base.error, configured: base.configured };
-
-  const token = new Contract(address, TOKEN_ABI, getProvider());
-  const [symbol, minted, maxSupply, mintPrice, saleOpen, royalty] = await Promise.all([
-    token.symbol().catch(() => ""),
-    // PLUCOCollection reports totalSupply/MAX_SUPPLY; Originals reports
-    // totalMinted/maxSupply. Accept either, never invent a number.
-    token.totalMinted().catch(() => token.totalSupply().catch(() => null)),
-    token.maxSupply().catch(() => token.MAX_SUPPLY().catch(() => null)),
-    token.mintPrice().catch(() => null),
-    token.saleOpen().catch(() => null),
-    token.royaltyInfo(0, BigInt(10_000)).catch(() => null),
+  // Registry row and the token probe read in parallel; the probe's
+  // eleven view calls batch into one Multicall3 eth_call (null per
+  // reverted call, exactly the old per-call catch semantics).
+  const probeIface = new Interface(COLLECTION_PROBE_ABI);
+  const probe = (fragment: string, args: unknown[] = []) => ({
+    target: address, iface: probeIface, fragment, args,
+  });
+  const [base, rows] = await Promise.all([
+    readCollection(address),
+    multicall([
+      probe("name"), probe("symbol"), probe("totalMinted"), probe("totalSupply"),
+      probe("maxSupply"), probe("MAX_SUPPLY"), probe("mintPrice"), probe("saleOpen"),
+      probe("royaltyInfo", [0, BigInt(10_000)]), probe("owner"),
+      probe("supportsInterface", ["0x80ac58cd"]),
+    ]),
   ]);
+  const field = (index: number) => rows[index]?.[0] ?? null;
+  const name = field(0);
+  const symbol = field(1) ?? "";
+  // PLUCOCollection reports totalSupply/MAX_SUPPLY; Originals reports
+  // totalMinted/maxSupply. Accept either, never invent a number.
+  const minted = field(2) ?? field(3);
+  const maxSupply = field(4) ?? field(5);
+  const mintPrice = field(6);
+  const saleOpen = field(7);
+  const royalty = rows[8];
+  const owner = field(9);
+  const isErc721 = field(10);
+  const contractOwner =
+    typeof owner === "string" && /^0x[a-fA-F0-9]{40}$/.test(owner) &&
+    owner.toLowerCase() !== "0x0000000000000000000000000000000000000000"
+      ? owner
+      : null;
+  const tokenFields = {
+    symbol: String(symbol ?? ""),
+    minted: minted === null ? null : Number(minted),
+    maxSupply: maxSupply === null ? null : Number(maxSupply),
+    mintPriceEth: mintPrice === null ? null : formatEther(mintPrice as bigint),
+    saleOpen: saleOpen === null ? null : Boolean(saleOpen),
+    royaltyPercent: royalty ? Number((royalty as [string, bigint])[1]) / 100 : null,
+    contractOwner,
+  };
 
+  if (base.data) {
+    return {
+      data: { ...base.data, ...tokenFields, registered: true },
+      error: null,
+      configured: true,
+    };
+  }
+
+  // No registry row (or the registry could not be read). The contract
+  // itself decides whether a collection page exists: it must answer as
+  // an ERC-721 or at least report a name/supply like one. An address
+  // with no contract, or a contract that is plainly not a collection,
+  // is a real not-found — never a soft page.
+  const readableName = typeof name === "string" && name.trim() ? name.trim() : null;
+  const looksLikeCollection =
+    isErc721 === true || (isErc721 === null && readableName !== null && minted !== null);
+  if (!looksLikeCollection) {
+    return { data: null, error: base.error, configured: base.configured };
+  }
   return {
     data: {
-      ...base.data,
-      symbol: String(symbol ?? ""),
-      minted: minted === null ? null : Number(minted),
-      maxSupply: maxSupply === null ? null : Number(maxSupply),
-      mintPriceEth: mintPrice === null ? null : formatEther(mintPrice as bigint),
-      saleOpen: saleOpen === null ? null : Boolean(saleOpen),
-      royaltyPercent: royalty ? Number((royalty as [string, bigint])[1]) / 100 : null,
+      address,
+      // No registrant exists; the contract owner is shown as the
+      // controlling wallet, never dressed up as a verified creator.
+      artist: contractOwner ?? "",
+      name: readableName ?? "",
+      category: "Unregistered",
+      metadataURI: "",
+      registeredAt: 0,
+      active: false,
+      ...tokenFields,
+      registered: base.error || !base.configured ? null : false,
     },
     error: null,
-    configured: true,
+    configured: base.configured,
   };
 }
 
@@ -248,7 +312,7 @@ export function listingScanBound(max: number): number {
   return Math.max(1_000, max * 10);
 }
 
-type ListingCandidate = { id: number; marketplace: string; seller: string; collection: string; tokenId: bigint; price: bigint };
+type ListingCandidate = { id: number; marketplace: string; kind: MarketplaceKind; seller: string; collection: string; tokenId: bigint; price: bigint; paymentToken: string };
 
 /**
  * Resolve listing candidates against token/registry state, keeping only
@@ -288,16 +352,21 @@ async function resolveTradableListings(
     const stillOwned = String(owner ?? "").toLowerCase() === row.seller.toLowerCase();
     const stillApproved = String(approved ?? "").toLowerCase() === row.marketplace.toLowerCase() || Boolean(approvedAll);
     if (collectionInfo.active !== true || !stillOwned || !stillApproved) return [];
+    const eth = isEthPayment(row.paymentToken);
     return [{
       listingId: row.id,
       marketplace: row.marketplace,
+      marketplaceKind: row.kind,
       seller: row.seller,
       collection: row.collection,
       collectionName: collectionInfo.name || `${row.collection.slice(0, 6)}…${row.collection.slice(-4)}`,
       category: collectionInfo.category,
       tokenId: Number(row.tokenId),
-      priceWei: row.price.toString(),
-      priceEth: formatEther(row.price),
+      priceAmount: row.price.toString(),
+      paymentToken: row.paymentToken,
+      paymentSymbol: paymentTokenInfo(row.paymentToken).symbol,
+      priceWei: eth ? row.price.toString() : "",
+      priceEth: eth ? formatEther(row.price) : "",
       tokenURI: String(uri ?? ""),
     }];
   });
@@ -313,12 +382,14 @@ async function resolveTradableListings(
  */
 export async function readListings(max = 24): Promise<ListingsResult> {
   const config = await loadChainConfig();
-  const addresses = [...new Set([config.marketplace, config.legacyMarketplace].filter(Boolean))] as string[];
+  const marketplaces = config.marketplaces;
+  const addresses = marketplaces.map((m) => m.address);
   if (!addresses.length) return { data: [], error: null, configured: false, total: 0 };
 
   try {
-    const marketIface = new Interface(MARKETPLACE_ABI);
-    const counts = await multicall(addresses.map((address) => ({ target: address, iface: marketIface, fragment: "listingCount", args: [] })));
+    const ifaceFor = (address: string) =>
+      new Interface([...marketplaceAbi(marketplaces.find((m) => m.address === address)?.kind ?? "legacy-v1")]);
+    const counts = await multicall(addresses.map((address) => ({ target: address, iface: ifaceFor(address), fragment: "listingCount", args: [] })));
     let total = 0;
     const cursors = addresses.map((address, index) => {
       if (!counts[index]) {
@@ -356,12 +427,13 @@ export async function readListings(max = 24): Promise<ListingsResult> {
         const ids = window.ids;
         cursor.end = window.nextEnd;
         cursor.scanned += ids.length;
-        const rows = await multicall(ids.map((id) => ({ target: cursor.address, iface: marketIface, fragment: "listings", args: [id] })));
+        const rows = await multicall(ids.map((id) => ({ target: cursor.address, iface: ifaceFor(cursor.address), fragment: "listings", args: [id] })));
         const candidates: ListingCandidate[] = [];
+        const kind = marketplaces.find((m) => m.address === cursor.address)?.kind ?? "legacy-v1";
         ids.forEach((id, i) => {
-          const raw = rows[i] as [string, string, bigint, bigint, boolean] | null;
-          if (raw && raw[4]) {
-            candidates.push({ id, marketplace: cursor.address, seller: raw[0], collection: raw[1], tokenId: BigInt(raw[2]), price: BigInt(raw[3]) });
+          const decoded = decodeListingTuple(rows[i]);
+          if (decoded && decoded.active) {
+            candidates.push({ id, marketplace: cursor.address, kind, seller: decoded.seller, collection: decoded.collection, tokenId: decoded.tokenId, price: decoded.price, paymentToken: decoded.paymentToken });
           }
         });
         const resolved = await resolveTradableListings(candidates, config.registry);
@@ -408,12 +480,14 @@ export async function readActiveListingForToken(
   tokenId: bigint
 ): Promise<ReadResult<ChainListing | null>> {
   const config = await loadChainConfig();
-  const addresses = [...new Set([config.marketplace, config.legacyMarketplace].filter(Boolean))] as string[];
+  const marketplaces = config.marketplaces;
+  const addresses = marketplaces.map((m) => m.address);
   if (!addresses.length) return { data: null, error: null, configured: false };
   try {
-    const marketIface = new Interface(MARKETPLACE_ABI);
+    const ifaceFor = (address: string) =>
+      new Interface([...marketplaceAbi(marketplaces.find((m) => m.address === address)?.kind ?? "legacy-v1")]);
     const pointers = await multicall(
-      addresses.map((address) => ({ target: address, iface: marketIface, fragment: "activeListing", args: [collection, tokenId] }))
+      addresses.map((address) => ({ target: address, iface: ifaceFor(address), fragment: "activeListing", args: [collection, tokenId] }))
     );
     const failures: string[] = [];
     const candidates: ListingCandidate[] = [];
@@ -430,23 +504,31 @@ export async function readActiveListingForToken(
         failures.push(address);
         return;
       }
-      const rows = await multicall([{ target: address, iface: marketIface, fragment: "listings", args: [listingId] }]);
-      const raw = rows[0] as [string, string, bigint, bigint, boolean] | null;
-      if (!raw) {
+      const rows = await multicall([{ target: address, iface: ifaceFor(address), fragment: "listings", args: [listingId] }]);
+      const decoded = decodeListingTuple(rows[0]);
+      if (!decoded) {
         failures.push(address);
         return;
       }
       // A stale pointer (inactive, or pointing at another token) is not a
       // listing for this token.
-      if (!raw[4] || raw[1].toLowerCase() !== collection.toLowerCase() || BigInt(raw[2]) !== tokenId) return;
-      candidates.push({ id: Number(listingId), marketplace: address, seller: raw[0], collection: raw[1], tokenId: BigInt(raw[2]), price: BigInt(raw[3]) });
+      if (!decoded.active || decoded.collection.toLowerCase() !== collection.toLowerCase() || decoded.tokenId !== tokenId) return;
+      const kind = marketplaces.find((m) => m.address === address)?.kind ?? "legacy-v1";
+      candidates.push({ id: Number(listingId), marketplace: address, kind, seller: decoded.seller, collection: decoded.collection, tokenId: decoded.tokenId, price: decoded.price, paymentToken: decoded.paymentToken });
     }));
     const resolved = await resolveTradableListings(candidates, config.registry);
     if (resolved.registryUnknown) failures.push("registry");
-    const cheapest = resolved.listings.reduce<ChainListing | null>(
-      (best, row) => (best === null || BigInt(row.priceWei) < BigInt(best.priceWei) ? row : best),
-      null
-    );
+    // ETH and ERC-20 prices are not comparable without a price feed, so an
+    // ETH listing is primary when one exists; within one payment token the
+    // cheapest exact amount wins.
+    const cheapest = resolved.listings.reduce<ChainListing | null>((best, row) => {
+      if (best === null) return row;
+      const rowEth = isEthPayment(row.paymentToken);
+      const bestEth = isEthPayment(best.paymentToken);
+      if (rowEth !== bestEth) return rowEth ? row : best;
+      if (row.paymentToken.toLowerCase() !== best.paymentToken.toLowerCase()) return best;
+      return BigInt(row.priceAmount) < BigInt(best.priceAmount) ? row : best;
+    }, null);
     return {
       data: cheapest,
       error: failures.length
@@ -464,7 +546,7 @@ export async function readMarketFee(): Promise<number | null> {
   const config = await loadChainConfig();
   if (!config.marketplace) return null;
   try {
-    const market = new Contract(config.marketplace, MARKETPLACE_ABI, getProvider());
+    const market = new Contract(config.marketplace, [...marketplaceAbi(config.marketplaces[0]?.kind ?? "legacy-v1")], getProvider());
     return Number(await market.feeBps()) / 100;
   } catch {
     return null;

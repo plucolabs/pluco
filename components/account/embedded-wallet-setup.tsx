@@ -144,7 +144,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
       return (
         <div className="rounded-2xl border border-line bg-surface p-6">
           <p className="eyebrow">Legacy device wallet</p>
-          <h2 className="mt-3 flex items-center gap-2 text-[20px]"><Wallet size={18} aria-hidden="true" /> Wallet on this device</h2>
+          <h2 className="mt-3 flex items-center gap-2 text-[18px]"><Wallet size={18} aria-hidden="true" /> Wallet on this device</h2>
           <p className="mt-2 break-all font-mono text-[13px] text-paper">{existing}</p>
           <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-body">
             This is the wallet stored on this device. Unlock it in the panel above to see balances and send.
@@ -211,7 +211,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <p className="eyebrow">Your wallet</p>
-        <h2 className="mt-3 text-[20px]">Recover a legacy device wallet</h2>
+        <h2 className="mt-3 text-[18px]">Recover a legacy device wallet</h2>
         <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-body">
           New wallets are created automatically when you continue with email from the Connect button. Only
           restore here if you already have a legacy device wallet seed phrase to recover funds from.
@@ -246,7 +246,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <p className="eyebrow">Backup</p>
-        <h2 className="mt-3 text-[20px]">Write down these 12 words</h2>
+        <h2 className="mt-3 text-[18px]">Write down these 12 words</h2>
         <p className="mt-2 max-w-[480px] text-[13px] leading-6 text-body">
           This is the only way to recover the wallet if you lose this device. It is shown once and never sent
           anywhere. Anyone with these words controls the wallet.
@@ -296,7 +296,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <p className="eyebrow">Lock</p>
-        <h2 className="mt-3 text-[20px]">Choose a passphrase for this device</h2>
+        <h2 className="mt-3 text-[18px]">Choose a passphrase for this device</h2>
         <p className="mt-2 max-w-[460px] text-[13px] leading-6 text-body">
           It encrypts the wallet here. pluco does not know it and cannot reset it; your seed phrase still restores
           the wallet if you forget it.
@@ -351,7 +351,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <p className="eyebrow">Restored</p>
-        <h2 className="mt-3 flex items-center gap-2 text-[20px]"><Check size={18} aria-hidden="true" /> Wallet restored on this device</h2>
+        <h2 className="mt-3 flex items-center gap-2 text-[18px]"><Check size={18} aria-hidden="true" /> Wallet restored on this device</h2>
         <p className="mt-2 break-all font-mono text-[13px] text-paper">{address}</p>
         <p className="mt-3 max-w-[460px] text-[13px] leading-6 text-body">
           Unlock it above with the passphrase you just chose to see balances and send.
@@ -364,7 +364,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <p className="eyebrow">Restore</p>
-        <h2 className="mt-3 text-[20px]">Enter your seed phrase</h2>
+        <h2 className="mt-3 text-[18px]">Enter your seed phrase</h2>
         <form
           className="mt-4"
           onSubmit={(event) => { event.preventDefault(); void restore(); }}
@@ -428,7 +428,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
   return (
     <div className="rounded-2xl border border-line bg-surface p-6">
       <p className="eyebrow">Wallet ready</p>
-      <h2 className="mt-3 flex items-center gap-2 text-[20px]"><Check size={18} aria-hidden="true" /> Your wallet address</h2>
+      <h2 className="mt-3 flex items-center gap-2 text-[18px]"><Check size={18} aria-hidden="true" /> Your wallet address</h2>
       <p className="mt-2 break-all font-mono text-[13px] text-paper">{address}</p>
       <p className="mt-3 max-w-[460px] text-[13px] leading-6 text-body">
         This legacy device wallet is for recovery only — it is not connected to the marketplace, so it cannot

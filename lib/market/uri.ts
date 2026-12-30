@@ -239,53 +239,167 @@ export function metadataFetchCandidates(url: string): string[] {
   return [parsed.toString()];
 }
 
+/** Redirect hops followed for creator-hosted documents; every hop is re-validated. */
+export const MAX_PUBLIC_REDIRECTS = 3;
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Fetch a public https URL following redirects MANUALLY: at most
+ * MAX_PUBLIC_REDIRECTS hops, and every hop (including relative Location
+ * values resolved against the current URL) must pass parsePublicHttpsUrl
+ * before it is requested. A redirect to http:, a private/reserved host,
+ * a credentialed URL or a local name is never followed — the request for
+ * that hop is not made at all. No cookies, no referrer. Returns the final
+ * response, or null when the URL, any hop, or the hop count is unsafe.
+ * (DNS names that resolve privately cannot be detected in the browser;
+ * see parsePublicHttpsUrl.)
+ */
+export async function fetchPublicHttps(
+  url: string,
+  {
+    timeoutMs = 8_000,
+    method = "GET",
+    headers,
+    maxRedirects = MAX_PUBLIC_REDIRECTS,
+  }: {
+    timeoutMs?: number;
+    method?: string;
+    headers?: Record<string, string>;
+    maxRedirects?: number;
+  } = {}
+): Promise<Response | null> {
+  let current = parsePublicHttpsUrl(url);
+  if (!current) return null;
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    for (let hop = 0; ; hop += 1) {
+      const response = await fetch(current.toString(), {
+        method,
+        redirect: "manual",
+        signal,
+        headers,
+        // Creator hosts get no cookies and no referrer: reads must never
+        // leak the visitor's session or the page they are viewing.
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        cache: "no-store",
+      });
+      if (!REDIRECT_STATUSES.has(response.status)) {
+        // Defence in depth: if a platform still followed a redirect for
+        // us, the final URL must pass the same check.
+        if (response.url && !parsePublicHttpsUrl(response.url)) {
+          await response.body?.cancel().catch(() => undefined);
+          return null;
+        }
+        return response;
+      }
+      const location = response.headers.get("location");
+      await response.body?.cancel().catch(() => undefined);
+      if (!location || hop >= maxRedirects) return null;
+      let next: URL;
+      try {
+        next = new URL(location, current);
+      } catch {
+        return null;
+      }
+      const parsedNext = parsePublicHttpsUrl(next.toString());
+      if (!parsedNext) return null;
+      current = parsedNext;
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read a response body as bytes with a hard cap enforced while streaming
+ * (declared Content-Length is checked first, but never trusted alone).
+ * Returns null when the body exceeds maxBytes. The stream is cancelled
+ * as soon as the cap is crossed, so a hostile host cannot make the
+ * browser buffer an unbounded body.
+ */
+export async function readResponseBytesCapped(
+  response: Response,
+  maxBytes: number
+): Promise<Uint8Array | null> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return bytes.byteLength > maxBytes ? null : bytes;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+/**
+ * Fetch a public https document as text through fetchPublicHttps (manual,
+ * per-hop-validated redirects) with a capped streaming read. Returns the
+ * body text, or null for an unsafe URL/hop, a non-2xx status, or a body
+ * over maxBytes. Callers that need a specific error distinguish those by
+ * validating the URL themselves first.
+ */
+export async function fetchPublicText(
+  url: string,
+  { timeoutMs = 8_000, maxBytes = MAX_METADATA_BYTES }: { timeoutMs?: number; maxBytes?: number } = {}
+): Promise<string | null> {
+  const response = await fetchPublicHttps(url, { timeoutMs });
+  if (!response) return null;
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  try {
+    const bytes = await readResponseBytesCapped(response, maxBytes);
+    return bytes === null ? null : new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 async function fetchPublicJsonOnce(
   url: string,
   timeoutMs: number,
   maxBytes: number
 ): Promise<unknown> {
-  const parsed = parsePublicHttpsUrl(url);
-  if (!parsed) return null;
   try {
-    const response = await fetch(parsed.toString(), {
-      redirect: "follow",
-      signal: AbortSignal.timeout(timeoutMs),
+    const response = await fetchPublicHttps(url, {
+      timeoutMs,
       headers: { accept: "application/json" },
-      // Creator hosts get no cookies and no referrer: metadata reads must
-      // never leak the visitor's session or the page they are viewing.
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
     });
-    if (!response.ok) return null;
-    // A redirect may land anywhere; the final URL must pass the same check.
-    if (!parsePublicHttpsUrl(response.url)) return null;
-    if (!isJsonContentType(response.headers.get("content-type"))) return null;
-    const declared = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declared) && declared > maxBytes) return null;
-    if (!response.body) {
-      const text = await response.text();
-      if (text.length > maxBytes) return null;
-      return JSON.parse(text) as unknown;
+    if (!response) return null;
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
     }
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        return null;
-      }
-      chunks.push(value);
+    if (!isJsonContentType(response.headers.get("content-type"))) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
     }
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    const bytes = await readResponseBytesCapped(response, maxBytes);
+    if (bytes === null) return null;
     return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   } catch {
     return null;
@@ -294,8 +408,9 @@ async function fetchPublicJsonOnce(
 
 /**
  * Fetch creator-hosted metadata JSON with the guards a hostile or broken
- * host requires: public-https URL only (re-checked on the final URL after
- * redirects), JSON content-type, a hard body byte cap enforced while
+ * host requires: public-https URL only (redirects followed manually,
+ * at most 3 hops, every hop re-validated before it is requested), JSON
+ * content-type, a hard body byte cap enforced while
  * streaming, no credentials/referrer, and a timeout. ipfs:// URIs (and
  * gateway URLs) fall back across IPFS_GATEWAYS. Returns the parsed value
  * or null.

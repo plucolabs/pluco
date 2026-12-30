@@ -8,7 +8,7 @@
  * chain + account re-asserted before signing.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { BrowserProvider, Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits, type Eip1193Provider, type Signer } from "ethers";
 import { ExternalLink, Loader2, Send } from "lucide-react";
 import { BitcoinSend } from "@/components/account/bitcoin-send";
@@ -16,6 +16,7 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { TokenIcon } from "@/components/ui/token-icon";
 import {
   BITCOIN_CHAIN_ID,
+  CHAIN_TOKENS,
   chainKeyForId,
   chainNameForId,
   evmChainById,
@@ -25,7 +26,16 @@ import {
 import { assertGasAffordable, checkedRecipient } from "@/lib/wallet/assets";
 import { getChainProvider } from "@/lib/rpc";
 import { assertChainAndAccount, classifyTxError, receiptTimeoutError } from "@/lib/tx-errors";
-import { truncateDecimal } from "@/lib/wallet/trader-safety";
+import { recipientWarning, truncateDecimal, type RecipientWarning } from "@/lib/wallet/trader-safety";
+import {
+  isEnsName,
+  maxAmountString,
+  resolveEnsName,
+  tokenAmountUsd,
+  usdToTokenAmount,
+} from "@/lib/wallet/send-helpers";
+import { recordWalletActivity, updateWalletActivity } from "@/lib/wallet/activity";
+import { formatTokenPrice } from "@/lib/token-prices";
 
 export type WalletSendAsset = {
   key: string;
@@ -37,6 +47,10 @@ export type WalletSendAsset = {
   logo?: string;
   /** Readable balance for the picker, or "—" when unknown. */
   balance?: string;
+  /** Exact raw smallest-unit balance (string) for Max, when read. */
+  rawBalance?: string;
+  /** USD price per whole token when priced; enables the USD toggle. */
+  priceUsd?: number | null;
 };
 
 const TRANSFER_ABI = new Interface(["function transfer(address to, uint256 amount) returns (bool)"]);
@@ -59,6 +73,7 @@ type WalletAssetTransfer = {
   amount: string;
   to: string;
   assertBeforeSign?: () => Promise<void>;
+  onSubmitted?: (hash: string) => void;
 };
 
 /** Chain-aware guarded transfer for any EVM asset held by the account wallet. */
@@ -95,6 +110,7 @@ async function sendWalletAsset(options: WalletAssetTransfer): Promise<{ txHash: 
     }
     await options.assertBeforeSign?.();
     const tx = await signer.sendTransaction({ to: recipient, value });
+    options.onSubmitted?.(tx.hash);
     try {
       const receipt = await tx.wait(1, 180_000);
       if (!receipt || receipt.status !== 1) {
@@ -136,6 +152,7 @@ async function sendWalletAsset(options: WalletAssetTransfer): Promise<{ txHash: 
   );
   await options.assertBeforeSign?.();
   const tx = await token.transfer(recipient, value);
+  options.onSubmitted?.(tx.hash);
   try {
     const receipt = await tx.wait(1, 180_000);
     if (!receipt || receipt.status !== 1) {
@@ -151,6 +168,8 @@ async function sendWalletAsset(options: WalletAssetTransfer): Promise<{ txHash: 
 }
 
 type ReviewedEvmSend = {
+  /** Account that reviewed this send; a different account can never sign it. */
+  account: string;
   chainId: number;
   address: string;
   symbol: string;
@@ -158,8 +177,31 @@ type ReviewedEvmSend = {
   amount: string;
   value: bigint;
   recipient: string;
+  /** ENS name the recipient was resolved from, when applicable. */
+  ensName?: string;
   feeWei: bigint | null;
+  warning: RecipientWarning;
 };
+
+/** Contracts on this chain a plain transfer to which usually strands funds. */
+function knownContractsFor(asset: WalletSendAsset): string[] {
+  const chain = evmChainById(asset.chainId);
+  return [
+    asset.address,
+    ...(chain
+      ? [chain.lifi.diamond, chain.lifi.permit2, chain.lifi.permit2Proxy, chain.multicallAddress,
+         ...(chain.wrappedNative ? [chain.wrappedNative] : [])]
+      : []),
+    ...(CHAIN_TOKENS[asset.chainId] ?? []).map((token) => token.address),
+  ];
+}
+
+function recipientWarningText(warning: RecipientWarning): string | null {
+  if (warning === "burn") return "Warning: that is a burn address — sending there destroys the asset permanently.";
+  if (warning === "known-contract") return "Warning: that recipient is a known contract (router/token/multicall), not a wallet — funds sent there are usually unrecoverable.";
+  if (warning === "self") return "Warning: that is this same wallet.";
+  return null;
+}
 
 function errorText(cause: unknown, fallback: string): string {
   const classified = classifyTxError(cause, fallback);
@@ -181,25 +223,60 @@ function EvmAssetSend({
   const nativeSymbol = chain?.nativeSymbol ?? "ETH";
   const [recipient, setRecipient] = useState("");
   const [amount, setAmount] = useState("");
+  const [amountMode, setAmountMode] = useState<"token" | "usd">("token");
+  const [maxBusy, setMaxBusy] = useState(false);
   const [review, setReview] = useState<ReviewedEvmSend | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const liveWarning = recipient.trim()
+    ? recipientWarning(recipient.trim(), { self: account, knownContracts: knownContractsFor(asset) })
+    : null;
 
   async function reviewSend() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await reviewSendInner();
+    } finally {
+      inFlight.current = false;
+    }
+  }
+
+  async function reviewSendInner() {
     setFailure(null);
     setNotice(null);
     setTxHash(null);
     try {
-      const to = checkedRecipient(recipient);
+      let to: string;
+      let ensName: string | undefined;
+      if (isEnsName(recipient)) {
+        ensName = recipient.trim().toLowerCase();
+        const resolved = await resolveEnsName(ensName).catch(() => {
+          throw new Error("ENS resolution failed (Ethereum RPC unreachable). Enter the 0x address instead — nothing was sent.");
+        });
+        if (!resolved) throw new Error("That ENS name has no address record. Nothing was sent.");
+        to = checkedRecipient(resolved);
+      } else {
+        to = checkedRecipient(recipient);
+      }
       if (to.toLowerCase() === account.toLowerCase()) {
         throw new Error("That recipient is this same wallet. Enter a different destination address.");
       }
+      const effectiveAmount = amountMode === "usd"
+        ? usdToTokenAmount(amount.trim(), asset.priceUsd, asset.decimals)
+        : amount.trim();
+      if (!effectiveAmount) {
+        throw new Error(asset.priceUsd
+          ? "Enter a valid USD amount."
+          : "No USD price is available for " + asset.symbol + " right now — enter the token amount.");
+      }
       let value: bigint;
       try {
-        value = parseUnits(amount.trim(), asset.decimals);
+        value = parseUnits(effectiveAmount, asset.decimals);
       } catch {
         throw new Error("Enter a valid amount using " + asset.symbol + "'s decimal precision.");
       }
@@ -222,14 +299,17 @@ function EvmAssetSend({
         feeWei = null;
       }
       setReview({
+        account,
         chainId: asset.chainId,
         address: asset.address,
         symbol: asset.symbol,
         decimals: asset.decimals,
-        amount: amount.trim(),
+        amount: effectiveAmount,
         value,
         recipient: to,
+        ensName,
         feeWei,
+        warning: recipientWarning(to, { self: account, knownContracts: knownContractsFor(asset) }),
       });
       setConfirmed(false);
     } catch (cause) {
@@ -247,7 +327,14 @@ function EvmAssetSend({
       setFailure("Connect your account wallet first.");
       return;
     }
-    if (busy) return;
+    if (inFlight.current || busy) return;
+    if (review.account.toLowerCase() !== account.toLowerCase()) {
+      setReview(null);
+      setConfirmed(false);
+      setFailure("The account changed since this transfer was reviewed. Review it again from the current account — nothing was sent.");
+      return;
+    }
+    inFlight.current = true;
     setBusy(true);
     setFailure(null);
     setNotice(null);
@@ -272,7 +359,16 @@ function EvmAssetSend({
         amount: review.amount,
         to: review.recipient,
         assertBeforeSign: assertNow,
+        onSubmitted: (hash) => {
+          recordWalletActivity(account, {
+            kind: "send",
+            label: "Send " + review.amount + " " + review.symbol + " on " + chainName,
+            chainId: review.chainId,
+            txHash: hash,
+          });
+        },
       });
+      updateWalletActivity(account, review.chainId, result.txHash, { status: "confirmed" });
       setTxHash(result.txHash);
       setNotice("Sent " + review.amount + " " + review.symbol + " on " + chainName + ". Confirmed onchain.");
       setReview(null);
@@ -282,16 +378,68 @@ function EvmAssetSend({
       await onSent();
     } catch (cause) {
       const classified = classifyTxError(cause, "The transfer did not go through.");
-      if (classified.txHash) setTxHash(classified.txHash);
+      if (classified.txHash) {
+        setTxHash(classified.txHash);
+        updateWalletActivity(account, review.chainId, classified.txHash, {
+          status: classified.kind === "receipt-timeout" ? "unknown" : "failed",
+        });
+      }
       if (classified.kind === "rejected") {
         setFailure("Signature cancelled in your wallet. Nothing was sent.");
       } else {
         setFailure(classified.message || "The transfer did not go through.");
       }
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
+
+  async function fillMax() {
+    if (maxBusy || review) return;
+    setFailure(null);
+    const raw = asset.rawBalance && /^\d+$/.test(asset.rawBalance) ? BigInt(asset.rawBalance) : null;
+    if (raw === null) {
+      setFailure("The exact balance is not read yet — refresh balances, then use Max.");
+      return;
+    }
+    setMaxBusy(true);
+    try {
+      let reserve = 0n;
+      if (isNativeAsset(asset.chainId, asset.address)) {
+        // Leave room for gas: estimate a plain transfer at current fees.
+        try {
+          const rpc = getChainProvider(asset.chainId);
+          const [gas, feeData] = await Promise.all([
+            rpc.estimateGas({ from: account, to: account, value: 0n }),
+            rpc.getFeeData(),
+          ]);
+          const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
+          if (gasPrice) reserve = BigInt(gas) * BigInt(gasPrice);
+        } catch {
+          reserve = 0n;
+        }
+      }
+      const max = maxAmountString(raw, asset.decimals, reserve);
+      if (max === "0") {
+        setFailure("Balance does not cover the amount plus " + chainName + " gas.");
+        return;
+      }
+      setAmountMode("token");
+      setAmount(max);
+      setReview(null);
+      if (isNativeAsset(asset.chainId, asset.address) && reserve === 0n) {
+        setFailure("Max filled with the full balance; gas is paid from the same balance, so reduce slightly if the review fails.");
+      }
+    } finally {
+      setMaxBusy(false);
+    }
+  }
+
+  const amountUsd = amountMode === "token" ? tokenAmountUsd(amount, asset.priceUsd) : null;
+  const usdConverted = amountMode === "usd"
+    ? usdToTokenAmount(amount.trim(), asset.priceUsd, asset.decimals)
+    : null;
 
   return (
     <form
@@ -302,26 +450,68 @@ function EvmAssetSend({
       }}
     >
       <div className="flex flex-wrap items-center gap-2 text-[12px] text-mute">
-        <TokenIcon symbol={asset.symbol} address={asset.address} size={26} logoUrl={asset.logo} chain={chainKeyForId(asset.chainId) ?? undefined} />
+        <TokenIcon symbol={asset.symbol} address={asset.address} size={22} logoUrl={asset.logo} chain={chainKeyForId(asset.chainId) ?? undefined} />
         <span className="text-paper">{asset.name}</span>
         <span>· {chainName}</span>
         <span className="text-faint">Balance: {asset.balance ?? "—"} {asset.symbol}</span>
       </div>
       <label className="grid gap-1 text-[12px] text-mute">
-        Recipient address on {chainName}
+        Recipient address or ENS name (receives on {chainName})
         <input
           value={recipient}
           onChange={(event) => { setRecipient(event.target.value); setReview(null); }}
           disabled={Boolean(review)}
-          placeholder="0x…"
+          placeholder="0x… or name.eth"
           spellCheck={false}
           autoComplete="off"
           className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper disabled:opacity-60"
         />
       </label>
-      <label className="grid gap-1 text-[12px] text-mute">
-        Amount ({asset.symbol})
+      {!review && liveWarning && liveWarning !== "self" ? (
+        <p role="alert" className="max-w-[520px] break-words text-[12px] leading-5 text-gold">
+          {recipientWarningText(liveWarning)}
+        </p>
+      ) : null}
+      <div className="grid gap-1">
+        <span className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-mute">
+          <label htmlFor={"send-amount-" + asset.key}>
+            Amount ({amountMode === "usd" ? "USD" : asset.symbol})
+          </label>
+          <span className="flex items-center gap-1">
+            {asset.priceUsd ? (
+              <>
+                <button
+                  type="button"
+                  disabled={Boolean(review)}
+                  aria-pressed={amountMode === "token"}
+                  onClick={() => { setAmountMode("token"); setAmount(""); setReview(null); }}
+                  className={"inline-flex min-h-11 items-center rounded-full border px-3 text-[11px] disabled:opacity-50 " + (amountMode === "token" ? "border-paper bg-paper text-ink" : "border-line text-mute")}
+                >
+                  {asset.symbol}
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(review)}
+                  aria-pressed={amountMode === "usd"}
+                  onClick={() => { setAmountMode("usd"); setAmount(""); setReview(null); }}
+                  className={"inline-flex min-h-11 items-center rounded-full border px-3 text-[11px] disabled:opacity-50 " + (amountMode === "usd" ? "border-paper bg-paper text-ink" : "border-line text-mute")}
+                >
+                  USD
+                </button>
+              </>
+            ) : null}
+            <button
+              type="button"
+              disabled={Boolean(review) || maxBusy}
+              onClick={() => void fillMax()}
+              className="inline-flex min-h-11 items-center rounded-full border border-line px-3 text-[11px] text-mute hover:text-paper disabled:opacity-50"
+            >
+              {maxBusy ? "…" : "Max"}
+            </button>
+          </span>
+        </span>
         <input
+          id={"send-amount-" + asset.key}
           value={amount}
           onChange={(event) => { setAmount(event.target.value); setReview(null); }}
           disabled={Boolean(review)}
@@ -330,7 +520,20 @@ function EvmAssetSend({
           autoComplete="off"
           className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper disabled:opacity-60"
         />
-      </label>
+        {amountUsd !== null && amount.trim() ? (
+          <span className="text-[11px] text-faint">≈ {formatTokenPrice(amountUsd)} at the current price</span>
+        ) : null}
+        {amountMode === "usd" && amount.trim() ? (
+          <span className="text-[11px] text-faint">
+            {usdConverted
+              ? "≈ " + usdConverted + " " + asset.symbol + " at the current price (exact amount shown at review)"
+              : "Enter a valid USD amount."}
+          </span>
+        ) : null}
+        {!asset.priceUsd ? (
+          <span className="text-[11px] text-faint">No USD price for {asset.symbol} right now, so USD entry is unavailable.</span>
+        ) : null}
+      </div>
 
       {review ? (
         <>
@@ -338,13 +541,17 @@ function EvmAssetSend({
             <p>
               You are sending <strong className="text-paper">{review.amount} {review.symbol}</strong> on{" "}
               <strong className="text-paper">{chainName}</strong> to{" "}
-              <span className="break-all font-mono text-paper">{review.recipient}</span>.
+              <span className="break-all font-mono text-paper">{review.recipient}</span>
+              {review.ensName ? <> (resolved from <span className="text-paper">{review.ensName}</span>)</> : null}.
             </p>
             <p className="mt-1">
               {review.feeWei !== null
                 ? "Estimated network fee: " + truncateDecimal(formatUnits(review.feeWei, 18), 6) + " " + nativeSymbol + "."
                 : "Network fee is shown in your wallet before you approve."}
             </p>
+            {review.warning ? (
+              <p role="alert" className="mt-1 text-gold">{recipientWarningText(review.warning)}</p>
+            ) : null}
             {!isNativeAsset(review.chainId, review.address) ? (
               <p className="mt-1">This transfer spends {review.symbol} only; {nativeSymbol} stays in your wallet for gas.</p>
             ) : null}
@@ -453,7 +660,9 @@ export function WalletSend({
       {selected?.chainId === BITCOIN_CHAIN_ID ? (
         bitcoinAddress ? (
           <BitcoinSend
-            key="bitcoin-send"
+            key={"bitcoin-send:" + bitcoinAddress}
+            account={account}
+            priceUsd={selected.priceUsd ?? null}
             address={bitcoinAddress}
             publicKey={bitcoinPublicKey}
             signHash={signBitcoinHash}
@@ -466,7 +675,7 @@ export function WalletSend({
           </p>
         )
       ) : selected ? (
-        <EvmAssetSend key={selected.key} asset={selected} account={account} onSent={onSent} />
+        <EvmAssetSend key={selected.key + ":" + account} asset={selected} account={account} onSent={onSent} />
       ) : null}
       {!bitcoinAddress && bitcoinUnavailable ? (
         <p className="mt-3 text-[11px] leading-5 text-faint">

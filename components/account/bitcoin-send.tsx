@@ -12,7 +12,7 @@
  * reviewed transaction is the exact one signed.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Loader2, RefreshCw, Send } from "lucide-react";
 import { BITCOIN_EXPLORER } from "@/lib/chains";
 import {
@@ -32,6 +32,10 @@ import {
   fetchBitcoinFeeRates,
   fetchBitcoinUtxos,
 } from "@/lib/wallet/bitcoin-actions";
+import { recordWalletActivity } from "@/lib/wallet/activity";
+import { BITCOIN_CHAIN_ID } from "@/lib/chains";
+import { tokenAmountUsd, usdToTokenAmount } from "@/lib/wallet/send-helpers";
+import { formatTokenPrice } from "@/lib/token-prices";
 
 type FeeSpeed = "fastest" | "halfHour" | "hour";
 
@@ -55,16 +59,24 @@ export function BitcoinSend({
   signHash,
   unavailable = false,
   onSent,
+  account,
+  priceUsd,
 }: {
   address: string;
   publicKey: string | null;
   signHash: (hash: string) => Promise<string>;
   unavailable?: boolean;
   onSent: () => void | Promise<void>;
+  /** EVM account the local activity record is keyed to, when known. */
+  account?: string;
+  /** USD price per BTC when priced; enables the USD toggle. */
+  priceUsd?: number | null;
 }) {
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState("");
+  const [amountMode, setAmountMode] = useState<"btc" | "usd">("btc");
+  const [maxBusy, setMaxBusy] = useState(false);
   const [speed, setSpeed] = useState<FeeSpeed>("halfHour");
   const [feeRates, setFeeRates] = useState<BitcoinFeeRates | null>(null);
   const [loadingFees, setLoadingFees] = useState(false);
@@ -75,6 +87,7 @@ export function BitcoinSend({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
+  const inFlight = useRef(false);
 
   const keyReady = Boolean(publicKey && bitcoinKeyMatchesAddress(publicKey, address));
   const usable = keyReady && !unavailable;
@@ -106,6 +119,16 @@ export function BitcoinSend({
   }
 
   async function reviewSend() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await reviewSendInner();
+    } finally {
+      inFlight.current = false;
+    }
+  }
+
+  async function reviewSendInner() {
     if (!publicKey || !bitcoinKeyMatchesAddress(publicKey, address)) {
       setError("Bitcoin sending is unavailable for this wallet right now (no matching signing key on the account).");
       return;
@@ -125,7 +148,15 @@ export function BitcoinSend({
         throw new Error("That recipient is this same wallet. Enter a different destination address.");
       }
       const recipientScript = bitcoinAddressScript(recipient);
-      const amountSats = parseBtcToSats(amount);
+      const effectiveAmount = amountMode === "usd"
+        ? usdToTokenAmount(amount.trim(), priceUsd, 8)
+        : amount;
+      if (!effectiveAmount) {
+        throw new Error(priceUsd
+          ? "Enter a valid USD amount."
+          : "No USD price for BTC right now — enter the BTC amount.");
+      }
+      const amountSats = parseBtcToSats(effectiveAmount);
       let rates = feeRates;
       if (!rates) {
         rates = await fetchBitcoinFeeRates();
@@ -153,7 +184,8 @@ export function BitcoinSend({
       setError("Review the transfer and confirm it before sending.");
       return;
     }
-    if (busy) return;
+    if (inFlight.current || busy) return;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -167,12 +199,31 @@ export function BitcoinSend({
         const message = errorText(broadcastError, "Bitcoin broadcast failed.");
         if (/rejected/i.test(message)) throw broadcastError;
         setTxHash(signed.txid);
+        if (account) {
+          recordWalletActivity(account, {
+            kind: "bitcoin-send",
+            label: "Send " + formatBtcSats(review.amountSats) + " BTC",
+            chainId: BITCOIN_CHAIN_ID,
+            txHash: signed.txid,
+            status: "unknown",
+            settlement: "Broadcast reply lost — check mempool.space.",
+          });
+        }
         throw new Error(
           "The Bitcoin transaction was signed, but the broadcast reply was lost, so the outcome is unknown. " +
           "Check " + signed.txid + " on mempool.space before trying again. Tx: " + signed.txid,
         );
       }
       setTxHash(txid);
+      if (account) {
+        recordWalletActivity(account, {
+          kind: "bitcoin-send",
+          label: "Send " + formatBtcSats(review.amountSats) + " BTC",
+          chainId: BITCOIN_CHAIN_ID,
+          txHash: txid,
+          settlement: "Broadcast; awaiting Bitcoin confirmation.",
+        });
+      }
       setNotice("Bitcoin transaction broadcast. Your balance updates after the network confirms it.");
       setReview(null);
       setConfirmed(false);
@@ -187,7 +238,40 @@ export function BitcoinSend({
         setError(message);
       }
     } finally {
+      inFlight.current = false;
       setBusy(false);
+    }
+  }
+
+  async function fillMax() {
+    if (maxBusy || review) return;
+    setMaxBusy(true);
+    setError(null);
+    try {
+      const [utxos, rates] = await Promise.all([
+        fetchBitcoinUtxos(address),
+        feeRates ? Promise.resolve(feeRates) : fetchBitcoinFeeRates(),
+      ]);
+      if (!feeRates) setFeeRates(rates);
+      const confirmed = utxos.filter((utxo) => utxo.confirmed);
+      const total = confirmed.reduce((sum, utxo) => sum + utxo.value, 0n);
+      // Estimate: ~11 vB overhead + 68 vB/input + 31 vB/output (no change
+      // output at max). The review step plans the exact fee; if the
+      // estimate is short the review fails honestly before signing.
+      const vsize = 11 + confirmed.length * 68 + 31;
+      const fee = BigInt(Math.ceil(vsize * rates[speed]));
+      const max = total > fee ? total - fee : 0n;
+      if (max <= 0n) {
+        setError("Confirmed balance does not cover the network fee at this speed.");
+        return;
+      }
+      setAmountMode("btc");
+      setAmount(formatBtcSats(max));
+      clearReview();
+    } catch (cause) {
+      setError(errorText(cause, "Could not read UTXOs to compute Max."));
+    } finally {
+      setMaxBusy(false);
     }
   }
 
@@ -238,9 +322,32 @@ export function BitcoinSend({
               className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 font-mono text-[12px] text-paper"
             />
           </label>
-          <label className="grid gap-1 text-[12px] text-mute">
-            Amount (BTC, 8 decimals)
+          <div className="grid gap-1">
+            <span className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-mute">
+              <label htmlFor="btc-send-amount">Amount ({amountMode === "usd" ? "USD" : "BTC, 8 decimals"})</label>
+              <span className="flex items-center gap-1">
+                {priceUsd ? (
+                  <>
+                    <button type="button" aria-pressed={amountMode === "btc"} disabled={Boolean(review)}
+                      onClick={() => { setAmountMode("btc"); setAmount(""); clearReview(); }}
+                      className={"inline-flex min-h-11 items-center rounded-full border px-3 text-[11px] disabled:opacity-50 " + (amountMode === "btc" ? "border-paper bg-paper text-ink" : "border-line text-mute")}>
+                      BTC
+                    </button>
+                    <button type="button" aria-pressed={amountMode === "usd"} disabled={Boolean(review)}
+                      onClick={() => { setAmountMode("usd"); setAmount(""); clearReview(); }}
+                      className={"inline-flex min-h-11 items-center rounded-full border px-3 text-[11px] disabled:opacity-50 " + (amountMode === "usd" ? "border-paper bg-paper text-ink" : "border-line text-mute")}>
+                      USD
+                    </button>
+                  </>
+                ) : null}
+                <button type="button" disabled={Boolean(review) || maxBusy} onClick={() => void fillMax()}
+                  className="inline-flex min-h-11 items-center rounded-full border border-line px-3 text-[11px] text-mute hover:text-paper disabled:opacity-50">
+                  {maxBusy ? "…" : "Max"}
+                </button>
+              </span>
+            </span>
             <input
+              id="btc-send-amount"
               value={amount}
               onChange={(event) => { setAmount(event.target.value); clearReview(); }}
               placeholder="0.0001"
@@ -248,7 +355,17 @@ export function BitcoinSend({
               autoComplete="off"
               className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
             />
-          </label>
+            {amountMode === "btc" && amount.trim() && tokenAmountUsd(amount, priceUsd) !== null ? (
+              <span className="text-[11px] text-faint">≈ {formatTokenPrice(tokenAmountUsd(amount, priceUsd) as number)} at the current price</span>
+            ) : null}
+            {amountMode === "usd" && amount.trim() ? (
+              <span className="text-[11px] text-faint">
+                {usdToTokenAmount(amount.trim(), priceUsd, 8)
+                  ? "≈ " + usdToTokenAmount(amount.trim(), priceUsd, 8) + " BTC at the current price (exact sats shown at review)"
+                  : "Enter a valid USD amount."}
+              </span>
+            ) : null}
+          </div>
           <label className="grid gap-1 text-[12px] text-mute">
             Network fee speed
             <select

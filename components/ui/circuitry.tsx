@@ -17,7 +17,7 @@ export function Circuitry({
     <div
       aria-hidden="true"
       className={`circuitry circuitry-${variant} pointer-events-none absolute inset-0 ${className}`}
-      style={{ backgroundImage: `url("${asset("/brand/alien-glyph-circuitry.webp")}")` }}
+      style={{ backgroundImage: `url("${asset("/brand/alien-glyph-circuitry-v2.webp")}")` }}
     />
   );
 }

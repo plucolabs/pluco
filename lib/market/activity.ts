@@ -6,24 +6,24 @@ import { getBaseProvider, withTimeout } from "@/lib/rpc";
 import { ActivityEvent } from "./types";
 import { ACTIVITY_WINDOW_BLOCKS } from "./collection-stats";
 import { marketplaceCacheKey } from "./indexer-core";
+import { multicall } from "@/lib/onchain";
+import { mapBounded } from "./format";
+import {
+  decodeListingTuple,
+  decodeMarketplaceEvent,
+  decodeOfferTuple,
+  isEthPayment,
+  marketplaceAbi,
+  marketplaceEventTopics,
+  paymentTokenInfo,
+  type MarketplaceKind,
+} from "@/lib/contracts";
 
-const ABI = [
-  "event Listed(uint256 indexed listingId,address indexed collection,uint256 indexed tokenId,address seller,uint256 price)",
-  "event PriceUpdated(uint256 indexed listingId,uint256 price)",
-  "event Delisted(uint256 indexed listingId)",
-  "event Sold(uint256 indexed listingId,address indexed buyer,uint256 price,uint256 royalty,uint256 fee)",
-  "event OfferMade(uint256 indexed offerId,address indexed collection,uint256 indexed tokenId,address bidder,uint256 amount,uint64 expiresAt)",
-  "event OfferAccepted(uint256 indexed offerId,address indexed seller,uint256 amount,uint256 royalty,uint256 fee)",
-  "function offers(uint256 offerId) view returns(address bidder,address collection,uint256 tokenId,uint256 amount,uint64 expiresAt,bool active)",
-  "function listings(uint256 listingId) view returns (address seller,address collection,uint256 tokenId,uint256 price,bool active)",
-  "function name() view returns (string)",
-];
-
-const iface = new Interface(ABI);
-const TOPICS = ["Listed", "PriceUpdated", "Delisted", "Sold", "OfferMade", "OfferAccepted"].map((name) => iface.getEvent(name)!.topicHash);
+const NAME_ABI = ["function name() view returns (string)"];
+const iface = new Interface(NAME_ABI);
 const WINDOW_SIZE = ACTIVITY_WINDOW_BLOCKS;
 
-type ListingDetails = { seller: string; collection: string; tokenId: bigint; price: bigint };
+type ListingDetails = { seller: string; collection: string; tokenId: bigint; price: bigint; paymentToken: string };
 
 export type MarketActivityPage = {
   events: ActivityEvent[];
@@ -102,15 +102,25 @@ export async function readMarketActivityRange(fromBlock: number, toBlock: number
   return withTimeout(readMarketActivityInner(fromBlock, toBlock), 60_000, "Reading marketplace activity range timed out.");
 }
 
-type MarketplaceDeployment = { address: string; tx: string };
+type MarketplaceDeployment = { address: string; tx: string; kind: MarketplaceKind };
 
 /** The marketplace contract set actually scanned: configured + verifiable. */
 async function marketplaceDeployments(): Promise<MarketplaceDeployment[]> {
   const config = await loadChainConfig();
-  return [
-    { address: config.marketplace, tx: config.marketplaceDeploymentTx },
-    { address: config.legacyMarketplace, tx: config.legacyMarketplaceDeploymentTx },
-  ].filter((item): item is MarketplaceDeployment => Boolean(item.address && item.tx));
+  const txFor = (address: string, kind: MarketplaceKind) => {
+    if (kind === "unified") {
+      return config.unifiedMarketplaceDeploymentTx ??
+        (config.unifiedMarketplace?.toLowerCase() === config.marketplace.toLowerCase()
+          ? config.marketplaceDeploymentTx
+          : undefined);
+    }
+    return config.legacyMarketplace?.toLowerCase() === address.toLowerCase()
+      ? config.legacyMarketplaceDeploymentTx ?? config.marketplaceDeploymentTx
+      : config.marketplaceDeploymentTx;
+  };
+  return config.marketplaces
+    .map((m) => ({ address: m.address, kind: m.kind, tx: txFor(m.address, m.kind) }))
+    .filter((item): item is MarketplaceDeployment => Boolean(item.address && item.tx));
 }
 
 /**
@@ -174,124 +184,145 @@ async function readMarketActivityInner(rangeFrom: number | undefined, toBlock?: 
       address: deployment.address,
       fromBlock,
       toBlock: end,
-      topics: [TOPICS],
+      topics: [marketplaceEventTopics(deployment.kind)],
     });
     logs.sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index);
-    const listingContract = new Contract(deployment.address, ABI, provider);
-    const listingCache = new Map<string, Promise<ListingDetails>>();
-
-    function getListing(id: string): Promise<ListingDetails> {
-      const cached = listingCache.get(id);
-      if (cached) return cached;
-      const pending = listingContract.listings(BigInt(id)).then((row) => ({
-        seller: String(row[0]),
-        collection: String(row[1]),
-        tokenId: BigInt(row[2]),
-        price: BigInt(row[3]),
-      }));
-      listingCache.set(id, pending);
-      return pending;
+    // Inner reads (listing/offer rows, collection names) batch through
+    // Multicall3 instead of one eth_call per event; block timestamps
+    // dedupe per block and read with bounded concurrency. Decode /
+    // read failures are counted exactly as before, per event.
+    let decodeFailures = 0;
+    type Parsed = {
+      log: (typeof logs)[number];
+      name: string;
+      listingId: string;
+      collection: string | null;
+      tokenId: bigint | null;
+      seller: string | null;
+      buyer: string | null;
+      price: bigint | null;
+      royalty: bigint | null;
+      fee: bigint | null;
+      kind: ActivityEvent["kind"] | null;
+      paymentToken: string;
+    };
+    const parsedRows: Parsed[] = [];
+    for (const log of logs) {
+      const decoded = decodeMarketplaceEvent({ topics: [...log.topics], data: log.data });
+      if (!decoded || decoded.kind !== deployment.kind) { decodeFailures += 1; continue; }
+      const row: Parsed = {
+        log, name: decoded.name,
+        listingId: (decoded.listingId ?? decoded.offerId ?? 0n).toString(),
+        collection: decoded.collection, tokenId: decoded.tokenId,
+        seller: decoded.seller ?? decoded.bidder, buyer: decoded.buyer,
+        price: decoded.price, royalty: decoded.royalty, fee: decoded.fee,
+        kind: null, paymentToken: decoded.paymentToken,
+      };
+      if (row.name === "Listed") row.kind = "list";
+      else if (row.name === "OfferMade") row.kind = "offer";
+      else if (row.name === "OfferAccepted" || row.name === "Sold") row.kind = "sale";
+      else if (row.name === "PriceUpdated") row.kind = "update";
+      else if (row.name === "Delisted") row.kind = "cancel";
+      else { decodeFailures += 1; continue; }
+      parsedRows.push(row);
     }
 
-    let decodeFailures = 0;
-    const events = await Promise.all(logs.map(async (log): Promise<{ blockNumber: number; logIndex: number; event: ActivityEvent } | null> => {
-     try {
-      const parsed = iface.parseLog({ topics: [...log.topics], data: log.data });
-      if (!parsed) { decodeFailures += 1; return null; }
-      const name = parsed.name;
-      let listingId: string;
-      let collection: string;
-      let tokenId: bigint;
-      let seller: string;
-      let buyer: string | null = null;
-      let price: bigint;
-      // Sale split from the event itself (Sold/OfferAccepted carry the
-      // royalty and fee amounts); every other kind stays null.
-      let royalty: bigint | null = null;
-      let fee: bigint | null = null;
-      let kind: ActivityEvent["kind"];
+    const listingIds = [...new Set(parsedRows
+      .filter((row) => row.name === "PriceUpdated" || row.name === "Delisted" || row.name === "Sold")
+      .map((row) => row.listingId))];
+    const offerIds = [...new Set(parsedRows
+      .filter((row) => row.name === "OfferAccepted")
+      .map((row) => row.listingId))];
+    const marketIface = new Interface([...marketplaceAbi(deployment.kind)]);
+    const [listingRows, offerRows] = await Promise.all([
+      multicall(listingIds.map((id) => ({
+        target: deployment.address, iface: marketIface, fragment: "listings", args: [BigInt(id)],
+      }))),
+      deployment.kind === "unified"
+        ? multicall(offerIds.map((id) => ({
+            target: deployment.address, iface: marketIface, fragment: "offers", args: [BigInt(id)],
+          })))
+        : Promise.resolve(offerIds.map(() => null)),
+    ]);
+    const listingById = new Map<string, ListingDetails | null>(listingIds.map((id, i) => {
+      const decoded = decodeListingTuple(listingRows[i]);
+      return [id, decoded ? {
+        seller: decoded.seller, collection: decoded.collection,
+        tokenId: decoded.tokenId, price: decoded.price, paymentToken: decoded.paymentToken,
+      } : null];
+    }));
+    const offerById = new Map(offerIds.map((id, i) => [id, offerRows[i]]));
 
-      if (name === "Listed") {
-        listingId = BigInt(parsed.args[0]).toString();
-        collection = String(parsed.args[1]);
-        tokenId = BigInt(parsed.args[2]);
-        seller = String(parsed.args[3]);
-        price = BigInt(parsed.args[4]);
-        kind = "list";
-      } else if (name === "OfferMade") {
-        listingId = BigInt(parsed.args[0]).toString();
-        collection = String(parsed.args[1]);
-        tokenId = BigInt(parsed.args[2]);
-        seller = String(parsed.args[3]);
-        price = BigInt(parsed.args[4]);
-        kind = "offer";
-      } else if (name === "OfferAccepted") {
-        listingId = BigInt(parsed.args[0]).toString();
-        const offer = await listingContract.offers(BigInt(listingId));
-        collection = String(offer[1]);
-        tokenId = BigInt(offer[2]);
-        seller = String(parsed.args[1]);
-        buyer = String(offer[0]);
-        price = BigInt(parsed.args[2]);
-        royalty = BigInt(parsed.args[3]);
-        fee = BigInt(parsed.args[4]);
-        kind = "sale";
-      } else {
-        listingId = BigInt(parsed.args[0]).toString();
-        const listing = await getListing(listingId);
-        collection = listing.collection;
-        tokenId = listing.tokenId;
-        seller = listing.seller;
-        if (name === "PriceUpdated") {
-          price = BigInt(parsed.args[1]);
-          kind = "update";
-        } else if (name === "Delisted") {
-          price = listing.price;
-          kind = "cancel";
-        } else if (name === "Sold") {
-          buyer = String(parsed.args[1]);
-          price = BigInt(parsed.args[2]);
-          royalty = BigInt(parsed.args[3]);
-          fee = BigInt(parsed.args[4]);
-          kind = "sale";
-        } else {
-          decodeFailures += 1;
-          return null;
-        }
+    const resolved: Parsed[] = [];
+    for (const row of parsedRows) {
+      if (row.name === "OfferAccepted") {
+        const offer = decodeOfferTuple(offerById.get(row.listingId));
+        if (!offer) { decodeFailures += 1; continue; }
+        row.buyer = offer.bidder;
+        row.collection = offer.collection;
+        row.tokenId = offer.tokenId;
+        row.paymentToken = offer.paymentToken;
+      } else if (row.collection === null) {
+        const listing = listingById.get(row.listingId);
+        if (!listing) { decodeFailures += 1; continue; }
+        row.collection = listing.collection;
+        row.tokenId = listing.tokenId;
+        row.seller = listing.seller;
+        row.paymentToken = listing.paymentToken;
+        if (row.name === "Delisted") row.price = listing.price;
       }
+      resolved.push(row);
+    }
 
-      const [nameLabel, timestamp] = await Promise.all([
-        collectionName(collection),
-        blockTime(log.blockNumber),
-      ]);
+    const collections = [...new Set(resolved.map((row) => row.collection!.toLowerCase()))];
+    const uncachedNames = collections.filter((address) => !collectionNameCache.has(address));
+    if (uncachedNames.length) {
+      const nameRows = await multicall(uncachedNames.map((address) => ({
+        target: address, iface, fragment: "name", args: [],
+      })));
+      uncachedNames.forEach((address, i) => {
+        const raw = nameRows[i]?.[0];
+        const label = typeof raw === "string" && raw ? raw : address.slice(0, 10) + "…";
+        boundedSet(collectionNameCache, address, Promise.resolve(label));
+      });
+    }
+    const nameByCollection = new Map(await Promise.all(
+      collections.map(async (address) => [address, await collectionName(address)] as const)
+    ));
+    const blockNumbers = [...new Set(resolved.map((row) => row.log.blockNumber))];
+    const timeByBlock = new Map(await mapBounded(blockNumbers, 8, async (number) =>
+      [number, await blockTime(number)] as const
+    ));
+
+    const events = resolved.map((row) => {
+      const timestamp = timeByBlock.get(row.log.blockNumber) ?? 0;
       return {
-        blockNumber: log.blockNumber,
-        logIndex: log.index,
+        blockNumber: row.log.blockNumber,
+        logIndex: row.log.index,
         event: {
-        id: log.transactionHash + ":" + log.index,
-        kind,
-        itemId: collection.toLowerCase() + ":" + tokenId.toString(),
-        collectionName: nameLabel,
-        tokenId: tokenId.toString(),
-        priceEth: Number(formatEther(price)),
-        feeEth: fee === null ? null : Number(formatEther(fee)),
-        royaltyEth: royalty === null ? null : Number(formatEther(royalty)),
-        from: seller,
-        to: buyer,
-        at: timestamp || null,
-        source: "chain",
+          id: row.log.transactionHash + ":" + row.log.index,
+          kind: row.kind!,
+          itemId: row.collection!.toLowerCase() + ":" + row.tokenId!.toString(),
+          collectionName: nameByCollection.get(row.collection!.toLowerCase()) ?? row.collection!.slice(0, 10) + "…",
+          tokenId: row.tokenId!.toString(),
+          // ETH-denominated fields only for ETH events; USDC events carry
+          // the exact raw amount + payment token, never a fake ETH price.
+          priceEth: isEthPayment(row.paymentToken) ? Number(formatEther(row.price!)) : null,
+          feeEth: row.fee === null || !isEthPayment(row.paymentToken) ? null : Number(formatEther(row.fee)),
+          royaltyEth: row.royalty === null || !isEthPayment(row.paymentToken) ? null : Number(formatEther(row.royalty)),
+          paymentToken: row.paymentToken,
+          priceAmount: row.price!.toString(),
+          paymentSymbol: paymentTokenInfo(row.paymentToken).symbol,
+          from: row.seller!,
+          to: row.buyer,
+          at: timestamp || null,
+          source: "chain" as const,
         },
       };
-     } catch {
-      // One undecodable/unreadable event must not sink the whole feed,
-      // but it is counted: the retained set is not complete.
-      decodeFailures += 1;
-      return null;
-     }
-    }));
+    });
 
     return {
-      events: events.filter((row): row is { blockNumber: number; logIndex: number; event: ActivityEvent } => row !== null),
+      events,
       fromBlock,
       deploymentBlock: deployedAt,
       decodeFailures,

@@ -1,4 +1,16 @@
-/** Pure validation helpers for creator authorship claims. No dependencies. */
+/**
+ * Validation helpers for creator authorship claims.
+ *
+ * Evidence URIs are creator-supplied (and, in claim history, read back
+ * from onchain events), so they get the same treatment as token
+ * metadata: https must be a public host (parsePublicHttpsUrl — no http,
+ * no credentials, no localhost/private/reserved literals), ipfs:// must
+ * carry a real CID, ar:// must carry a real Arweave transaction id, and
+ * fetching goes through fetchPublicText (manual redirects, max 3 hops,
+ * every hop re-validated, capped streaming read, no credentials).
+ */
+
+import { fetchPublicText, ipfsPath, parsePublicHttpsUrl } from "./market/uri.ts";
 
 export const EVIDENCE_URI_PATTERN = /^(https:\/\/|ipfs:\/\/|ar:\/\/)[^\s]{1,504}$/;
 export const CONTENT_HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/;
@@ -16,13 +28,61 @@ export type ClaimDraft = {
   validDays: string;
 };
 
-/** Resolve an evidence URI to a fetchable gateway URL; unsafe schemes return "". */
+/** Arweave transaction id: 43 base64url characters, optional path/query after it. */
+const ARWEAVE_ID_PATTERN = /^[A-Za-z0-9_-]{43}(?:\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*)?(?:\?[^\s#]*)?$/;
+
+/**
+ * Resolve an evidence URI to a fetchable gateway URL; anything that is
+ * not a public https URL, a real-CID ipfs:// URI, or a well-formed
+ * ar:// URI returns "". This is also the sanitizer for rendering
+ * onchain evidence URIs as links: unsafe or malformed URIs stay inert.
+ */
 export function resolveEvidenceUri(uri: string): string {
-  if (!EVIDENCE_URI_PATTERN.test(uri)) return "";
-  if (uri.startsWith("ipfs://ipfs/")) return "https://gateway.lighthouse.storage/ipfs/" + uri.slice(12);
-  if (uri.startsWith("ipfs://")) return "https://gateway.lighthouse.storage/ipfs/" + uri.slice(7);
-  if (uri.startsWith("ar://")) return "https://arweave.net/" + uri.slice(5);
-  return uri;
+  if (typeof uri !== "string") return "";
+  const trimmed = uri.trim();
+  if (!trimmed || trimmed.length > 512 || /\s/.test(trimmed)) return "";
+  if (trimmed.startsWith("ipfs://")) {
+    const path = ipfsPath(trimmed);
+    return path ? "https://gateway.lighthouse.storage/ipfs/" + path : "";
+  }
+  if (trimmed.startsWith("ar://")) {
+    const id = trimmed.slice(5);
+    return ARWEAVE_ID_PATTERN.test(id) ? "https://arweave.net/" + id : "";
+  }
+  const parsed = parsePublicHttpsUrl(trimmed);
+  return parsed ? parsed.toString() : "";
+}
+
+/** Sanitized href for an (onchain) evidence URI, or null when it must not be linked. */
+export function safeEvidenceHref(uri: string): string | null {
+  const resolved = resolveEvidenceUri(uri);
+  return resolved ? resolved : null;
+}
+
+/**
+ * Fetch an evidence document through the public-https guard: manual
+ * redirects (max 3 hops, every hop re-validated before requesting it)
+ * and a capped streaming read. Throws with a user-facing reason when
+ * the URI is unsafe/malformed or the document cannot be read within
+ * the 1 MB limit.
+ */
+export async function fetchEvidenceDocument(uri: string): Promise<string> {
+  const url = resolveEvidenceUri(uri);
+  if (!url) {
+    throw new Error(
+      "Provide a public HTTPS, IPFS (real content ID) or Arweave evidence URI."
+    );
+  }
+  const body = await fetchPublicText(url, {
+    timeoutMs: 15_000,
+    maxBytes: MAX_EVIDENCE_BYTES,
+  });
+  if (body === null) {
+    throw new Error(
+      "The public evidence document could not be fetched within the 1 MB verification limit. Check the URI and public CORS access."
+    );
+  }
+  return body;
 }
 
 export type EvidenceFields = { statement: string; contentHash: string };
@@ -70,8 +130,8 @@ export function validateClaimDraft(draft: ClaimDraft): string | null {
   }
   if (!draft.statement.trim()) return "Describe the authorship claim.";
   if (draft.statement.length > MAX_STATEMENT_LENGTH) return "Keep the authorship statement to 2000 characters or fewer.";
-  if (!EVIDENCE_URI_PATTERN.test(draft.evidenceURI)) {
-    return "Provide an HTTPS, IPFS or Arweave evidence URI (maximum 512 characters).";
+  if (!resolveEvidenceUri(draft.evidenceURI)) {
+    return "Provide a public HTTPS, IPFS (real content ID) or Arweave evidence URI (maximum 512 characters).";
   }
   if (draft.contentHash && !CONTENT_HASH_PATTERN.test(draft.contentHash)) {
     return "Content hash must be a 32-byte hex value.";

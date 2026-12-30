@@ -100,7 +100,7 @@ export function FilterRail({
   }
 
   return (
-        <aside id="explore-filters" className="rounded-2xl border border-line bg-surface p-4 lg:sticky lg:top-[80px] lg:max-h-[calc(100dvh-96px)] lg:self-start lg:overflow-y-auto">
+        <aside id="explore-filters" className="rounded-2xl border border-line bg-surface p-4 lg:sticky lg:top-[72px] lg:max-h-[calc(100dvh-88px)] lg:self-start lg:overflow-y-auto">
           <div className="flex items-center justify-between pb-2">
             <p className="flex items-center gap-1.5 text-[13px] font-semibold text-paper"><SlidersHorizontal size={14} aria-hidden="true" />Filters</p>
         {count > 0 ? (

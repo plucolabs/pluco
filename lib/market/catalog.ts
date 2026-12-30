@@ -12,7 +12,7 @@ import { isCheaperWei } from "./display-core";
 import { mapBounded } from "./format";
 import { withRarity } from "./rarity";
 import { fetchMetadataJson, parseTokenMetadata, type TokenMetadata } from "./uri";
-import { ActivityEvent, CollectionSummary, MarketItem, Offer } from "./types";
+import { ActivityEvent, CollectionSummaryWithCover, MarketItem, Offer } from "./types";
 
 /** Metadata documents fetched in parallel; deduped by URI first. */
 const METADATA_CONCURRENCY = 8;
@@ -31,7 +31,7 @@ async function readMetadata(uri: string): Promise<TokenMetadata> {
 
 export type Catalog = {
   items: MarketItem[];
-  collections: CollectionSummary[];
+  collections: CollectionSummaryWithCover[];
   activity: ActivityEvent[];
   offers: Offer[];
   chainItems: number;
@@ -58,13 +58,14 @@ function summarize(
   description: string,
   source: "chain",
   itemCount: number | null
-): CollectionSummary {
+): CollectionSummaryWithCover {
   // Floor is the cheapest exact-wei listing, converted once for display.
   const floorItem = items.reduce<MarketItem | null>((best, item) => {
     if (item.priceWei === null) return best;
     return best === null || isCheaperWei(item.priceWei, best.priceWei) ? item : best;
   }, null);
   const prices = items.map((item) => item.priceEth).filter((p): p is number => p !== null);
+  const listedCount = items.filter((item) => item.listingId !== null).length;
   return {
     key,
     name,
@@ -72,11 +73,12 @@ function summarize(
     address,
     artist,
     floorEth: floorItem ? floorItem.priceEth : prices.length ? Math.min(...prices) : null,
-    listedCount: prices.length,
+    listedCount,
     itemCount,
     ownerCount: null,
     source,
     description,
+    coverImage: items.find((item) => item.image)?.image ?? null,
   };
 }
 
@@ -150,10 +152,19 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
     const meta = metadata[index];
     const registered = nameByAddress.get(key);
     const existing = byToken.get(id);
-    const price = Number(listing.priceEth);
-    // A token can carry more than one listing; the market always shows the
-    // lowest, compared in exact wei (float ETH can tie distinct prices).
-    if (existing && !isCheaperWei(listing.priceWei, existing.priceWei)) return;
+    const eth = listing.paymentSymbol === "ETH";
+    const price = eth ? Number(listing.priceEth) : null;
+    // A token can carry more than one listing. ETH and ERC-20 prices are
+    // not comparable without a feed: an ETH listing is primary, otherwise
+    // the cheapest exact amount within the same payment token wins.
+    if (existing) {
+      const existingEth = existing.paymentSymbol === "ETH" || existing.priceWei !== null;
+      if (existingEth && !eth) return;
+      if (existingEth === eth) {
+        if ((existing.paymentToken ?? "").toLowerCase() !== listing.paymentToken.toLowerCase()) return;
+        if (!isCheaperWei(listing.priceAmount, existing.priceAmount ?? existing.priceWei)) return;
+      }
+    }
     byToken.set(id, {
       id,
       collectionKey: key,
@@ -163,7 +174,10 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       name: meta.name ?? (registered?.name || listing.collectionName) + " #" + listing.tokenId,
       image: meta.image,
       priceEth: price,
-      priceWei: listing.priceWei,
+      priceWei: eth ? listing.priceWei : null,
+      paymentToken: listing.paymentToken,
+      priceAmount: listing.priceAmount,
+      paymentSymbol: listing.paymentSymbol,
       listingId: listing.listingId,
       listingMarketplace: listing.marketplace,
       seller: listing.seller,
@@ -183,7 +197,7 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
   }
   const chainItems = [...groups.values()].flatMap((group) => withRarity(group));
 
-  const chainCollections: CollectionSummary[] = registry.map((collection) => {
+  const chainCollections: CollectionSummaryWithCover[] = registry.map((collection) => {
     const key = collection.address.toLowerCase();
     const owned = chainItems.filter((item) => item.collectionKey === key);
     return summarize(
@@ -243,26 +257,38 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       const tokenId = Number(tokenIdBig);
       try {
         const token = new Contract(collectionKey, ITEM_TOKEN_ABI, getProvider());
-        let owner: unknown;
-        try {
-          owner = await token.ownerOf(tokenIdBig);
-        } catch (cause) {
-          // A contract revert means the token does not exist; an RPC
-          // failure means unknown and must not render as "not found".
-          const code = (cause as { code?: string }).code;
+        // Independent legs read in parallel: owner, tokenURI, registry
+        // row and the active-listing lookup no longer queue behind
+        // each other. Settled wrappers keep the exact failure
+        // semantics: an ownerOf revert means the token does not
+        // exist; an RPC failure means unknown, never "not found".
+        const [ownerResult, uriResult, registeredResult, listingResult] = await Promise.all([
+          token.ownerOf(tokenIdBig).then(
+            (owner: unknown) => ({ ok: true as const, owner }),
+            (cause: unknown) => ({ ok: false as const, cause })
+          ),
+          token.tokenURI(tokenIdBig).then(
+            (uri: unknown) => ({ ok: true as const, uri: String(uri) }),
+            (cause: unknown) => ({ ok: false as const, cause })
+          ),
+          readCollection(collectionKey),
+          readActiveListingForToken(collectionKey, tokenIdBig),
+        ]);
+        if (!ownerResult.ok) {
+          const code = (ownerResult.cause as { code?: string }).code;
           if (code === "CALL_EXCEPTION") return null;
-          throw cause;
+          throw ownerResult.cause;
         }
-        if (!owner) return null;
-        const uri = String(await token.tokenURI(tokenIdBig));
+        if (!ownerResult.owner) return null;
+        if (!uriResult.ok) throw uriResult.cause;
+        const uri = uriResult.uri;
         const meta = uri ? await readMetadata(uri) : { name: null, image: null, traits: [] };
-        const registered = (await readCollection(collectionKey)).data;
+        const registered = registeredResult.data;
         // Direct activeListing(collection, tokenId) lookup on both
         // marketplaces — a share-linked listing older than the catalog's
         // capped newest-first scan is still found, never false "Not
         // listed". A failed read keeps price null and flags the listing
         // state unknown instead of claiming unlisted.
-        const listingResult = await readActiveListingForToken(collectionKey, tokenIdBig);
         const listing = listingResult.data;
         const baseName = registered?.name || listing?.collectionName || collectionKey.slice(0, 10) + "…";
         return {
@@ -273,8 +299,11 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
           tokenId,
           name: meta.name ?? baseName + " #" + tokenIdText,
           image: meta.image,
-          priceEth: listing ? Number(listing.priceEth) : null,
-          priceWei: listing?.priceWei ?? null,
+          priceEth: listing && listing.paymentSymbol === "ETH" ? Number(listing.priceEth) : null,
+          priceWei: listing && listing.paymentSymbol === "ETH" ? listing.priceWei : null,
+          paymentToken: listing?.paymentToken ?? null,
+          priceAmount: listing?.priceAmount ?? null,
+          paymentSymbol: listing?.paymentSymbol ?? null,
           listingId: listing?.listingId ?? null,
           listingMarketplace: listing?.marketplace ?? null,
           seller: listing?.seller ?? null,

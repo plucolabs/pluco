@@ -292,10 +292,10 @@ export function quoteExpired(quotedAtMs: number, nowMs: number, ttlMs = 30_000):
 /** Settlement/manager contracts must be the configured marketplace (or its legacy predecessor). */
 export function isAllowedMarketplace(
   address: string | null | undefined,
-  config: { marketplace?: string | null; legacyMarketplace?: string | null }
+  config: { marketplace?: string | null; legacyMarketplace?: string | null; unifiedMarketplace?: string | null }
 ): boolean {
   if (!address || isZeroAddress(address)) return false;
-  return [config.marketplace, config.legacyMarketplace].some(
+  return [config.marketplace, config.legacyMarketplace, config.unifiedMarketplace].some(
     (allowed) => Boolean(allowed) && allowed!.toLowerCase() === address.toLowerCase()
   );
 }

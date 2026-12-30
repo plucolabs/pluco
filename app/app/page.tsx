@@ -30,7 +30,7 @@ export default function AppHome() {
       {stale && items.length ? <p role="status" className="mt-4 text-[12px] text-gold">Showing the last read catalog — refresh in progress.</p> : null}
       <section className="mt-10">
         <div className="flex items-end justify-between gap-3">
-          <h2 className="text-[18px] font-semibold">New to collect</h2>
+          <h2 className="text-[16px] font-semibold">New to collect</h2>
           <Link href="/app/explore" className="inline-flex min-h-11 items-center gap-1 text-[12px] text-mute transition hover:text-paper">View all <ArrowRight size={12} aria-hidden="true" /></Link>
         </div>
 
