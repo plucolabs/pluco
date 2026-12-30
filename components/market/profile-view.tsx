@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Activity, ArrowUpRight, Brush, Compass, ExternalLink, Grid2X2, Landmark, Loader2, PackageOpen, Palette, Settings, Smartphone, Tag, TriangleAlert, Wallet } from "lucide-react";
+import { Activity, ArrowUpRight, Brush, Check, Compass, Copy, ExternalLink, Grid2X2, Landmark, Loader2, PackageOpen, Palette, RefreshCw, Settings, Smartphone, Tag, TriangleAlert, Wallet } from "lucide-react";
 import { EmptyState } from "@/components/ui/market-icons";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { useWallet } from "@/components/account/wallet-provider";
@@ -14,7 +14,6 @@ import { isAddress } from "@/lib/chain-config";
 import type { ActivityEvent, MarketItem } from "@/lib/market/types";
 import { readMarketActivity } from "@/lib/market/activity";
 import { mergeOwnedWithListings, readOwnedItems, type OwnedItemsResult } from "@/lib/market/owned";
-import { CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 import { GatewayImg } from "@/components/ui/gateway-img";
 
 type Tab = "collected" | "listed" | "created" | "activity";
@@ -43,7 +42,8 @@ export function ProfileView() {
   const [events, setEvents] = useState<ActivityEvent[]>([]);
   const [activityError, setActivityError] = useState("");
   const [activityLoading, setActivityLoading] = useState(false);
-  const [activityWindow, setActivityWindow] = useState<{ fromBlock: number; toBlock: number } | null>(null);
+  const [activityNonce, setActivityNonce] = useState(0);
+  const [addressCopied, setAddressCopied] = useState(false);
 
   const listed = useMemo(
     () => catalog ? catalog.items.filter((item) => item.seller?.toLowerCase() === address) : [],
@@ -97,7 +97,6 @@ export function ProfileView() {
       setOwnedError("");
       setEvents([]);
       setActivityError("");
-      setActivityWindow(null);
     });
     if (!isAddress(address)) return;
     let live = true;
@@ -112,7 +111,7 @@ export function ProfileView() {
       setOwnedError(result.error ?? "");
     }).catch((cause: unknown) => {
       if (!live) return;
-      setOwnedError(cause instanceof Error ? cause.message : "Could not read collection ownership from Base.");
+      setOwnedError(cause instanceof Error ? cause.message : "Could not read collection ownership right now.");
     }).finally(() => {
       if (live) setOwnedLoading(false);
     });
@@ -126,17 +125,25 @@ export function ProfileView() {
     void readMarketActivity().then((page) => {
       if (!live) return;
       setEvents(page.events.filter((event) => event.from?.toLowerCase() === address || event.to?.toLowerCase() === address));
-      setActivityWindow({ fromBlock: page.fromBlock, toBlock: page.toBlock });
       setActivityError("");
     }).catch((cause: unknown) => {
       if (!live) return;
-      setActivityWindow(null);
       setActivityError(cause instanceof Error ? cause.message : "Recent marketplace activity is unavailable.");
     }).finally(() => {
       if (live) setActivityLoading(false);
     });
     return () => { live = false; };
-  }, [address]);
+  }, [address, activityNonce]);
+
+  async function copyAddress() {
+    try {
+      await navigator.clipboard.writeText(address);
+      setAddressCopied(true);
+      window.setTimeout(() => setAddressCopied(false), 2000);
+    } catch {
+      setAddressCopied(false);
+    }
+  }
 
   if (!address) {
     return (
@@ -161,8 +168,8 @@ export function ProfileView() {
   const loadingItems = tab === "collected" ? ownedLoading : catalogLoading;
 
   return (
-    <div className="pb-12">
-      <section className="relative overflow-hidden border-b border-line pb-7 pt-3">
+    <div className="pb-4">
+      <section className="relative overflow-hidden border-b border-line pb-5 pt-2">
         <div className="pointer-events-none absolute -right-20 -top-28 h-72 w-72 rounded-full bg-white/[.035] blur-3xl" />
         <div className="relative flex flex-wrap items-end justify-between gap-5">
           <div>
@@ -170,37 +177,48 @@ export function ProfileView() {
             <div className="mt-3 flex items-center gap-3">
               <div className="grid h-12 w-12 place-items-center rounded-full border border-line bg-surface-2 font-mono text-[14px]">{address.slice(2, 4).toUpperCase()}</div>
               <div>
-                <h1 className="font-mono text-[18px]">{shortAddress(address)}</h1>
-                <p className="mt-1 flex items-center gap-1.5 text-[11px] text-mute"><Landmark size={14} aria-hidden="true" />Base network · Public wallet profile</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-mono text-[18px]">{shortAddress(address)}</h1>
+                  <button type="button" onClick={() => void copyAddress()} aria-label="Copy wallet address" className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3 text-[11px] text-mute transition hover:border-line-strong hover:text-paper">
+                    {addressCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                    {addressCopied ? "Copied" : "Copy"}
+                  </button>
+                </div>
+                <p className="mt-1 flex items-center gap-1.5 text-[11px] text-mute"><Landmark size={14} aria-hidden="true" />Public wallet profile · Marketplace on Base</p>
               </div>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <a href={"https://basescan.org/address/" + address} target="_blank" rel="noreferrer" className="btn-secondary text-[11.5px]">View on BaseScan <ExternalLink size={14} aria-hidden="true" /></a>
-            {ownProfile ? <Link href="/connect" className="btn-secondary text-[11.5px]"><Settings size={14} aria-hidden="true" />Wallet settings</Link> : null}
+            <a href={"https://basescan.org/address/" + address} target="_blank" rel="noreferrer" className="btn-secondary text-[11.5px]">View on explorer <ExternalLink size={14} aria-hidden="true" /></a>
+            {ownProfile ? <Link href="/connect" className="btn-secondary text-[11.5px]"><Settings size={14} aria-hidden="true" />Manage wallet</Link> : null}
           </div>
         </div>
-        <div className="relative mt-7 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+        <div className="relative mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
           {[
-            { label: "Collected", value: ownedLoading ? "—" : ownedError && !owned ? "—" : String(collected.length), hint: ownedError && !owned ? "ownership unknown — read failed" : owned?.partial ? "partial scan — may miss tokens" : "", icon: Grid2X2 },
-            { label: "Listed", value: catalogLoading ? "—" : catalogError && !catalog ? "—" : String(listed.length), hint: catalogError && !catalog ? "listings unavailable" : "", icon: Tag },
-            { label: "Created", value: catalogLoading ? "—" : catalogError && !catalog ? "—" : String(created.length), hint: "", icon: Palette },
+            { label: "Collected", value: ownedLoading ? "—" : ownedError && !owned ? "—" : String(collected.length), hint: ownedError && !owned ? "couldn't load ownership" : owned?.partial ? "some tokens may be missing" : "", icon: Grid2X2, retry: null },
+            { label: "Listed", value: catalogLoading ? "—" : catalogError && !catalog ? "—" : String(listed.length), hint: catalogError && !catalog ? "couldn't load listings" : "", icon: Tag, retry: null },
+            { label: "Created", value: catalogLoading ? "—" : catalogError && !catalog ? "—" : String(created.length), hint: "", icon: Palette, retry: null },
             {
               label: "Recent activity",
-              value: activityLoading ? "—" : activityError ? "—" : String(events.length),
+              value: activityLoading ? "—" : activityError ? null : String(events.length),
               hint: activityLoading
-                ? "loading recent window…"
+                ? "loading…"
                 : activityError
-                  ? "activity unavailable"
-                  : activityWindow
-                    ? "blocks " + activityWindow.fromBlock.toLocaleString("en-US") + "–" + activityWindow.toBlock.toLocaleString("en-US")
-                    : "recent window only",
+                  ? "Couldn't load recent activity."
+                  : "from the last ~66 minutes",
               icon: Activity,
+              retry: activityError ? () => setActivityNonce((n) => n + 1) : null,
             },
           ].map((stat) => (
             <div key={stat.label} className="rounded-xl border border-line bg-surface/80 px-3 py-3 sm:px-4">
               <p className="flex items-center gap-1.5 text-[10px] text-mute"><stat.icon size={14} aria-hidden="true" />{stat.label}</p>
-              <p className="num mt-1 text-[21px] font-semibold tracking-tight">{stat.value}</p>
+              {stat.value !== null ? (
+                <p className="num mt-1 text-[21px] font-semibold tracking-tight">{stat.value}</p>
+              ) : (
+                <button type="button" onClick={stat.retry ?? undefined} className="focus-ring mt-1 inline-flex min-h-11 items-center gap-1.5 text-[12px] font-medium text-paper underline underline-offset-4">
+                  <RefreshCw size={12} aria-hidden="true" /> Retry
+                </button>
+              )}
               {stat.hint ? <p className="mt-0.5 text-[10px] leading-4 text-faint">{stat.hint}</p> : null}
             </div>
           ))}
@@ -209,16 +227,13 @@ export function ProfileView() {
           <p role="alert" className="relative mt-3 flex items-start gap-1.5 text-[11.5px] leading-5 text-gold">
             <TriangleAlert size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
             <span>
-              Partial ownership scan: some registered collections exceed the direct-scan limit
-              {owned.unsupportedCollections > 0 ? " and " + owned.unsupportedCollections + " collection(s) could not be enumerated" : ""},
-              so “Collected” may not include every token this address owns.
+              Some collections are too large to list fully here{owned.unsupportedCollections > 0 ? " and " + owned.unsupportedCollections + " could not be read" : ""}, so “Collected” may not include every token this address owns.
             </span>
           </p>
         ) : null}
       </section>
 
-      <p className="mt-3 text-[11px] leading-5 text-faint">Listed and Created counts come from the catalog scan. {CATALOG_SCAN_NOTE}</p>
-      <section className="mt-7">
+      <section className="mt-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Toggle-button view switcher (aria-pressed), consistent with
               wallet/collection; not a tablist, so no tabpanel wiring owed. */}
@@ -235,15 +250,22 @@ export function ProfileView() {
               </button>
             ))}
           </div>
-          {ownProfile ? <Link href="/connect" className="inline-flex items-center gap-1.5 text-[11.5px] text-mute hover:text-paper"><Settings size={14} aria-hidden="true" />Manage wallet</Link> : null}
         </div>
 
         {tab === "activity" ? (
           <div className="mt-4">
             <p className="mb-3 text-[11.5px] leading-5 text-faint">
-              Recent marketplace window only{activityWindow ? " (Base blocks " + activityWindow.fromBlock.toLocaleString("en-US") + "–" + activityWindow.toBlock.toLocaleString("en-US") + ")" : ""} — older activity is not shown.
+              Marketplace activity from the last ~66 minutes; older activity is not shown.
             </p>
-            {activityError ? <p role="alert" className="mb-3 flex items-center gap-2 text-xs text-mute"><TriangleAlert size={14} aria-hidden="true" />{activityError}</p> : null}
+            {activityError ? (
+              <p role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-xs text-mute">
+                <TriangleAlert size={14} aria-hidden="true" />
+                <span>Recent activity couldn&apos;t be loaded right now.</span>
+                <button type="button" onClick={() => setActivityNonce((n) => n + 1)} className="focus-ring inline-flex min-h-11 items-center gap-1.5 underline underline-offset-4 text-paper">
+                  <RefreshCw size={12} aria-hidden="true" /> Retry
+                </button>
+              </p>
+            ) : null}
             {activityLoading ? (
               <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading recent marketplace activity…</div>
             ) : (
@@ -253,7 +275,7 @@ export function ProfileView() {
         ) : tab === "created" ? (
           <div className="mt-4">
             {catalogLoading ? (
-              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading created collections from Base…</div>
+              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading created collections…</div>
             ) : created.length ? (
               <div className="grid gap-3 sm:grid-cols-2">
                 {created.map((row) => {
@@ -282,7 +304,7 @@ export function ProfileView() {
             ) : (
               <EmptyState icon={Palette} className="rounded-2xl border border-line bg-surface px-5 py-12">
                 <p className="mt-4 text-[14px] font-medium">No collections created by this address</p>
-                <p className="mt-2 text-[12px] text-mute">Collections registered on Base by this wallet appear here.</p>
+                <p className="mt-2 text-[12px] text-mute">Collections registered by this wallet appear here.</p>
                 {ownProfile ? <Link href="/studio" className="btn-secondary mt-5"><Brush size={14} aria-hidden="true" />Open Creator Studio</Link> : null}
               </EmptyState>
             )}
@@ -317,10 +339,10 @@ export function ProfileView() {
           ) : null}
           <div className="mt-4">
             {loadingItems ? (
-              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading verified ownership from Base…</div>
+              <div className="flex items-center gap-3 py-12 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading verified ownership…</div>
             ) : tab === "listed" && catalogError && !catalog ? (
               <p role="alert" className="flex items-center gap-2 py-12 text-[13px] text-gold">
-                <TriangleAlert size={14} aria-hidden="true" /> Listings could not be read from Base, so this is unknown — not “no listings”. {catalogError}
+                <TriangleAlert size={14} aria-hidden="true" /> Listings could not be read right now, so this is unknown — not “no listings”.
               </p>
             ) : activeTabItems.length ? (
               <>
@@ -347,12 +369,12 @@ export function ProfileView() {
             ) : (
               <EmptyState icon={tab === "collected" ? PackageOpen : Tag} className="rounded-2xl border border-line bg-surface px-5 py-12">
                 <p className="mt-4 text-[14px] font-medium">{tab === "collected" ? "No collected NFTs found" : "No active listings"}</p>
-                <p className="mt-2 max-w-[440px] text-[12px] leading-5 text-mute">{tab === "collected" ? "PLUCO checks registered collections on Base for tokens currently owned by this address." : "NFTs you list for sale on PLUCO will appear here."}</p>
+                <p className="mt-2 max-w-[440px] text-[12px] leading-5 text-mute">{tab === "collected" ? "PLUCO checks registered collections for tokens currently owned by this address." : "NFTs you list for sale on PLUCO will appear here."}</p>
                 <Link href="/explore" className="btn-secondary mt-5"><Compass size={14} aria-hidden="true" />Explore NFTs</Link>
               </EmptyState>
             )}
-            {tab === "collected" && owned?.partial ? <p className="mt-3 text-[11px] leading-5 text-mute">Some registered collections exceed the current direct-scan limit. This view may not include every token in those collections.</p> : null}
-            {tab === "collected" && owned?.unsupportedCollections ? <p className="mt-2 text-[11px] leading-5 text-mute">{owned.unsupportedCollections} registered collection(s) do not expose a supported minted-supply counter and could not be enumerated.</p> : null}
+            {tab === "collected" && owned?.partial ? <p className="mt-3 text-[11px] leading-5 text-mute">Some collections are too large to list fully here. This view may not include every token in those collections.</p> : null}
+            {tab === "collected" && owned?.unsupportedCollections ? <p className="mt-2 text-[11px] leading-5 text-mute">{owned.unsupportedCollections} collection(s) could not be read.</p> : null}
             {ownedError ? <p role="alert" className="mt-3 flex items-center gap-2 text-[11px] text-gold"><TriangleAlert size={14} aria-hidden="true" />{ownedError}</p> : null}
           </div>
           </>

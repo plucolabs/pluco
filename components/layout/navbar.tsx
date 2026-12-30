@@ -7,7 +7,6 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   AlertTriangle,
-  BookOpen,
   Brush,
   Check,
   CircleUser,
@@ -15,19 +14,16 @@ import {
   Copy,
   Users,
   Heart,
-  Info,
   LayoutGrid,
   LogIn,
   LogOut,
   Menu,
-  Palette,
   Plus,
-  ScrollText,
   Search,
   Settings,
   Trophy,
   Wallet,
-  X, ArrowRightLeft } from "lucide-react";
+  ChevronRight, X, ArrowRightLeft } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { WalletButton } from "../account/wallet-button";
 // Alerts (activity polling) and search results (catalog reads) are
@@ -51,11 +47,47 @@ const primary = [
   { label: "Create", href: "/studio", icon: Plus },
 ] as const;
 
-const siteLinks = [
-  { label: "For creators", href: "/creators", icon: Palette },
-  { label: "About", href: "/about", icon: Info },
-  { label: "Protocol", href: "/protocol", icon: ScrollText },
-  { label: "Docs", href: "/docs", icon: BookOpen },
+// Mobile menu sections: one entry per destination, grouped like the footer.
+const menuSections = [
+  {
+    heading: "Explore",
+    links: [
+      { label: "Marketplace", href: "/marketplace" },
+      { label: "Explore", href: "/explore" },
+      { label: "Collections", href: "/collections" },
+      { label: "Trade", href: "/trade" },
+      { label: "Rankings", href: "/rankings" },
+      { label: "Activity", href: "/activity" },
+    ],
+  },
+  {
+    heading: "Create",
+    links: [
+      { label: "Creator Studio", href: "/studio" },
+      { label: "Launch", href: "/launch" },
+      { label: "Mint", href: "/mint" },
+      { label: "Sell", href: "/sell" },
+    ],
+  },
+  {
+    heading: "Company",
+    links: [
+      { label: "About", href: "/about" },
+      { label: "Creators", href: "/creators" },
+      { label: "Protocol", href: "/protocol" },
+      { label: "Brand", href: "/brand" },
+    ],
+  },
+  {
+    heading: "Support",
+    links: [
+      { label: "Docs", href: "/docs" },
+      { label: "Verification", href: "/verification" },
+      { label: "Contact", href: "/contact" },
+      { label: "Legal", href: "/legal" },
+      { label: "Community", href: "/community" },
+    ],
+  },
 ] as const;
 
 // Explore/Activity already live in the primary nav and mobile menu, so the
@@ -76,7 +108,8 @@ export function Navbar() {
   const [searchFocused, setSearchFocused] = useState(false);
   const [activeOption, setActiveOption] = useState(-1);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLElement>(null);
+  const menuOpenerRef = useRef<HTMLElement | null>(null);
   const { account, activeName, onBase, chainId, error: walletError, switchToBase, disconnect } = useWallet();
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -162,17 +195,41 @@ export function Navbar() {
 
       useEffect(() => {
         if (!menuOpen) return;
-        // Move focus into the menu (container, so no keyboard pops up
-        // on mobile) and return it to the menu button on Escape.
-        menuRef.current?.focus();
+        // Slide-over drawer: lock body scroll, move focus inside, trap Tab,
+        // close on Escape, and return focus to the menu button on close.
+        menuOpenerRef.current = document.activeElement as HTMLElement | null;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        const drawer = menuRef.current;
+        drawer?.querySelector<HTMLElement>("[data-menu-close]")?.focus();
         function onKeyDown(event: KeyboardEvent) {
           if (event.key === "Escape") {
             setMenuOpen(false);
-            menuButtonRef.current?.focus();
+            return;
+          }
+          if (event.key === "Tab" && drawer) {
+            const focusable = Array.from(
+              drawer.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"),
+            ).filter((el) => el.offsetParent !== null);
+            if (focusable.length === 0) return;
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+              event.preventDefault();
+              last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+              event.preventDefault();
+              first.focus();
+            }
           }
         }
         document.addEventListener("keydown", onKeyDown);
-        return () => document.removeEventListener("keydown", onKeyDown);
+        return () => {
+          document.body.style.overflow = previousOverflow;
+          document.removeEventListener("keydown", onKeyDown);
+          if (menuOpenerRef.current?.isConnected) menuOpenerRef.current.focus();
+          else menuButtonRef.current?.focus();
+        };
       }, [menuOpen]);
 
       async function copyAddress() {
@@ -262,7 +319,7 @@ export function Navbar() {
                   ref={menuButtonRef}
                   type="button"
                   aria-label={menuOpen ? "Close menu" : "Open menu"}
-                  aria-haspopup="true"
+                  aria-haspopup="dialog"
                   aria-controls="navbar-mobile-menu"
                   aria-expanded={menuOpen}
                   onClick={() => { setOpen(false); setMenuOpen((value) => !value); }}
@@ -290,51 +347,79 @@ export function Navbar() {
       </header>
 
           {menuOpen && (
-            <div ref={menuRef} id="navbar-mobile-menu" tabIndex={-1} aria-label="Menu" className="fixed inset-x-0 top-[52px] z-[80] outline-none max-h-[calc(100dvh-52px)] overflow-y-auto overscroll-contain border-b border-line bg-ink/95 px-[18px] pb-5 pt-2 backdrop-blur-xl sm:top-[64px] sm:max-h-[calc(100dvh-64px)] sm:px-6 xl:hidden">
-              <form onSubmit={search} className="glass relative mb-3 flex items-center rounded-xl border border-line md:hidden" role="search">
-                <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
-                <input data-bare value={query} onChange={(e) => { setQuery(e.target.value); setActiveOption(-1); }} onKeyDown={searchKeyDown("navbar-mobile-search-results")} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" role="combobox" aria-expanded={query.trim().length >= 2} aria-controls="navbar-mobile-search-results" aria-activedescendant={activeOption >= 0 ? "navbar-mobile-search-results-option-" + activeOption : undefined} aria-autocomplete="list" className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-mute" />
-                {query ? <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="touch-target focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint hover:text-paper"><X size={14} aria-hidden="true" /></button> : null}
-              </form>
-              {query.trim().length >= 2 ? (
-                <SearchResults id="navbar-mobile-search-results" activeIndex={activeOption} query={query} variant="inline" onNavigate={() => { setMenuOpen(false); setActiveOption(-1); setQuery(""); }} />
-              ) : null}
-              <nav className="grid gap-0.5" aria-label="Menu">
-                {primary.map(({ label, href, icon: Icon }) => (
-                  <Link
-                    key={href}
-                    href={href}
+            <div className="fixed inset-0 z-[100] xl:hidden" data-menu-root>
+              <button
+                type="button"
+                aria-label="Close menu"
+                tabIndex={-1}
+                onClick={() => setMenuOpen(false)}
+                className="absolute inset-0 cursor-default bg-black/65 backdrop-blur-[2px]"
+              />
+              <aside
+                ref={menuRef}
+                id="navbar-mobile-menu"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Menu"
+                tabIndex={-1}
+                className="fixed bottom-0 right-0 top-0 z-[101] flex w-[min(100%,360px)] flex-col overflow-y-auto overscroll-contain border-l border-line bg-ink px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] shadow-2xl outline-none"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <Logo small />
+                  <button
+                    type="button"
+                    data-menu-close
+                    aria-label="Close menu"
                     onClick={() => setMenuOpen(false)}
-                    aria-current={pathname === href || pathname.startsWith(href + "/") ? "page" : undefined}
-                    className="focus-ring flex min-h-11 items-center gap-3 rounded-xl px-2 py-2.5 text-[15px] font-medium text-paper transition hover:bg-paper/[.05]"
+                    className="touch-target focus-ring inline-flex h-10 w-10 items-center justify-center rounded-full border border-line text-paper transition hover:border-line-strong"
                   >
-                    <Icon size={18} aria-hidden="true" className="text-mute" />
-                    {label}
-                  </Link>
-                ))}
-                <div className="my-2 h-px bg-line" />
-                {siteLinks.map(({ label, href, icon: Icon }) => (
-                  <Link
-                    key={href}
-                    href={href}
-                    onClick={() => setMenuOpen(false)}
-                    className="focus-ring flex min-h-11 items-center gap-3 rounded-xl px-2 py-2.5 text-[14px] text-body transition hover:bg-paper/[.05] hover:text-paper"
-                  >
-                    <Icon size={16} aria-hidden="true" className="text-faint" />
-                    {label}
-                  </Link>
-                ))}
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                </div>
+                <form onSubmit={search} className="glass relative mt-4 flex items-center rounded-xl border border-line md:hidden" role="search">
+                  <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
+                  <input data-bare value={query} onChange={(e) => { setQuery(e.target.value); setActiveOption(-1); }} onKeyDown={searchKeyDown("navbar-mobile-search-results")} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" role="combobox" aria-expanded={query.trim().length >= 2} aria-controls="navbar-mobile-search-results" aria-activedescendant={activeOption >= 0 ? "navbar-mobile-search-results-option-" + activeOption : undefined} aria-autocomplete="list" className="h-11 w-full rounded-xl pl-11 pr-11 text-[14px] text-paper outline-none placeholder:text-mute" />
+                  {query ? <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="touch-target focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint hover:text-paper"><X size={14} aria-hidden="true" /></button> : null}
+                </form>
+                {query.trim().length >= 2 ? (
+                  <SearchResults id="navbar-mobile-search-results" activeIndex={activeOption} query={query} variant="inline" onNavigate={() => { setMenuOpen(false); setActiveOption(-1); setQuery(""); }} />
+                ) : null}
+                <nav className="mt-2 flex-1" aria-label="Menu">
+                  {menuSections.map((section) => (
+                    <section key={section.heading} className="mt-4">
+                      <h2 className="text-[10px] font-semibold uppercase tracking-[.22em] text-faint">{section.heading}</h2>
+                      <ul className="mt-1 grid">
+                        {section.links.map(({ label, href }) => {
+                          const active = pathname === href || pathname.startsWith(href + "/");
+                          return (
+                            <li key={href}>
+                              <Link
+                                href={href}
+                                onClick={() => setMenuOpen(false)}
+                                aria-current={active ? "page" : undefined}
+                                className={"focus-ring flex min-h-11 items-center justify-between gap-3 rounded-xl px-2 py-2.5 text-[14.5px] transition hover:bg-paper/[.05] " + (active ? "font-semibold text-paper" : "text-body hover:text-paper")}
+                              >
+                                <span>{label}</span>
+                                <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-faint" />
+                              </Link>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  ))}
+                </nav>
                 {!address ? (
                   <Link
                     href="/connect"
                     onClick={() => setMenuOpen(false)}
-                    className="focus-ring mt-3 flex h-11 items-center justify-center gap-2 rounded-full bg-paper text-[13px] font-semibold text-ink transition hover:bg-paper/85"
+                    className="focus-ring mt-5 flex h-11 items-center justify-center gap-2 rounded-full bg-paper text-[13px] font-semibold text-ink transition hover:bg-paper/85"
                   >
                     <LogIn size={15} aria-hidden="true" />
                     Log in / Sign up
                   </Link>
                 ) : null}
-              </nav>
+              </aside>
             </div>
           )}
 
@@ -351,7 +436,7 @@ export function Navbar() {
             role="dialog"
             aria-modal="true"
             aria-label="Account"
-            className="fixed bottom-0 right-0 top-0 z-[111] flex w-[min(100%,320px)] flex-col overflow-y-auto overscroll-contain border-l border-line bg-ink px-6 py-6 shadow-2xl"
+            className="fixed bottom-0 right-0 top-0 z-[111] flex w-[min(100%,320px)] flex-col overflow-y-auto overscroll-contain border-l border-line bg-ink px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
