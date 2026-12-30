@@ -1,32 +1,58 @@
-/* Liquid Glass applied across the site and app chrome — the calmer UI-UX values. */
+/* Liquid Glass applied across the site and app chrome — the calmer UI-UX values.
+
+   Materials follow the iOS 26 Liquid Glass model: a lens that refracts the
+   content behind it (high blur, boosted saturation and brightness), an
+   adaptive translucent body with a soft top-left specular bloom, a luminous
+   gradient hairline border (bright at the light edge, dim opposite), and
+   layered depth (contact shadow + ambient shadow). Monochrome, per the
+   PLUCO palette. */
 
 :root {
-  --glass-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.03));
-  --glass-edge: rgba(255, 255, 255, 0.12);
-  --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --glass-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  --glass-blur: 24px;
+  --glass-saturate: 180%;
+  --glass-brightness: 1.06;
+  --glass-fill:
+    radial-gradient(120% 90% at 25% 0%, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 60%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.035));
+  --glass-edge: rgba(255, 255, 255, 0.16);
+  --glass-edge-gradient: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.08) 45%, rgba(255, 255, 255, 0.14));
+  --glass-sheen:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 14px 28px -18px rgba(255, 255, 255, 0.35);
+  --glass-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 12px 32px -8px rgba(0, 0, 0, 0.45);
+  --glass-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));
 }
 
 header {
-  background: rgba(5, 5, 5, 0.72) !important;
-  -webkit-backdrop-filter: blur(14px) saturate(100%);
-  backdrop-filter: blur(14px) saturate(100%);
+  background: rgba(10, 10, 10, 0.58) !important;
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.08);
 }
 
 
 footer {
-  background: rgba(5, 5, 5, 0.6);
-  -webkit-backdrop-filter: blur(14px) saturate(100%);
-  backdrop-filter: blur(14px) saturate(100%);
+  background: rgba(10, 10, 10, 0.5);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
+/* .card and the surface panels use a two-layer background: the translucent
+   glass body clipped to the padding box, and the specular hairline border
+   clipped to the border box. No extra pseudo-elements. */
 .card {
-  background: var(--glass-fill);
-  border: 1px solid var(--glass-edge);
-  border-radius: 1rem;
+  background:
+    var(--glass-fill) padding-box,
+    var(--glass-edge-gradient) border-box;
+  border: 1px solid transparent;
+  border-radius: 1.25rem;
   box-shadow: var(--glass-sheen), var(--glass-shadow);
-  -webkit-backdrop-filter: blur(14px) saturate(100%);
-  backdrop-filter: blur(14px) saturate(100%);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
 }
 
 /* Inputs stay bare; the pill or panel around them carries the glass. */
@@ -103,11 +129,13 @@ form[role="search"] button::after {
 
 /* Any panel or row that painted itself with the flat surface colours joins the glass. */
 [class~="bg-surface"]:not(.skeleton) {
-  background: var(--glass-fill) !important;
-  border-color: var(--glass-edge) !important;
+  background:
+    var(--glass-fill) padding-box,
+    var(--glass-edge-gradient) border-box !important;
+  border-color: transparent !important;
   box-shadow: var(--glass-sheen), var(--glass-shadow);
-  -webkit-backdrop-filter: blur(14px) saturate(100%);
-  backdrop-filter: blur(14px) saturate(100%);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
 }
 
 /* Phone: keep the whole view compact instead of scaling everything up. */
@@ -142,9 +170,25 @@ form[role="search"] button::after {
 }
 
 [class~="bg-surface-2"]:not(.skeleton) {
-  background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,.06)) !important;
-  border-color: var(--glass-edge) !important;
+  background:
+    radial-gradient(120% 90% at 25% 0%, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0) 60%),
+    linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.06)) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  box-shadow: var(--glass-sheen);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
 }
 .skeleton { background: rgba(255,255,255,.14) !important; }
 .text-gold { font-weight: 600; }
 .text-center .eyebrow::before, .eyebrow.text-center::before { display: none; }
+
+/* Accessibility: without transparency the glass becomes a solid, still
+   clearly layered surface instead of a blur. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.07));
+    --glass-filter: none;
+  }
+  header { background: rgba(10, 10, 10, 0.94) !important; }
+  footer { background: rgba(10, 10, 10, 0.94); }
+}
