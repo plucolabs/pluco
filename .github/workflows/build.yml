@@ -57,7 +57,7 @@ jobs:
             exit 1
           fi
 
-          grep -Fq '<title>PLUCO | Discover, collect and sell art on Base</title>' /tmp/home.html
+          grep -Fq '<title>PLUCO | Discover, collect and sell digital art</title>' /tmp/home.html
           grep -Fq 'Your art deserves' /tmp/home.html
 
           script_path="$(grep -oE 'src="[^"]+\.js[^"]*"' /tmp/home.html | head -n 1 | cut -d '"' -f 2)"
