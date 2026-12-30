@@ -17,7 +17,7 @@ export default function ConnectPage() {
       <PageHero
         eyebrow="Wallet access"
         title="Your wallet. Your collection."
-        body="Continue with email and a self-custodial wallet is created for you, synced across devices — or connect Coinbase Wallet, MetaMask, or any wallet app."
+        body="Continue with email and a self-custodial wallet is created for you — one EVM wallet that works on every supported chain and one Bitcoin wallet, synced across devices — or connect Coinbase Wallet, MetaMask, or any wallet app."
       />
       <section className="wrap grid gap-12 py-12 lg:grid-cols-[1.15fr_0.85fr]">
         <WalletHub />
@@ -27,9 +27,9 @@ export default function ConnectPage() {
               ["Continue with email, Google or passkey", "Sign-up creates your wallet automatically. The same wallet syncs across your devices, like OpenSea."],
               ["Or connect a wallet app", "Coinbase Wallet and MetaMask connect directly; WalletConnect pairs Bitget, Trust, Rainbow and other wallet apps."],
               ["Import safely", "If you have a recovery phrase or private key, import it inside your wallet app. PLUCO never receives or stores it."],
-              ["Fund with ETH", "Send ETH on Base to your wallet address, or use the Buy feature inside your wallet app."],
+              ["Fund with ETH, POL, BNB or AVAX", "Send the native token on any supported chain to your one EVM address, or use the Buy feature inside your wallet app."],
               ["Collect on Base", "PLUCO purchases and seller payments settle on Base. Check the network and transaction details in your wallet before approving."],
-              ["Creating needs a PLUCO account too", "Launching, minting, selling and Creator Studio need both a wallet and a separate signed-in PLUCO account (email and password) for artwork uploads. Browsing, buying and swapping need no PLUCO account."],
+              ["One account for collecting and creating", "Your wallet is your PLUCO account. The same account collects and creates at will — launch, mint, sell and use Creator Studio with no separate signup, no role and no approval step. Browsing and buying need no sign-in; creating asks for a wallet sign-in."],
               ["Check the domain first", `The official PLUCO site is ${SITE_ORIGIN.replace("https://", "")}. Lookalike domains are a common scam: check the address bar before connecting or signing, and never enter a seed phrase on any website — PLUCO will never ask for one.`],
             ].map(([title, body], index) => (
               <div key={title} className="grid grid-cols-[36px_1fr] gap-4 border-b border-line py-5">

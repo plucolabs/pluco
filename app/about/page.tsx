@@ -14,7 +14,7 @@ export const metadata: Metadata = pageMetadata({
 const principles = [
   {
     t: "Open by default",
-    d: "Anyone can browse without an account, and there is no application or allowlist to register a collection you own. Launching, minting, selling and Creator Studio need both a wallet and a separate signed-in PLUCO account (email and password) for uploads. Registration is open, but it is not identity verification: the registry owner can force-delist, and a collection with no contract owner can be registered by anyone, so check contract addresses.",
+    d: "Anyone can browse without an account, and there is no application or allowlist to register a collection you own. Your wallet is your PLUCO account: the same account collects and creates at will, and launching, minting, selling and Creator Studio need only that signed-in wallet. Registration is open, but it is not identity verification: the registry owner can force-delist, and a collection with no contract owner can be registered by anyone, so check contract addresses.",
   },
   {
     t: "Ownership is explicit",
