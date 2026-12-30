@@ -1,2 +1,2 @@
-alpha
-beta
+first real line
+second real line
