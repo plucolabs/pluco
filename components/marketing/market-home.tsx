@@ -94,19 +94,19 @@ export function FeaturedHero() {
     <section className="relative overflow-hidden border-b border-line">
       <Circuitry variant="hero" />
       <div className="wrap relative z-10 py-10 sm:py-14">
-        <div className="max-w-[720px]">
+        <div className="mx-auto max-w-[720px] text-center">
           <p className="rise glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium text-body">
             <span className="live-dot" aria-hidden="true" /> {liveLabel({ loading, catalog, error, stale, catalogAgeSeconds }, "Live marketplace")}
           </p>
           <h1 className="rise rise-1 mt-5 text-balance text-[33px] font-semibold leading-[1.02] tracking-[-0.04em] sm:text-[49px]">
             Discover, collect and sell <span className="text-shine">digital art</span>.
           </h1>
-          <p className="rise rise-2 mt-4 max-w-[560px] text-[15px] leading-7 text-body">
+          <p className="rise rise-2 mx-auto mt-4 max-w-[560px] text-[15px] leading-7 text-body">
             Your art deserves a market that treats it seriously. Independent creators launch
             collections with a supply of up to 200 pieces and earn royalties on resales
             through the PLUCO marketplace — onchain, with fees and registry rules disclosed up front.
           </p>
-          <div className="rise rise-3 mt-7 flex flex-wrap gap-3">
+          <div className="rise rise-3 mt-7 flex flex-wrap justify-center gap-3">
             <Link href="/explore" className="btn btn-light h-11 px-5 text-[13.5px]">
               <Compass size={16} aria-hidden="true" /> Explore <ArrowRight size={16} aria-hidden="true" />
             </Link>

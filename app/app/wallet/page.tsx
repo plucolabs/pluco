@@ -67,7 +67,7 @@ import { getChainProvider } from "@/lib/rpc";
 import { bip21Uri, eip681Uri } from "@/lib/wallet/send-helpers";
 import { truncateDecimal } from "@/lib/wallet/trader-safety";
 import { NATIVE_ETH, tokenBySlug, tokenPagePath } from "@/lib/tokens";
-import { formatTokenPrice, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
+import { formatTokenPrice, formatUsdValue, priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
 import { LiveIndicator, LivePrice } from "@/components/market/live-price";
 
 type Loaded = { state: "loading" } | { state: "ready"; data: ChainHoldings } | { state: "failed"; error: string };
@@ -376,7 +376,9 @@ export default function AppWallet() {
   }
   const total = portfolioTotal(totalRows);
   const knownTotalUsd = total.knownUsd;
-  const hasPriced = total.hasPriced;
+  // Known zeros are a known $0 total: show $0.00, never a dash, even
+  // while other chains are still loading/failed (labelled below).
+  const hasPriced = total.hasPriced || total.knownCount > 0;
   const hasUnpriced = !total.complete;
 
   const sendAssets: WalletSendAsset[] = [];
@@ -440,7 +442,7 @@ export default function AppWallet() {
   const receiveLabel = receiveIsBitcoin ? "Bitcoin" : chainNameForId(receiveChain);
 
   return (
-    <main className="max-w-[620px]">
+    <main className="mx-auto w-full max-w-[620px] px-4 sm:px-0">
       <p className="text-[11px] uppercase tracking-[.28em] text-faint">Portfolio</p>
       <h1 className="mt-2 text-[21px] font-semibold text-paper">EVM Wallet</h1>
       <p className="mt-1.5 text-[12px] leading-6 text-mute">
@@ -539,7 +541,7 @@ export default function AppWallet() {
             <div>
               <p className="text-[11px] uppercase tracking-[.18em] text-faint">Total value</p>
               <p className="num mt-1.5 text-[21px] font-semibold text-paper">
-                {hasPriced ? "≈ " + formatTokenPrice(knownTotalUsd) : "—"}
+                {hasPriced ? "≈ " + formatUsdValue(knownTotalUsd) : "—"}
               </p>
               <p className="mt-1 text-[11px] leading-5 text-mute">
                 {hasUnpriced
@@ -581,9 +583,11 @@ export default function AppWallet() {
               const nativeRow = ready?.tokens.find((row) => row.token.address.toLowerCase() === nativeAddress);
               const nativeFormatted = nativeRow?.raw != null ? formatUnits(nativeRow.raw, chain.nativeDecimals) : null;
               const nativePrice = priceUsdFor(chain.chainId, chain.nativeTokenAddress);
-              const nativeUsd = nativeFormatted !== null && nativePrice !== null
-                ? Number(nativeFormatted) * nativePrice
-                : null;
+              const nativeUsd = nativeRow?.raw === 0n
+                ? 0
+                : nativeFormatted !== null && nativePrice !== null
+                  ? Number(nativeFormatted) * nativePrice
+                  : null;
               const tokenRows = (ready?.tokens ?? []).filter(
                 (row) => row.token.address.toLowerCase() !== nativeAddress && row.raw !== null && row.raw > 0n,
               );
@@ -621,7 +625,7 @@ export default function AppWallet() {
                           </span>
                         ) : null}
                         {nativeUsd !== null ? (
-                          <span className="num text-[11px] text-mute">≈ {formatTokenPrice(nativeUsd)}</span>
+                          <span className="num text-[11px] text-mute">≈ {formatUsdValue(nativeUsd)}</span>
                         ) : nativeRow?.raw != null && nativeRow.raw > 0n ? (
                           <span className="text-[11px] text-faint">USD price unavailable</span>
                         ) : null}
@@ -651,7 +655,7 @@ export default function AppWallet() {
                                     {tokenAmount(value, token.decimals)} {token.symbol}
                                   </span>
                                   {usd !== null
-                                    ? <span className="num block text-[11px] text-mute">≈ {formatTokenPrice(usd)}</span>
+                                    ? <span className="num block text-[11px] text-mute">≈ {formatUsdValue(usd)}</span>
                                     : <span className="block text-[11px] text-faint">USD price unavailable</span>}
                                 </span>
                               </li>
@@ -668,9 +672,11 @@ export default function AppWallet() {
                           {customTokens.filter((token) => token.chainId === chain.chainId).map((token) => {
                             const raw = customBalances[token.chainId + ":" + token.address.toLowerCase()];
                             const tokenPrice = priceUsdFor(token.chainId, token.address);
-                            const usd = raw !== null && raw !== undefined && raw > 0n && tokenPrice !== null
-                              ? Number(formatUnits(raw, token.decimals)) * tokenPrice
-                              : null;
+                            const usd = raw === 0n
+                              ? 0
+                              : raw !== null && raw !== undefined && raw > 0n && tokenPrice !== null
+                                ? Number(formatUnits(raw, token.decimals)) * tokenPrice
+                                : null;
                             return (
                               <li key={token.address} className="flex items-center justify-between gap-3 py-2.5">
                                 <span className="min-w-0 text-[13px] text-paper">
@@ -683,7 +689,7 @@ export default function AppWallet() {
                                     {raw === null || raw === undefined ? "—" : tokenAmount(raw, token.decimals)} {token.symbol}
                                   </span>
                                   {usd !== null
-                                    ? <span className="num block text-[11px] text-mute">≈ {formatTokenPrice(usd)}</span>
+                                    ? <span className="num block text-[11px] text-mute">≈ {formatUsdValue(usd)}</span>
                                     : <span className="block text-[11px] text-faint">USD price unavailable</span>}
                                   <button
                                     type="button"
@@ -733,10 +739,12 @@ export default function AppWallet() {
                           ? (bitcoin.error || "Could not read the Bitcoin balance right now.")
                           : "Reading confirmed balance from mempool.space…"}
                     </p>
-                    {bitcoin.state === "ready" && bitcoin.stats && bitcoin.stats.balanceSats > 0n ? (
+                    {bitcoin.state === "ready" && bitcoin.stats && bitcoin.stats.balanceSats >= 0n ? (
                       <p className="num mt-1 text-[11px] text-mute">
-                        {btcPriceUsd !== null
-                          ? "≈ " + formatTokenPrice(Number(bitcoin.stats.balanceSats) / 1e8 * btcPriceUsd) +
+                        {bitcoin.stats.balanceSats === 0n
+                          ? "≈ " + formatUsdValue(0)
+                          : btcPriceUsd !== null
+                          ? "≈ " + formatUsdValue(Number(bitcoin.stats.balanceSats) / 1e8 * btcPriceUsd) +
                             " · 1 BTC = " + formatTokenPrice(btcPriceUsd)
                           : "USD price unavailable"}
                       </p>

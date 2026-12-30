@@ -352,6 +352,16 @@ export function formatTokenPrice(priceUsd: number | null | undefined): string {
   }).format(priceUsd);
 }
 
+/**
+ * USD *value* of a holding: a known zero balance is $0.00, never a dash
+ * (formatTokenPrice is for unit prices, where 0 means no price).
+ */
+export function formatUsdValue(valueUsd: number | null | undefined): string {
+  if (valueUsd === null || valueUsd === undefined || !Number.isFinite(valueUsd) || valueUsd < 0) return "—";
+  if (valueUsd === 0) return "$0.00";
+  return formatTokenPrice(valueUsd);
+}
+
 export function formatChange24h(change: number | null | undefined): string {
   if (change === null || change === undefined || !Number.isFinite(change)) return "—";
   return (change > 0 ? "+" : "") + change.toFixed(2) + "%";

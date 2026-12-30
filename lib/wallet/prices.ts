@@ -339,6 +339,9 @@ export type PortfolioTotal = {
   unpricedCount: number;
   /** True only when every row is read, settled and priced-or-empty. */
   complete: boolean;
+  /** Rows read and settled (priced or known-empty). Zero balances count:
+      a wallet of known zeros has a known $0 total, never a dash. */
+  knownCount: number;
 };
 
 /**
@@ -351,13 +354,14 @@ export function portfolioTotal(rows: PortfolioTotalRow[]): PortfolioTotal {
   let hasPriced = false;
   let unpricedCount = 0;
   let complete = true;
+  let knownCount = 0;
   for (const row of rows) {
     if (row.loading || row.raw === null) {
       complete = false;
       unpricedCount += 1;
       continue;
     }
-    if (row.raw <= 0n) continue;
+    if (row.raw <= 0n) { knownCount += 1; continue; }
     if (row.priceUsd === null || !Number.isFinite(row.priceUsd) || row.priceUsd <= 0) {
       complete = false;
       unpricedCount += 1;
@@ -371,8 +375,9 @@ export function portfolioTotal(rows: PortfolioTotalRow[]): PortfolioTotal {
     }
     knownUsd += units * row.priceUsd;
     hasPriced = true;
+    knownCount += 1;
   }
-  return { knownUsd, hasPriced, unpricedCount, complete };
+  return { knownUsd, hasPriced, unpricedCount, complete, knownCount };
 }
 
 /** "12s ago" / "3m ago" label for a price timestamp, or null when never. */

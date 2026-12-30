@@ -12,6 +12,7 @@ import { isCheaperWei } from "./display-core";
 import { mapBounded } from "./format";
 import { withRarity } from "./rarity";
 import { fetchMetadataJson, parseTokenMetadata, type TokenMetadata } from "./uri";
+import { readCollectionMetadata, readContractURI } from "../collection-metadata.ts";
 import { ActivityEvent, CollectionSummaryWithCover, MarketItem, Offer } from "./types";
 
 /** Metadata documents fetched in parallel; deduped by URI first. */
@@ -57,7 +58,8 @@ function summarize(
   artist: string | null,
   description: string,
   source: "chain",
-  itemCount: number | null
+  itemCount: number | null,
+  coverFallback: string | null = null
 ): CollectionSummaryWithCover {
   // Floor is the cheapest exact-wei listing, converted once for display.
   const floorItem = items.reduce<MarketItem | null>((best, item) => {
@@ -78,7 +80,7 @@ function summarize(
     ownerCount: null,
     source,
     description,
-    coverImage: items.find((item) => item.image)?.image ?? null,
+    coverImage: items.find((item) => item.image)?.image ?? coverFallback,
   };
 }
 
@@ -143,7 +145,41 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
     });
     return mintedByKey;
   })();
-  const [metadata, mintedByKey] = await Promise.all([metadataPromise, mintedPromise]);
+  // Cover fallback for collections with no listed item carrying art
+  // (minted-but-unlisted collections): collection metadata
+  // (contractURI, then registry metadataURI), then the first minted
+  // token's metadata image. Placeholder URIs (e.g. ipfs://pluco/…)
+  // resolve to null honestly — no art is invented.
+  const coverPromise = (async () => {
+    const listedCover = new Set(
+      listings.filter((l) => l.tokenURI).map((l) => l.collection.toLowerCase())
+    );
+    const need = registry.filter((c) => !listedCover.has(c.address.toLowerCase()));
+    const covers = new Map<string, string | null>();
+    await mapBounded(need, METADATA_CONCURRENCY, async (collection) => {
+      const key = collection.address.toLowerCase();
+      try {
+        const contractUri = await readContractURI(collection.address);
+        const meta = await readCollectionMetadata(contractUri, collection.metadataURI);
+        if (meta.coverImage) { covers.set(key, meta.coverImage); return; }
+        const tokenIface = new Interface(["function tokenURI(uint256) view returns (string)"]);
+        for (const tokenId of [1, 0]) {
+          const rows = await multicall([
+            { target: collection.address, iface: tokenIface, fragment: "tokenURI", args: [tokenId] },
+          ]);
+          const uri = rows[0] ? String(rows[0][0]) : "";
+          if (!uri) continue;
+          const tokenMeta = await readMetadata(uri);
+          if (tokenMeta.image) { covers.set(key, tokenMeta.image); return; }
+        }
+        covers.set(key, null);
+      } catch {
+        covers.set(key, null);
+      }
+    });
+    return covers;
+  })();
+  const [metadata, mintedByKey, coverByKey] = await Promise.all([metadataPromise, mintedPromise, coverPromise]);
 
   const byToken = new Map<string, MarketItem>();
   listings.forEach((listing, index) => {
@@ -209,7 +245,8 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       collection.artist,
       "Registered on Base through the PLUCO registry.",
       "chain",
-      mintedByKey.get(key) ?? null
+      mintedByKey.get(key) ?? null,
+      coverByKey.get(key) ?? null
     );
   });
 
