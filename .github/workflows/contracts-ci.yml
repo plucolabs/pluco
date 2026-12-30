@@ -53,8 +53,8 @@ jobs:
       - name: Install pluco-core Foundry dependencies
         working-directory: pluco-core
         run: |
-          forge install foundry-rs/forge-std@v1.17.0 --no-commit
-          forge install OpenZeppelin/openzeppelin-contracts@v5.1.0 --no-commit
+          forge install foundry-rs/forge-std@v1.17.0
+          forge install OpenZeppelin/openzeppelin-contracts@v5.1.0
       - name: Verify Solidity compilation
         working-directory: pluco-core
         run: forge build
@@ -68,7 +68,7 @@ jobs:
           node --check deploy-usdc-marketplace.mjs
           bash -n scripts/verify-unified-marketplace.sh
       - name: Verify unified marketplace deployment when a deployment manifest exists
-        if: ${{ hashFiles('pluco-core/art/deployments/unified-marketplace-base.json') != '' }}
+        if: ${{ hashFiles('pluco-core/deployments/unified-marketplace-base.json') != '' }}
         working-directory: contracts
         env:
           BASE_RPC_URL: https://mainnet.base.org
