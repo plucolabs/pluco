@@ -318,7 +318,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           }
           const rpc = getChainProvider(chain);
           if (address === NATIVE) return formatBalance(await rpc.getBalance(account), decimals);
-          const balance = await readToken(address, account, rpc);
+          const balance = await readToken(address, account, rpc as unknown as Parameters<typeof readToken>[2]);
           return formatBalance(balance.raw, balance.decimals);
         } catch {
           return "—";
