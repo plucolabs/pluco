@@ -1,8 +1,11 @@
 /**
  * Balance and transfer helpers for the embedded wallet.
  *
- * Works for any token on the chain: native ETH, any ERC-20 by contract address, and any
- * ERC-721 collection (enumerable ones list their token ids; others just report the count).
+ * Works for any token on the chain: native gas token, any ERC-20 by
+ * contract address, and any ERC-721 collection (enumerable ones list
+ * their token ids; others just report the count). Every helper accepts
+ * the chain's read provider, so the same code serves Base (8453) and
+ * every other supported EVM chain (lib/chains.ts).
  *
  * Money-safety: recipients/contracts are checksummed and the zero address is
  * rejected (sending there burns funds), decimals and balances are re-read
@@ -66,9 +69,12 @@ export function baseProvider(): JsonRpcProvider {
   return new JsonRpcProvider(RPC_URL, 8453, { staticNetwork: true });
 }
 
+/** Native gas-token balance (ETH, POL, BNB, AVAX…) on whichever chain `provider` reads. */
 export async function readEthBalance(owner: string, provider = baseProvider()): Promise<bigint> {
   return provider.getBalance(getAddress(owner));
 }
+
+export const readNativeBalance = readEthBalance;
 
 /** Read one ERC-20 by contract address. Throws if the address is not an ERC-20. */
 export async function readToken(address: string, owner: string, provider = baseProvider()): Promise<TokenBalance> {
@@ -177,32 +183,35 @@ async function assertWallet(wallet: HDNodeWallet): Promise<HDNodeWallet> {
 type SentTx = { hash: string; wait: (confirms?: number, timeout?: number) => Promise<{ status: number | null } | null> };
 
 /** Await the receipt; timeout = outcome unknown (locked), never "failed". */
-export async function awaitReceipt<T extends SentTx>(tx: T, label: string): Promise<T> {
+export async function awaitReceipt<T extends SentTx>(tx: T, label: string, chainName = "Base"): Promise<T> {
   let receipt: { status: number | null } | null;
   try {
     receipt = await tx.wait(1, RECEIPT_TIMEOUT_MS);
   } catch (cause) {
     if (/timeout/i.test(cause instanceof Error ? cause.message : String(cause))) {
-      throw receiptTimeoutError(label, tx.hash);
+      throw receiptTimeoutError(label, tx.hash, chainName);
     }
     throw cause;
   }
   if (!receipt || receipt.status !== 1) {
-    throw new Error(label + " did not confirm successfully on Base (receipt status " + String(receipt?.status ?? "none") + "). Check BaseScan before retrying.");
+    throw new Error(label + " did not confirm successfully on " + chainName + " (receipt status " + String(receipt?.status ?? "none") + "). Check the explorer before retrying.");
   }
   return tx;
 }
 
 /**
- * ETH-for-gas check before signing a contract call: estimated gas at
- * the current fee must be covered by the signer's ETH balance.
+ * Native-token-for-gas check before signing a contract call: estimated
+ * gas at the current fee must be covered by the signer's native balance.
  */
 export async function assertGasAffordable(
   signer: Signer,
   owner: string,
   estimateGas: () => Promise<bigint>,
-  label: string
+  label: string,
+  options: { nativeSymbol?: string; chainName?: string } = {}
 ): Promise<void> {
+  const symbol = options.nativeSymbol || "ETH";
+  const chainName = options.chainName || "Base";
   const provider = signer.provider;
   if (!provider) throw new Error("Wallet provider is unavailable. Nothing was sent.");
   const [balance, gas, feeData] = await Promise.all([
@@ -213,12 +222,12 @@ export async function assertGasAffordable(
   const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
   if (gasPrice && balance < gas * gasPrice) {
     throw new Error(
-      "Not enough ETH on Base for gas for the " + label + " (balance " +
-      formatUnits(balance, 18) + " ETH). Nothing was sent."
+      "Not enough " + symbol + " on " + chainName + " for gas for the " + label + " (balance " +
+      formatUnits(balance, 18) + " " + symbol + "). Nothing was sent."
     );
   }
   if (balance === 0n) {
-    throw new Error("You need ETH on Base for gas before the " + label + ". Nothing was sent.");
+    throw new Error("You need " + symbol + " on " + chainName + " for gas before the " + label + ". Nothing was sent.");
   }
 }
 
@@ -227,6 +236,10 @@ type ApprovalOptions = {
   account: string;
   tokenAddress: string;
   spender: string;
+  /** EVM chain id the token/spender live on (selects zero-first rules and messages). */
+  chainId?: number;
+  chainName?: string;
+  nativeSymbol?: string;
   /** Re-assert chain/account immediately before each signature. */
   assertBeforeSign?: () => Promise<void>;
   onSubmitted?: (hash: string) => void;
@@ -247,12 +260,13 @@ async function sendApproval(
     options.signer,
     options.account,
     () => token.approve.estimateGas(options.spender, amount) as Promise<bigint>,
-    label
+    label,
+    { nativeSymbol: options.nativeSymbol, chainName: options.chainName }
   );
   await options.assertBeforeSign?.();
   const tx = await token.approve(options.spender, amount);
   options.onSubmitted?.(tx.hash);
-  await awaitReceipt(tx, label === "revoke" ? "Allowance revoke" : "Token approval");
+  await awaitReceipt(tx, label === "revoke" ? "Allowance revoke" : "Token approval", options.chainName);
   return tx.hash;
 }
 
@@ -272,7 +286,7 @@ export async function approveExactAmount(
   let current = BigInt(await token.allowance(options.account, spender));
   if (current >= options.amount) return { allowance: current, txHash: null };
   let txHash: string | null = null;
-  if (approvalNeedsZeroFirst(options.tokenAddress, current, options.amount)) {
+  if (approvalNeedsZeroFirst(options.tokenAddress, current, options.amount, options.chainId)) {
     txHash = await sendApproval(token, opts, 0n, "approval reset");
     current = BigInt(await token.allowance(options.account, spender));
     if (current !== 0n) {
@@ -282,7 +296,7 @@ export async function approveExactAmount(
   txHash = await sendApproval(token, opts, options.amount, "approval");
   const allowance = BigInt(await token.allowance(options.account, spender));
   if (allowance < options.amount) {
-    throw new Error("Approval confirmed but the re-read allowance is below the approved amount. The swap was not sent — check BaseScan before retrying.");
+    throw new Error("Approval confirmed but the re-read allowance is below the approved amount. The swap was not sent — check the explorer before retrying.");
   }
   return { allowance, txHash };
 }
@@ -301,7 +315,7 @@ export async function revokeAllowance(
   const txHash = await sendApproval(token, { ...options, spender }, 0n, "revoke");
   const allowance = BigInt(await token.allowance(options.account, spender));
   if (allowance !== 0n) {
-    throw new Error("Revoke confirmed but the re-read allowance is still non-zero. Check BaseScan before retrying.");
+    throw new Error("Revoke confirmed but the re-read allowance is still non-zero. Check the explorer before retrying.");
   }
   return { allowance, txHash };
 }
