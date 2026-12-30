@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { LogOut, Info, Plus } from "lucide-react";
+import { Info, Plus } from "lucide-react";
 import { useWallet, shortAddress } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { cn } from "@/lib/cn";
@@ -12,6 +12,8 @@ import { cn } from "@/lib/cn";
  * connect panel. The connected state is owned by the navbar account
  * drawer (avatar), so this component renders nothing once connected —
  * there is no second, divergent connected menu to keep in sync.
+ *
+ * The wallet is the PLUCO account: one sign-in collects and creates.
  */
 export function WalletButton({ className = "" }: { className?: string }) {
   const { account, connecting } = useWallet();
@@ -20,8 +22,6 @@ export function WalletButton({ className = "" }: { className?: string }) {
   const openerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [embedded, setEmbedded] = useState<string | null>(null);
-  const [accountEmail, setAccountEmail] = useState<string | null>(null);
-  const [signOutError, setSignOutError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   // Mobile: fixed to the viewport edges (inset-x-3) so the panel can never
@@ -44,57 +44,6 @@ export function WalletButton({ className = "" }: { className?: string }) {
       .catch(() => { if (live) setEmbedded(null); });
     return () => { live = false; };
   }, [open]);
-
-  useEffect(() => {
-    let live = true;
-    let unsubscribe: (() => void) | null = null;
-    // Supabase Auth is an async chunk, loaded only when a session is needed.
-    void import("@/lib/supabase").then(({ supabaseBrowser }) => {
-      if (!live) return;
-      const supabase = supabaseBrowser();
-      void supabase.auth.getSession()
-        .then(({ data }) => { if (live) setAccountEmail(data.session?.user.email ?? null); })
-        .catch(() => { if (live) setAccountEmail(null); });
-      const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-        if (live) setAccountEmail(session?.user.email ?? null);
-      });
-      unsubscribe = () => sub.subscription.unsubscribe();
-    }).catch(() => { if (live) setAccountEmail(null); });
-    return () => {
-      live = false;
-      unsubscribe?.();
-    };
-  }, []);
-
-  async function signOut() {
-    setSignOutError(null);
-    try {
-      const { supabaseBrowser } = await import("@/lib/supabase");
-      const { error: signOutFailure } = await supabaseBrowser().auth.signOut();
-      if (signOutFailure) {
-        setSignOutError(signOutFailure.message);
-        return;
-      }
-      setAccountEmail(null);
-      setOpen(false);
-    } catch {
-      setSignOutError("Could not sign out. Check your connection and try again.");
-    }
-  }
-
-  const accountSection = accountEmail ? (
-    <div className="mt-1 border-t border-line pt-1">
-      <p className="break-all px-3 pb-1 pt-2 text-[11px] text-mute" title={accountEmail}>PLUCO account · {accountEmail}</p>
-      {signOutError ? <p role="alert" className="px-3 pb-1 text-[11px] leading-5 text-gold">{signOutError}</p> : null}
-      <button
-        type="button"
-        onClick={() => void signOut()}
-        className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[12px] text-body hover:bg-paper/[.06]"
-      >
-        <LogOut size={13} className="shrink-0" /> Sign out of PLUCO account
-      </button>
-    </div>
-  ) : null;
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
@@ -206,7 +155,6 @@ export function WalletButton({ className = "" }: { className?: string }) {
           >
             <Info size={13} /> About wallet connection
           </Link>
-          {accountSection}
         </div>
       )}
     </div>

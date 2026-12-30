@@ -80,7 +80,7 @@ export function WalletButtons({
       "privy",
       <Mail size={18} aria-hidden="true" />,
       "Wallet sign-in with email",
-      privySub(intent === "signup" ? "New wallet sign-in · one-time code · wallet created for you (not a creator account)" : "One-time code · wallet created for you"),
+      privySub(intent === "signup" ? "New wallet sign-in · one-time code · wallet created for you" : "One-time code · wallet created for you"),
       privyDisabled,
     )}
     {row(
