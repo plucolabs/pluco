@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -114,5 +114,53 @@ test("secondary button fill keeps paper text AA over a white backdrop", () => {
     const surface = blend([Number(stop[1]), Number(stop[2]), Number(stop[3])], Number(stop[4]), WHITE);
     const ratio = contrast(paper, surface);
     assert.ok(ratio >= 4.5, `.btn-secondary stop over white: paper is ${ratio.toFixed(2)}:1, below 4.5:1`);
+  }
+});
+
+
+test("input placeholders use an AA-contrast token on every input backdrop", () => {
+  // Inputs sit on --surface, --surface-2, --ink, and transparent-over-glass;
+  // the lightest of those is the glass top stop over a pure-white backdrop,
+  // where --faint measures 3.30:1 (below AA). Placeholders must use a token
+  // that clears 4.5:1 on all of them.
+  const sources = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (/\.(tsx|ts)$/.test(name)) sources.push(full);
+    }
+  };
+  walk(join(root, "app"));
+  walk(join(root, "components"));
+
+  const used = new Set();
+  for (const file of sources) {
+    for (const match of readFileSync(file, "utf8").matchAll(/placeholder:text-([a-z0-9-]+)/g)) used.add(match[1]);
+  }
+  assert.ok(used.size > 0, "expected placeholder:text-* utilities in app/ and components/");
+  assert.ok(!used.has("faint"), "placeholder:text-faint fails AA on glass inputs; use placeholder:text-mute");
+
+  const fill = /--glass-fill:\s*([\s\S]*?);/.exec(glass);
+  const rgba = [...fill[1].matchAll(/rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/g)].map((m) => ({
+    color: [Number(m[1]), Number(m[2]), Number(m[3])],
+    alpha: Number(m[4]),
+  }));
+  const [highlight, , top] = rgba;
+  let glassTopOverWhite = blend(top.color, top.alpha, WHITE);
+  glassTopOverWhite = blend(highlight.color, highlight.alpha, glassTopOverWhite);
+
+  const surfaces = [
+    ["surface", token("surface")],
+    ["surface-2", token("surface-2")],
+    ["ink", INK],
+    ["glass over white", glassTopOverWhite],
+  ];
+  for (const name of used) {
+    const fg = token(name);
+    for (const [label, bg] of surfaces) {
+      const ratio = contrast(fg, bg);
+      assert.ok(ratio >= 4.5, `placeholder:text-${name} on ${label} is ${ratio.toFixed(2)}:1, below 4.5:1`);
+    }
   }
 });

@@ -256,7 +256,7 @@ export function Navbar() {
               aria-controls="navbar-search-results"
               aria-activedescendant={activeOption >= 0 ? "navbar-search-results-option-" + activeOption : undefined}
               aria-autocomplete="list"
-              className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-faint"
+              className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-mute"
             />
             {query ? (
               <button
@@ -326,7 +326,7 @@ export function Navbar() {
             <div ref={menuRef} id="navbar-mobile-menu" tabIndex={-1} aria-label="Menu" className="fixed inset-x-0 top-[52px] z-[80] outline-none max-h-[calc(100dvh-52px)] overflow-y-auto overscroll-contain border-b border-line bg-ink/95 px-[18px] pb-5 pt-2 backdrop-blur-xl sm:top-[64px] sm:max-h-[calc(100dvh-64px)] sm:px-6 xl:hidden">
               <form onSubmit={search} className="glass relative mb-3 flex items-center rounded-xl border border-line md:hidden" role="search">
                 <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
-                <input data-bare value={query} onChange={(e) => { setQuery(e.target.value); setActiveOption(-1); }} onKeyDown={searchKeyDown("navbar-mobile-search-results")} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" role="combobox" aria-expanded={query.trim().length >= 2} aria-controls="navbar-mobile-search-results" aria-activedescendant={activeOption >= 0 ? "navbar-mobile-search-results-option-" + activeOption : undefined} aria-autocomplete="list" className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-faint" />
+                <input data-bare value={query} onChange={(e) => { setQuery(e.target.value); setActiveOption(-1); }} onKeyDown={searchKeyDown("navbar-mobile-search-results")} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" role="combobox" aria-expanded={query.trim().length >= 2} aria-controls="navbar-mobile-search-results" aria-activedescendant={activeOption >= 0 ? "navbar-mobile-search-results-option-" + activeOption : undefined} aria-autocomplete="list" className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-mute" />
                 {query ? <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="touch-target focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint hover:text-paper"><X size={14} aria-hidden="true" /></button> : null}
               </form>
               {query.trim().length >= 2 ? (

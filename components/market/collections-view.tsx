@@ -115,7 +115,7 @@ export function CollectionsView() {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by name or contract address"
             aria-label="Search collections"
-            className="h-11 w-full rounded-full border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-faint focus:border-line-strong"
+            className="h-11 w-full rounded-full border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-mute focus:border-line-strong"
           />
         </label>
         <label className="flex items-center gap-2 text-[12.5px] text-mute">

@@ -280,7 +280,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                     autoComplete="new-password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className="focus-ring h-12 rounded-xl border border-line-strong bg-transparent px-4 text-[14px] text-paper outline-none transition placeholder:text-faint hover:border-paper/40"
+                    className="focus-ring h-12 rounded-xl border border-line-strong bg-transparent px-4 text-[14px] text-paper outline-none transition placeholder:text-mute hover:border-paper/40"
                     placeholder="At least 6 characters"
                   />
                 </label>
@@ -293,7 +293,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                     autoComplete="new-password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="focus-ring h-12 rounded-xl border border-line-strong bg-transparent px-4 text-[14px] text-paper outline-none transition placeholder:text-faint hover:border-paper/40"
+                    className="focus-ring h-12 rounded-xl border border-line-strong bg-transparent px-4 text-[14px] text-paper outline-none transition placeholder:text-mute hover:border-paper/40"
                     placeholder="Repeat the new password"
                   />
                 </label>
@@ -461,7 +461,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="focus-ring h-12 rounded-xl border border-line-strong bg-transparent px-4 text-[14px] text-paper outline-none transition placeholder:text-faint hover:border-paper/40"
+                className="focus-ring h-12 rounded-xl border border-line-strong bg-transparent px-4 text-[14px] text-paper outline-none transition placeholder:text-mute hover:border-paper/40"
                 placeholder="you@example.com"
               />
             </label>
@@ -476,7 +476,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
                     autoComplete={mode === "signin" ? "current-password" : "new-password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="focus-ring h-12 w-full rounded-xl border border-line-strong bg-transparent px-4 pr-12 text-[14px] text-paper outline-none transition placeholder:text-faint hover:border-paper/40"
+                    className="focus-ring h-12 w-full rounded-xl border border-line-strong bg-transparent px-4 pr-12 text-[14px] text-paper outline-none transition placeholder:text-mute hover:border-paper/40"
                     placeholder="At least 6 characters"
                   />
                   <button
