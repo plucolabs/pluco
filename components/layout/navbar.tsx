@@ -40,7 +40,6 @@ const AlertsButton = dynamic(() => import("./alerts-button").then((m) => m.Alert
 const SearchResults = dynamic(() => import("./search-results").then((m) => m.SearchResults), { ssr: false });
 import { WalletAvatar } from "../account/wallet-avatar";
 import { useWallet } from "../account/wallet-provider";
-import { supabaseBrowser } from "@/lib/supabase";
 import { searchPatternRoutes } from "@/lib/search-core";
 
 const primary = [
@@ -179,17 +178,24 @@ export function Navbar() {
       }, [menuOpen]);
 
       useEffect(() => {
-        const supabase = supabaseBrowser();
         let live = true;
-        void supabase.auth.getSession()
-          .then(({ data }) => { if (live) setAccountEmail(data.session?.user.email ?? null); })
-          .catch(() => { if (live) setAccountEmail(null); });
-        const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-          if (live) setAccountEmail(session?.user.email ?? null);
-        });
+        let unsubscribe: (() => void) | null = null;
+        // Supabase Auth loads on demand so its client library is an async
+        // chunk instead of part of every page's initial JS.
+        void import("@/lib/supabase").then(({ supabaseBrowser }) => {
+          if (!live) return;
+          const supabase = supabaseBrowser();
+          void supabase.auth.getSession()
+            .then(({ data }) => { if (live) setAccountEmail(data.session?.user.email ?? null); })
+            .catch(() => { if (live) setAccountEmail(null); });
+          const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+            if (live) setAccountEmail(session?.user.email ?? null);
+          });
+          unsubscribe = () => sub.subscription.unsubscribe();
+        }).catch(() => { if (live) setAccountEmail(null); });
         return () => {
           live = false;
-          sub.subscription.unsubscribe();
+          unsubscribe?.();
         };
       }, []);
 
@@ -208,6 +214,7 @@ export function Navbar() {
       async function signOutAccount() {
         setSignOutError(null);
         try {
+          const { supabaseBrowser } = await import("@/lib/supabase");
           const { error } = await supabaseBrowser().auth.signOut();
           if (error) {
             setSignOutError(error.message);
