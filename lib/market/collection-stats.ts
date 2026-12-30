@@ -7,7 +7,9 @@
  */
 
 import { excludeWashSales } from "./display-core.ts";
-import type { ActivityEvent, MarketItem } from "./types";
+import type { ActivityEvent, CollectionActivityStats, MarketItem, ProtocolEarnings } from "@plucolabs/pluco-types";
+
+export type { CollectionActivityStats, ProtocolEarnings } from "@plucolabs/pluco-types";
 
 /** Active listings scanned per marketplace when building the catalog. */
 const CATALOG_SCAN_CAP_PER_MARKETPLACE = 220;
@@ -25,17 +27,6 @@ export const ACTIVITY_WINDOW_LABEL = "last ~66 minutes of blocks (2,000 blocks)"
 /** Disclosure for sales/volume derived from the activity window. */
 export const ACTIVITY_STATS_NOTE =
   "Sales and volume cover only the " + ACTIVITY_WINDOW_LABEL + ". \u2014 means no sale was read for that collection in the window, not a lifetime total.";
-
-export type CollectionActivityStats = {
-  /** Completed sales in the indexed activity window. */
-  sales: number;
-  /** Sum of sale prices in the indexed activity window, ETH. */
-  volumeEth: number;
-  /** Most recent sale price in the window, ETH. Null without a sale. */
-  lastSaleEth: number | null;
-  /** Unix seconds of the most recent sale. Null without a sale. */
-  lastSaleAt: number | null;
-};
 
 export const EMPTY_ACTIVITY_STATS: CollectionActivityStats = {
   sales: 0,
@@ -111,21 +102,6 @@ export function traitFacetsFor(items: MarketItem[]): { type: string; values: { v
     }))
     .sort((a, b) => a.type.localeCompare(b.type));
 }
-
-export type ProtocolEarnings = {
-  /** Completed sales (Sold + accepted offers) in the activity window. */
-  sales: number;
-  /** Sum of sale prices in the window, ETH. */
-  volumeEth: number;
-  /**
-   * Sum of the marketplace fee amounts recorded in the sale events, ETH —
-   * fees credited to the treasury in the window, not an estimate from
-   * volume and not a treasury balance.
-   */
-  feesEth: number;
-  /** Sum of the royalty amounts recorded in the sale events, ETH. */
-  royaltiesEth: number;
-};
 
 /** Disclosure for protocol-earnings figures derived from the activity window. */
 export const PROTOCOL_EARNINGS_NOTE =
