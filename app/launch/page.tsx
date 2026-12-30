@@ -619,8 +619,8 @@ export default function LaunchPage() {
     if (!name.trim() || !symbol.trim()) return setStatus("Give the collection a name and a symbol.");
     if (!profile.logoFile && !profile.coverImage)
       return setStatus("Add the collection artwork (1:1) — the square icon shown on Base, OpenSea and wallets, separate from each token's artwork. Launch cannot proceed without it.");
-    if (!/^\d+$/.test(supply) || !Number.isInteger(supplyNum) || supplyNum < 1 || supplyNum > 100000)
-      return setStatus("Supply must be a whole number between 1 and 100,000.");
+    if (!/^\d+$/.test(supply) || !Number.isInteger(supplyNum) || supplyNum < 1 || supplyNum > 200)
+      return setStatus("Supply must be a whole number between 1 and 200.");
     if (!/^\d+$/.test(perWallet) || !Number.isInteger(perWalletNum) || perWalletNum < 0 || perWalletNum > supplyNum) return setStatus("Per-wallet limit must be a whole number between 0 and the supply (0 = no per-wallet limit).");
     if (!isAddress(royaltyAddress) || royaltyAddress.toLowerCase() === ZERO_ADDRESS) return setStatus("Royalty receiver must be a valid non-zero address — the zero address would burn every royalty.");
     if (!isAddress(treasury) || treasury.toLowerCase() === ZERO_ADDRESS) return setStatus("Treasury must be a valid non-zero address — mint fees sent to the zero address are burned.");
@@ -842,8 +842,8 @@ export default function LaunchPage() {
     <main>
       <PageHero
         eyebrow="Launch"
-        title="Put a collection on Base."
-        body="Deploy a collection from your wallet, register it in PLUCO’s public directory, then create pieces in that collection. Deployment and registration are separate Base transactions; no server-side private key is involved."
+        title="Launch a collection."
+        body="Deploy a collection from your wallet, register it in PLUCO’s public directory, then create pieces in that collection. Deployment and registration are separate onchain transactions on Base; no server-side private key is involved."
       />
 
       <section className="wrap py-16">
@@ -930,7 +930,7 @@ export default function LaunchPage() {
                 />
               </label>
               <label className="block">
-                <span className="text-xs text-body">Supply <span className="text-faint">(1–100,000)</span></span>
+                <span className="text-xs text-body">Supply <span className="text-faint">(1–200)</span></span>
                 <input
                   value={supply}
                   onChange={(e) => setSupply(e.target.value)}
@@ -1122,7 +1122,7 @@ export default function LaunchPage() {
             </div>
             <p className="eyebrow mt-8">What you get</p>
             <ul className="mt-6 grid gap-3 text-sm leading-6 text-body">
-              <li>Each token is minted individually with its own metadata URI and artwork; supply is capped at the amount you choose (up to 100,000).</li>
+              <li>Each token is minted individually with its own metadata URI and artwork; supply is capped at the amount you choose (up to 200).</li>
               <li>The square collection artwork is set onchain (contractURI) at launch, so the collection shows its icon on BaseScan, OpenSea and wallets — not only on PLUCO.</li>
               <li>7.5% initial EIP-2981 royalty, credited to the receiver on PLUCO marketplace resales (withdraw from Studio); other venues may not honour it. Adjustable later in Studio.</li>
               <li>
