@@ -1,24 +1,22 @@
 /**
  * Pure trader-safety logic shared by the LI.FI swap panel, the legacy
- * device wallet and portfolio valuation. Dependency-free so it can be
+ * device wallet and portfolio valuation. Dependency-free so it is
  * unit-tested directly; every signing decision point routes through
  * these checks instead of re-deriving them inline.
  */
 
+import { EVM_CHAIN_IDS, evmChainById } from "../chains.ts";
+
 /**
- * LI.FI contracts on Base (8453), verified 2026-12-28 against the live
- * https://li.quest/v1/chains response for chain 8453: diamondAddress,
- * permit2 and permit2Proxy are exactly these three addresses. The same
- * three addresses are reported for every supported EVM chain (Ethereum,
- * Base, Arbitrum, Optimism, Polygon, BNB Smart Chain, Avalanche) in the
- * 2026-12-30 https://li.quest/v1/chains response — that shared set is
- * LIFI_EVM_CHAIN_IDS below. That is the whole allowlist per chain: a
- * quote whose transaction destination is not the diamond, or whose
- * approval spender is not one of the three, is rejected outright —
- * arbitrary calldata to an unknown router is never trusted, disclosed-
- * and-signed, or approved. If LI.FI ever routes through another
- * contract, it must be added here explicitly with the li.quest
- * evidence, not waved through at runtime.
+ * LI.FI contracts, per chain. Every supported EVM chain carries its own
+ * verified set from the live https://li.quest/v1/chains response (read
+ * 2026-12-30): diamondAddress, permit2 and permit2Proxy. The allowlist is
+ * per chain — a quote whose transaction destination is not that chain's
+ * diamond, or whose approval spender is not one of that chain's three
+ * contracts, is rejected outright. Arbitrary calldata to an unknown router
+ * is never trusted, disclosed-and-signed, or approved. If LI.FI ever routes
+ * through another contract, it must be added to lib/chains.ts explicitly
+ * with the li.quest evidence, not waved through at runtime.
  */
 export const LIFI_DIAMOND_BASE = "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE";
 export const LIFI_PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
@@ -32,47 +30,46 @@ export const LIFI_SPENDER_ALLOWLIST: ReadonlySet<string> = new Set([
   LIFI_PERMIT2_PROXY_BASE.toLowerCase(),
 ]);
 
-/** EVM chains whose LI.FI diamond/Permit2/Permit2Proxy match the allowlist above (li.quest/v1/chains, 2026-12-30). */
-export const LIFI_EVM_CHAIN_IDS: ReadonlySet<number> = new Set([
-  1, // Ethereum
-  8453, // Base
-  42161, // Arbitrum One
-  10, // OP Mainnet
-  137, // Polygon
-  56, // BNB Smart Chain
-  43114, // Avalanche C-Chain
-]);
+/** EVM chains with a verified per-chain LI.FI contract set in lib/chains.ts. */
+export const LIFI_EVM_CHAIN_IDS: ReadonlySet<number> = new Set(EVM_CHAIN_IDS);
 
 function lower(value: string | null | undefined): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-/** True only for the verified LI.FI diamond — the sole swap destination. */
+function chainLifiSets(chainId: number | null | undefined): { routers: Set<string>; spenders: Set<string> } | null {
+  if (typeof chainId !== "number" || !LIFI_EVM_CHAIN_IDS.has(chainId)) return null;
+  const chain = evmChainById(chainId);
+  if (!chain) return null;
+  const diamond = lower(chain.lifi.diamond);
+  const permit2 = lower(chain.lifi.permit2);
+  const proxy = lower(chain.lifi.permit2Proxy);
+  return {
+    routers: new Set([diamond]),
+    spenders: new Set([diamond, permit2, proxy]),
+  };
+}
+
+/** True only for Base's verified LI.FI diamond — the legacy Base swap destination. */
 export function isAllowlistedLifiRouter(address: string | null | undefined): boolean {
   return LIFI_ROUTER_ALLOWLIST.has(lower(address));
 }
 
-/** True only for diamond / Permit2 / Permit2Proxy — the sole spenders. */
+/** True only for Base's diamond / Permit2 / Permit2Proxy — the legacy spenders. */
 export function isAllowlistedLifiSpender(address: string | null | undefined): boolean {
   return LIFI_SPENDER_ALLOWLIST.has(lower(address));
 }
 
-/** Chain-aware router allowlist: the chain must be in the supported set and the router must be the diamond. */
+/** Chain-aware router allowlist: the router must be that chain's verified LI.FI diamond. */
 export function isAllowlistedLifiRouterOnChain(chainId: number | null | undefined, address: string | null | undefined): boolean {
-  return (
-    typeof chainId === "number" &&
-    LIFI_EVM_CHAIN_IDS.has(chainId) &&
-    isAllowlistedLifiRouter(address)
-  );
+  const sets = chainLifiSets(chainId);
+  return sets !== null && sets.routers.has(lower(address));
 }
 
-/** Chain-aware spender allowlist: the chain must be in the supported set and the spender one of the three contracts. */
+/** Chain-aware spender allowlist: one of that chain's verified diamond / Permit2 / Permit2Proxy. */
 export function isAllowlistedLifiSpenderOnChain(chainId: number | null | undefined, address: string | null | undefined): boolean {
-  return (
-    typeof chainId === "number" &&
-    LIFI_EVM_CHAIN_IDS.has(chainId) &&
-    isAllowlistedLifiSpender(address)
-  );
+  const sets = chainLifiSets(chainId);
+  return sets !== null && sets.spenders.has(lower(address));
 }
 
 /**
@@ -171,7 +168,6 @@ export function deviationGate(amountIn: bigint, valueBack: bigint | null): Impac
   if (amountIn <= 0n || valueBack === null || valueBack < 0n) {
     return { impactPct: null, level: "no-reference" };
   }
-  // Basis-point precision via bigint, then to percent.
   const lossBps = ((amountIn - valueBack) * 10_000n) / amountIn;
   const impactPct = Number(lossBps) / 100;
   if (impactPct > PRICE_IMPACT_CONFIRM_PCT) return { impactPct, level: "confirm" };
@@ -210,11 +206,6 @@ export function rankTokenMatches<T extends RankableToken>(tokens: T[], query: st
     .map((row) => row.token);
 }
 
-/**
- * Onchain name/symbol are attacker-controlled strings: strip control
- * and bidi/format characters, collapse whitespace, cap length. Empty
- * after sanitising stays empty so callers can reject the token.
- */
 export function sanitizeTokenText(value: unknown, maxLength: number): string {
   if (typeof value !== "string") return "";
   return value
@@ -228,11 +219,6 @@ export function sanitizeTokenText(value: unknown, maxLength: number): string {
 export const MAX_TOKEN_NAME_LENGTH = 64;
 export const MAX_TOKEN_SYMBOL_LENGTH = 24;
 
-/**
- * Truncate (never round) a decimal string to `precision` fraction
- * digits for balance/receive display: showing more than held, even
- * by rounding, misstates what can be sent.
- */
 export function truncateDecimal(value: string, precision = 6): string {
   const trimmed = value.trim().replace(/,/g, "");
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
@@ -252,11 +238,6 @@ export const BURN_ADDRESSES: ReadonlySet<string> = new Set([
 
 export type RecipientWarning = "burn" | "known-contract" | "self" | null;
 
-/**
- * Warn before sending to a burn address, a known contract (router,
- * token contract, marketplace… — funds sent there are usually
- * unrecoverable), or the sender itself.
- */
 export function recipientWarning(
   recipient: string,
   options: { self?: string | null; knownContracts?: Iterable<string> } = {}
@@ -287,12 +268,6 @@ const ZERO_FIRST_TOKENS: ReadonlySet<string> = new Set([
   (43114 + ":" + "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7").toLowerCase(),
 ]);
 
-/**
- * USDT-style tokens require resetting a non-zero allowance to zero
- * before approving a different amount. Defaults to USDT on Base when no
- * chain id is given (the original behaviour); pass chainId for any
- * other chain.
- */
 export function approvalNeedsZeroFirst(
   tokenAddress: string,
   currentAllowance: bigint,
@@ -304,7 +279,6 @@ export function approvalNeedsZeroFirst(
   return ZERO_FIRST_TOKENS.has(key);
 }
 
-/** Dedupe (case-insensitive) and cap a saved-token address list. */
 export function dedupeCapAddresses(addresses: string[], cap = 50): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -321,11 +295,6 @@ export function dedupeCapAddresses(addresses: string[], cap = 50): string[] {
 
 export const MAX_SAVED_TOKENS = 50;
 
-/**
- * Chainlink round freshness: positive answer, complete round
- * (answeredInRound >= roundId), updated within the heartbeat window
- * and not from the future. A stale feed must not price a portfolio.
- */
 export function chainlinkRoundFresh(
   round: { roundId: bigint; answer: bigint; startedAt: bigint; updatedAt: bigint; answeredInRound: bigint },
   nowSeconds: number,
@@ -339,7 +308,6 @@ export function chainlinkRoundFresh(
   return nowSeconds - updatedAt <= maxAgeSeconds;
 }
 
-/** True when a cached pair list is older than its refresh interval. */
 export function pairCacheStale(fetchedAtMs: number, nowMs: number, intervalMs: number): boolean {
   return !Number.isFinite(fetchedAtMs) || fetchedAtMs <= 0 || nowMs - fetchedAtMs >= intervalMs;
 }

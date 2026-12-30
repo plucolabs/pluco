@@ -4,11 +4,12 @@
  * ONE EVM address is the same on every supported EVM chain, so the
  * portfolio reads each chain's native balance and the curated, verified
  * tokens on that chain through that chain's own read provider
- * (lib/rpc.ts getChainProvider). A failed read is reported as unknown
- * (null) for that row — never shown as zero.
+ * (lib/rpc.ts getChainProvider) and Multicall3 (per-chain address).
+ * A failed read is reported as unknown (null) for that row — never zero.
+ * Native token identity is per chain (Celo's native CELO is an ERC-20).
  *
- * Bitcoin is a separate wallet address: its balance comes from the
- * public mempool.space address endpoint (sats), read-only and keyless.
+ * Bitcoin is the same wallet's Bitcoin address: its balance comes from
+ * the public mempool.space address endpoint (sats), read-only and keyless.
  */
 
 import { Contract, Interface } from "ethers";
@@ -17,13 +18,13 @@ import {
   BITCOIN_EXPLORER,
   chainTokens,
   evmChainById,
+  nativeTokenAddressFor,
   type CuratedChainToken,
   type EvmChain,
 } from "../chains.ts";
 
 const ERC20_BALANCE_ABI = new Interface(["function balanceOf(address owner) view returns (uint256)"]);
 
-const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const MULTICALL_ABI = new Interface([
   "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[])",
 ]);
@@ -53,8 +54,8 @@ export async function readChainTokenBalance(chainId: number, tokenAddress: strin
 
 /**
  * Batched balances for every curated ERC-20 on one chain in a single
- * Multicall3 call. Each position returns null when that call failed or
- * reverted.
+ * Multicall3 call (the chain's own Multicall3 address). Each position
+ * returns null when that call failed or reverted.
  */
 export async function readChainTokenBalances(
   chainId: number,
@@ -62,13 +63,15 @@ export async function readChainTokenBalances(
   owner: string,
 ): Promise<(bigint | null)[]> {
   if (!tokens.length) return [];
+  const chain = evmChainById(chainId);
+  if (!chain) throw new Error("Unsupported chain (" + String(chainId) + ").");
   const provider = getChainProvider(chainId);
   const calls = tokens.map((token) => ({
     target: token.address,
     allowFailure: true,
     callData: ERC20_BALANCE_ABI.encodeFunctionData("balanceOf", [owner]),
   }));
-  const multicall = new Contract(MULTICALL3, MULTICALL_ABI, provider);
+  const multicall = new Contract(chain.multicallAddress, MULTICALL_ABI, provider);
   const rows = (await multicall.aggregate3(calls)) as [boolean, string][];
   return rows.map((row) => {
     if (!row[0] || row[1] === "0x") return null;
@@ -86,8 +89,11 @@ export async function readChainHoldings(owner: string, chainId: number): Promise
   const chain = evmChainById(chainId);
   if (!chain) throw new Error("Unsupported chain (" + String(chainId) + ").");
   const curated = chainTokens(chainId);
-  const nativeToken = curated.find((token) => token.address === "0x0000000000000000000000000000000000000000");
-  const erc20s = curated.filter((token) => token.address !== "0x0000000000000000000000000000000000000000");
+  // Native token identity is per chain: zero address on almost every chain,
+  // an ERC-20 address on Celo. The gas balance is always provider.getBalance.
+  const nativeAddress = nativeTokenAddressFor(chainId).toLowerCase();
+  const nativeToken = curated.find((token) => token.address.toLowerCase() === nativeAddress);
+  const erc20s = curated.filter((token) => token.address.toLowerCase() !== nativeAddress);
   const provider = getChainProvider(chainId);
   const [nativeResult, tokenResult] = await Promise.allSettled([
     provider.getBalance(owner),
@@ -115,11 +121,6 @@ export type BitcoinAddressStats = {
   txCount: number;
 };
 
-/**
- * Parse a mempool.space /api/address/<address> response: confirmed
- * chain_stats only, never the mempool delta (unconfirmed). Throws on a
- * malformed payload so the caller reports "unknown".
- */
 export function parseMempoolAddressStats(json: unknown): BitcoinAddressStats {
   const record = json && typeof json === "object" ? (json as Record<string, unknown>) : null;
   const stats = record?.chain_stats && typeof record.chain_stats === "object"
