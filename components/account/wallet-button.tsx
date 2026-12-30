@@ -5,8 +5,6 @@ import { useEffect, useRef, useState } from "react";
 import { LogOut, Info, Plus } from "lucide-react";
 import { useWallet, shortAddress } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
-import { loadWallet } from "@/lib/wallet/embedded-wallet";
-import { supabaseBrowser } from "@/lib/supabase";
 import { cn } from "@/lib/cn";
 
 /**
@@ -36,28 +34,42 @@ export function WalletButton({ className = "" }: { className?: string }) {
   const panelClass =
     "glass fixed inset-x-3 top-[60px] z-[100] max-h-[calc(100dvh-76px)] overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-ink p-2 shadow-2xl backdrop-blur-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-[52px] sm:max-h-[calc(100dvh-128px)]";
 
+  // The legacy device wallet (and ethers with it) loads only when the
+  // account panel opens — never as part of the shared header bundle.
   useEffect(() => {
-    queueMicrotask(() => setEmbedded(loadWallet()?.address ?? null));
+    if (!open) return;
+    let live = true;
+    void import("@/lib/wallet/embedded-wallet")
+      .then(({ loadWallet }) => { if (live) setEmbedded(loadWallet()?.address ?? null); })
+      .catch(() => { if (live) setEmbedded(null); });
+    return () => { live = false; };
   }, [open]);
 
   useEffect(() => {
-    const supabase = supabaseBrowser();
     let live = true;
-    void supabase.auth.getSession()
-      .then(({ data }) => { if (live) setAccountEmail(data.session?.user.email ?? null); })
-      .catch(() => { if (live) setAccountEmail(null); });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (live) setAccountEmail(session?.user.email ?? null);
-    });
+    let unsubscribe: (() => void) | null = null;
+    // Supabase Auth is an async chunk, loaded only when a session is needed.
+    void import("@/lib/supabase").then(({ supabaseBrowser }) => {
+      if (!live) return;
+      const supabase = supabaseBrowser();
+      void supabase.auth.getSession()
+        .then(({ data }) => { if (live) setAccountEmail(data.session?.user.email ?? null); })
+        .catch(() => { if (live) setAccountEmail(null); });
+      const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (live) setAccountEmail(session?.user.email ?? null);
+      });
+      unsubscribe = () => sub.subscription.unsubscribe();
+    }).catch(() => { if (live) setAccountEmail(null); });
     return () => {
       live = false;
-      sub.subscription.unsubscribe();
+      unsubscribe?.();
     };
   }, []);
 
   async function signOut() {
     setSignOutError(null);
     try {
+      const { supabaseBrowser } = await import("@/lib/supabase");
       const { error: signOutFailure } = await supabaseBrowser().auth.signOut();
       if (signOutFailure) {
         setSignOutError(signOutFailure.message);
