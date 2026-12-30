@@ -17,6 +17,7 @@ import { loadChainConfig } from "@/lib/chain-config";
 import type { PrivyControls, PrivyLoginMethod, PrivySession } from "@/components/account/privy-bridge";
 import type { WalletAppId } from "@/lib/wallet-apps";
 import { WalletConnectModal } from "@/components/account/walletconnect-modal";
+import { shouldAttachEmbeddedSession } from "@/lib/wallet/account-wallet";
 
 // Privy loads only when a public App ID is configured; it renders no UI itself
 // here (the login modal is Privy's), so children stay outside and never remount.
@@ -34,10 +35,14 @@ type WalletState = {
   options: WalletOption[];
   activeName: string | null;
   emailWallet: EmailWalletStatus;
+  /** True when the active wallet is the automatically created email/Google embedded wallet. */
+  isEmbeddedWallet: boolean;
   connect: (id?: string) => Promise<void>;
   disconnect: () => void;
   switchToBase: () => Promise<void>;
   switchChain: (chainId: number) => Promise<void>;
+  /** Open the provider's guarded recovery export (phrase/private key) for the embedded wallet. */
+  exportRecovery: () => Promise<void>;
 };
 
 type SelectedWallet = WalletOption & { disconnectSdk?: () => Promise<void> };
@@ -48,9 +53,6 @@ const STORAGE_KEY = "pluco.injected-wallet";
 // minutes). Persisted so a login completing after any UI timeout — or even
 // a page reload mid-flow — is still auto-selected when the wallet arrives.
 const PRIVY_INTENT_KEY = "pluco.privy-intent";
-// Set when the user explicitly disconnects the email wallet, so a still-
-// authenticated Privy session is not silently re-selected on next load.
-const PRIVY_OPTOUT_KEY = "pluco.privy-optout";
 const SDK_IDS: WalletAppId[] = ["coinbase", "metamask", "walletconnect"];
 
 function storedWallet(): string | null {
@@ -76,19 +78,6 @@ function setPrivyIntent(on: boolean) {
     else window.localStorage.removeItem(PRIVY_INTENT_KEY);
   } catch {
     // In-memory pending state still covers this page session.
-  }
-}
-
-function privyOptedOut(): boolean {
-  try { return window.localStorage.getItem(PRIVY_OPTOUT_KEY) === "1"; } catch { return false; }
-}
-
-function setPrivyOptedOut(on: boolean) {
-  try {
-    if (on) window.localStorage.setItem(PRIVY_OPTOUT_KEY, "1");
-    else window.localStorage.removeItem(PRIVY_OPTOUT_KEY);
-  } catch {
-    // Best effort only.
   }
 }
 
@@ -174,9 +163,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   // In-memory twin of the persisted intent flag (storage may be blocked):
   // survives the UI timeout so a late login still auto-selects.
   const privyIntentRef = useRef(false);
+  // Set by an explicit "Disconnect wallet" on the email wallet: suppresses
+  // re-attaching until Privy confirms the sign-out completed. A later login
+  // brings the same wallet back automatically.
+  const privySuppressed = useRef(false);
   const intentionalDisconnect = useRef(false);
   const selectedRef = useRef<SelectedWallet | null>(null);
+  const accountRef = useRef<string | null>(null);
   useEffect(() => { selectedRef.current = selected; }, [selected]);
+  useEffect(() => { accountRef.current = account; }, [account]);
   useEffect(() => () => {
     if (privyTimeout.current !== null) window.clearTimeout(privyTimeout.current);
   }, []);
@@ -235,7 +230,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (wallet.rdns === "privy") {
       privyIntentRef.current = false;
       setPrivyIntent(false);
-      setPrivyOptedOut(false);
+      privySuppressed.current = false;
     }
     setSelected(wallet);
     setAccount(address);
@@ -360,7 +355,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     clearLegacySession();
     const current = selectedRef.current;
     if (current?.rdns === "privy") {
-      setPrivyOptedOut(true);
+      // Do not immediately re-attach the still-open Privy session; once the
+      // sign-out completes the next sign-in brings the same wallet back.
+      privySuppressed.current = true;
       void privyControls.current?.logout().catch((error: unknown) =>
         setError(error instanceof Error ? error.message : "Could not sign out of the email wallet."));
     } else if (current?.disconnectSdk) {
@@ -422,6 +419,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const onPrivySession = useCallback((session: PrivySession | null) => {
     privySession.current = session;
     if (!session) {
+      // Privy confirmed the sign-out: a later login can attach the wallet again.
+      privySuppressed.current = false;
       if (selectedRef.current?.rdns === "privy") {
         setSelected(null);
         setAccount(null);
@@ -430,18 +429,21 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       }
       return;
     }
-    // Auto-select when the user asked for this login: pending now, intent
-    // persisted across a timeout/reload, or it was the stored wallet. A
-    // login that completes late is therefore never stranded unselected,
-    // while a background Privy session never hijacks another wallet.
-    if (
-      !privyOptedOut() &&
-      (pendingPrivy.current ||
-        privyIntentRef.current ||
-        privyIntent() ||
-        storedWallet() === "privy")
-    ) {
-      pendingPrivy.current = false;
+    const loginRequested = pendingPrivy.current || privyIntentRef.current || privyIntent();
+    const current = selectedRef.current;
+    const selectedIsEmbedded = Boolean(current && current.rdns === "privy");
+    const attach = shouldAttachEmbeddedSession({
+      embeddedAddress: session.address,
+      selected: current ? { rdns: current.rdns, address: accountRef.current } : null,
+      storedRdns: storedWallet(),
+      loginRequested,
+      suppressed: privySuppressed.current,
+    });
+    pendingPrivy.current = false;
+    // Attaching on login or restoring an authenticated session brings the
+    // account's existing wallet back; an already-attached email wallet is
+    // refreshed in place (same address, latest provider/network).
+    if (attach || selectedIsEmbedded) {
       selectSession(
         { id: "privy", name: "Email wallet", rdns: "privy", provider: session.provider },
         session.address,
@@ -484,6 +486,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const session = privySession.current;
       if (session) {
         generation.current++;
+        privySuppressed.current = false;
         selectSession(
           { id: "privy", name: "Email wallet", rdns: "privy", provider: session.provider },
           session.address,
@@ -496,7 +499,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       setPrivyWanted(true);
       privyIntentRef.current = true;
       setPrivyIntent(true);
-      setPrivyOptedOut(false);
+      privySuppressed.current = false;
       pendingPrivy.current = true;
       setConnecting(true);
       setError(null);
@@ -611,6 +614,23 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     wcAbort.current?.();
     setWcUri(null);
   }, []);
+
+  // Recovery export (phrase / private key) for the automatically created
+  // email wallet. The provider assembles it in its own isolated window;
+  // PLUCO never receives, displays in its DOM, or stores the phrase/key.
+  const exportRecovery = useCallback(async () => {
+    const current = selectedRef.current;
+    if (!current || current.rdns !== "privy") {
+      throw new Error("Recovery export is only available for your email wallet.");
+    }
+    const controls = privyControls.current;
+    if (!controls?.exportWallet) {
+      throw new Error("Recovery export is not available right now. Reload the page and try again.");
+    }
+    if (!accountRef.current) throw new Error("Connect your email wallet first.");
+    await controls.exportWallet(accountRef.current);
+  }, []);
+
   // "ready" only once Privy itself reports ready; before that the buttons
   // honestly say sign-in is still loading instead of failing on tap.
   const emailWallet: EmailWalletStatus =
@@ -629,11 +649,13 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     options,
     activeName: selected?.name ?? null,
     emailWallet,
+    isEmbeddedWallet: selected?.rdns === "privy",
     connect,
     disconnect,
     switchToBase,
     switchChain,
-  }), [account, selected, chainId, connecting, error, options, emailWallet, connect, disconnect, switchToBase, switchChain]);
+    exportRecovery,
+  }), [account, selected, chainId, connecting, error, options, emailWallet, connect, disconnect, switchToBase, switchChain, exportRecovery]);
 
   return (
     <WalletContext.Provider value={value}>
