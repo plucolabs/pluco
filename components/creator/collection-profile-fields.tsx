@@ -13,6 +13,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { uploadCollectionProfile } from "@/lib/artwork-storage";
 import { isSquareDimensions, squareCropRect, validateArtworkFile } from "@/lib/artwork";
+import { ensureWalletSupabaseSession } from "@/lib/wallet-session";
+import type { InjectedProvider } from "@/lib/injected-wallet";
 
 export type CollectionProfileForm = {
   description: string;
@@ -50,24 +52,19 @@ export function profileFormHasContent(form: CollectionProfileForm): boolean {
   );
 }
 
-/** Upload the profile and return its public metadata URL. Throws honestly. */
+/**
+ * Upload the profile and return its public metadata URL. Throws honestly.
+ * The upload is stored under the connected wallet's PLUCO account — the
+ * same wallet account that collects and creates; the first upload asks the
+ * wallet for one free sign-in signature (Sign-In with Ethereum).
+ */
 export async function publishCollectionProfile(
   name: string,
   form: CollectionProfileForm,
-  externalLink?: string
+  externalLink?: string,
+  wallet?: { account: string | null | undefined; provider: InjectedProvider | null | undefined },
 ): Promise<string> {
-  // Supabase Auth loads on demand so its client library stays out of the
-  // Creator Studio / launch initial bundles.
-  const { supabaseBrowser } = await import("@/lib/supabase");
-  const supabase = supabaseBrowser();
-  const { data, error } = await supabase.auth.getSession();
-  if (error) throw new Error("Could not verify your PLUCO account: " + error.message);
-  const userId = data.session?.user.id;
-  if (!userId) {
-    throw new Error(
-      "Sign in to your PLUCO account before publishing collection images and links. Wallet connection alone is not an account session."
-    );
-  }
+  const { supabase, userId } = await ensureWalletSupabaseSession(wallet?.provider, wallet?.account);
   return uploadCollectionProfile(supabase, userId, {
     name,
     description: form.description,

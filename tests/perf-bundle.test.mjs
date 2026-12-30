@@ -44,21 +44,43 @@ test("no component or route statically imports the Supabase client library", () 
   assert.match(supabaseModule, /from "@supabase\/supabase-js"/, "lib/supabase.ts owns the single @supabase/supabase-js import");
 });
 
-test("root-layout components and upload surfaces load lib/supabase on demand", () => {
+test("the account surfaces use the one wallet account, not a separate Supabase login", () => {
+  const gate = readFileSync(join(root, "components/account/account-gate.tsx"), "utf8");
+  assert.match(gate, /useWallet\(\)/, "AccountGate reads the connected wallet account");
+  assert.ok(!/lib\/supabase/.test(gate), "AccountGate must not check a Supabase session: the wallet is the account");
+  assert.ok(
+    !/type="password"|signInWithPassword|signUp\(|resetPasswordForEmail/.test(gate),
+    "AccountGate must not offer a separate email/password account",
+  );
+  assert.ok(!/creator account/i.test(gate), "there is no separate creator account");
+  for (const file of ["components/layout/navbar.tsx", "components/account/wallet-button.tsx"]) {
+    const source = readFileSync(join(root, file), "utf8");
+    assert.ok(!/lib\/supabase/.test(source), `${file} must not show a separate Supabase account session`);
+    assert.ok(!/Sign out of PLUCO account/.test(source), `${file} must not offer a second account sign-out`);
+  }
+  for (const file of ["components/account/wallet-buttons.tsx", "components/account/privy-bridge.tsx"]) {
+    const source = readFileSync(join(root, file), "utf8");
+    assert.ok(!/creator account/i.test(source), `${file} must not describe a separate creator account`);
+  }
+});
+
+test("upload surfaces link the wallet's Supabase session on demand", () => {
   for (const file of [
-    "components/account/account-gate.tsx",
-    "components/layout/navbar.tsx",
-    "components/account/wallet-button.tsx",
     "components/ui/artwork-uploader.tsx",
     "components/creator/collection-profile-fields.tsx",
   ]) {
     const source = readFileSync(join(root, file), "utf8");
     assert.ok(
       !staticImport(source, "@/lib/supabase"),
-      `${file} statically imports @/lib/supabase; use import("@/lib/supabase") so supabase-js is an async chunk`,
+      `${file} statically imports @/lib/supabase; go through the wallet session bridge`,
     );
-    assert.match(source, /import\("@\/lib\/supabase"\)/, `${file} must load @/lib/supabase with a dynamic import()`);
+    assert.match(source, /from "@\/lib\/wallet-session"/, `${file} must use the wallet session bridge`);
   }
+  const session = readFileSync(join(root, "lib/wallet-session.ts"), "utf8");
+  assert.ok(!staticImport(session, "@supabase/supabase-js"), "wallet-session must not statically import supabase-js");
+  assert.match(session, /import\("@\/lib\/supabase"\)/, "wallet-session loads supabase-js on demand");
+  assert.match(session, /import\("ethers"\)/, "wallet-session loads ethers on demand");
+  assert.match(session, /signInWithWeb3/, "wallet-session signs in to Supabase with the wallet (Sign-In with Ethereum)");
 });
 
 test("root-layout components keep ethers out of the shared bundle", () => {

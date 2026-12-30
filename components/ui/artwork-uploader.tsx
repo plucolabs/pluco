@@ -5,6 +5,8 @@ import Image from "next/image";
 import { BookOpen, CheckCircle2, ImagePlus, Loader2, TriangleAlert, UploadCloud } from "lucide-react";
 import { uploadArtworkAndMetadata } from "@/lib/artwork-storage";
 import { parseTraitsWithWarnings, validateArtworkFile } from "@/lib/artwork";
+import { useWallet } from "@/components/account/wallet-provider";
+import { ensureWalletSupabaseSession } from "@/lib/wallet-session";
 
 type UploadedSummary = {
   uri: string;
@@ -20,6 +22,10 @@ type UploadedSummary = {
  * traits after a successful upload invalidates that upload: `onUploaded(null)`
  * is called so a stale metadata URI can never be minted, and the user must
  * re-upload before the piece is ready again.
+ *
+ * The upload is stored under the connected wallet's PLUCO account — the same
+ * wallet account that collects and creates. The first upload asks the wallet
+ * for one free Sign-In with Ethereum signature (no transaction, no gas).
  */
 export function ArtworkUploader({
   onUploaded,
@@ -31,6 +37,7 @@ export function ArtworkUploader({
   /** Standard token metadata external_url (the collection's PLUCO page). */
   externalUrl?: string;
 }) {
+  const { account, provider } = useWallet();
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
@@ -81,14 +88,13 @@ export function ArtworkUploader({
     setBusy(true);
     setStatus("Uploading artwork and metadata…");
     try {
-      // Supabase Auth loads on demand so its client library stays out of
-      // the page bundle until an upload is actually started.
-      const { supabaseBrowser } = await import("@/lib/supabase");
-      const supabase = supabaseBrowser();
-      const { data, error } = await supabase.auth.getSession();
-      if (error) throw new Error("Could not verify your PLUCO account: " + error.message);
-      const userId = data.session?.user.id;
-      if (!userId) throw new Error("Sign in to your PLUCO account before uploading artwork. Wallet connection alone is not an account session.");
+      if (!account || !provider) {
+        throw new Error("Connect your wallet first — your wallet is your PLUCO account. Continue with email or Google to have a wallet created for you.");
+      }
+      // Uploads are stored under the wallet's PLUCO account: reuse its
+      // Supabase wallet session, or ask the wallet for one free sign-in
+      // signature when there is none yet.
+      const { supabase, userId } = await ensureWalletSupabaseSession(provider, account);
       const uri = await uploadArtworkAndMetadata(supabase, userId, file, name, description, parsedTraits.traits, externalUrl);
       setUploaded({
         uri,
@@ -193,7 +199,7 @@ export function ArtworkUploader({
       ) : null}
 
       {status ? <p role="status" aria-live="polite" className="mt-3 text-xs leading-5 text-body">{status}</p> : null}
-      <p className="mt-3 text-[11px] leading-5 text-faint">Files are stored in PLUCO’s public artwork bucket. Uploads require a signed-in PLUCO account; your connected wallet separately approves the mint transaction. See the <a href="/docs" className="link-underline inline-flex items-center gap-1 text-body"><BookOpen size={14} aria-hidden="true" />documentation</a> for details.</p>
+      <p className="mt-3 text-[11px] leading-5 text-faint">Files are stored in PLUCO’s public artwork bucket, under your wallet account (the first upload asks for one free sign-in signature); your connected wallet separately approves the mint transaction. See the <a href="/docs" className="link-underline inline-flex items-center gap-1 text-body"><BookOpen size={14} aria-hidden="true" />documentation</a> for details.</p>
     </div>
   );
 }
