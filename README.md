@@ -15,11 +15,11 @@ Creators launch collections of up to 100,000 pieces and mint art. Wallet-connect
 
 ## Screenshots
 
-![PLUCO homepage hero with the empty-market card](docs/screenshots/homepage.png)
+![PLUCO homepage hero with the empty-market card](docs/screenshots/homepage.webp)
 
 *Homepage hero and empty-market card. There is no active artwork yet.*
 
-![Creator Studio / Launch sign-in gate](docs/screenshots/creator-signin.png)
+![Creator Studio / Launch sign-in gate](docs/screenshots/creator-signin.webp)
 
 *Creator Studio / Launch sign-in gate.*
 

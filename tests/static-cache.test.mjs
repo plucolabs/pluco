@@ -36,5 +36,6 @@ test("the social card referenced by the metadata exists and stays under budget",
   const file = join(root, "public", match[1].replace(/^\//, ""));
   assert.ok(existsSync(file), `missing social card ${match[1]}`);
   const bytes = statSync(file).size;
-  assert.ok(bytes > 0 && bytes <= 800 * 1024, `social card is ${Math.round(bytes / 1024)} KB, over the 800 KB guard`);
+  assert.match(match[1], /\.(jpg|jpeg|webp)$/i, "the social card should be a compressed image (jpg/webp)");
+  assert.ok(bytes > 0 && bytes <= 250 * 1024, `social card is ${Math.round(bytes / 1024)} KB, over the 250 KB guard`);
 });

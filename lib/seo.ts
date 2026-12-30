@@ -13,7 +13,7 @@ export function absoluteUrl(path: string): string {
 
 /** Shared social card for every public page (root layout uses the same file). */
 export const OG_IMAGE = {
-  url: asset("/og/pluco-v6.png"),
+  url: asset("/og/pluco-v6.webp"),
   width: 1200,
   height: 630,
   alt: "PLUCO — discover and collect art on Base",
