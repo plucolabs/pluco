@@ -1,2 +1,2 @@
-line one
-line two
+say "hi"
+next line
