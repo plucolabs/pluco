@@ -136,7 +136,7 @@ export function WalletHub() {
           <button type="button" onClick={disconnect} className="btn-secondary h-12 w-full"><LogOut size={15} aria-hidden="true" /> Disconnect wallet</button>
           {!onBase ? (
             <button type="button" onClick={() => void switchToBase().catch(() => undefined)} className="btn-secondary h-12 w-full text-gold sm:col-span-2">
-              <TriangleAlert size={15} aria-hidden="true" /> Wrong network — switch to Busy
+              <TriangleAlert size={15} aria-hidden="true" /> Wrong network — switch to Base
             </button>
           ) : null}
         </div>
