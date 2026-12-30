@@ -2,22 +2,31 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ArrowDownToLine, Copy, ExternalLink, LogOut, RefreshCw, TriangleAlert, Wallet } from "lucide-react";
-import { BaseIcon } from "@/components/ui/brand-icons";
 import { ChainIcon } from "@/components/ui/chain-icon";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { WalletRecovery } from "@/components/account/wallet-recovery";
 import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth } from "@/lib/chain-config";
-import { BITCOIN_EXPLORER, chainKeyForId, chainNameForId } from "@/lib/chains";
+import {
+  BITCOIN_CHAIN_ID,
+  EVM_CHAINS,
+  chainKeyForId,
+  chainNameForId,
+  explorerAddressUrl,
+} from "@/lib/chains";
 
 export function WalletHub() {
-  const { account, provider, onBase, chainId, bitcoinAddress, isEmbeddedWallet, connecting, options, error, switchToBase, disconnect } = useWallet();
+  const { account, provider, onBase, chainId, bitcoinAddress, bitcoinUnavailable, isEmbeddedWallet, connecting, options, error, switchToBase, disconnect } = useWallet();
   const [balance, setBalance] = useState<string | null>(null);
   const [balanceError, setBalanceError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [receiveChain, setReceiveChain] = useState<number>(8453);
   const currentChainName = chainId === null ? "Unknown network" : chainNameForId(chainId);
   const currentChainKey = chainId === null ? null : chainKeyForId(chainId);
+  const receiveIsBitcoin = receiveChain === BITCOIN_CHAIN_ID;
+  const receiveAddress = receiveIsBitcoin ? bitcoinAddress : account;
+  const receiveLabel = receiveIsBitcoin ? "Bitcoin" : chainNameForId(receiveChain);
 
   const refreshBalance = useCallback(async () => {
     if (!account || !provider) {
@@ -46,36 +55,23 @@ export function WalletHub() {
   }, [refreshBalance]);
 
   async function openFunding() {
-    // No hosted onramp: funding happens in the user's own wallet app or by
-    // sending native gas token to the connected address.
     if (!account) return;
     const copied = await copyAddress();
     if (copied) {
-      setNotice("Address copied. Send ETH, POL, BNB or AVAX on any supported chain to it, or use the Buy feature inside your wallet app. PLUCO does not sell crypto.");
+      setNotice("Address copied. Send the chain's token on any supported EVM chain to it, or BTC to the wallet's Bitcoin address, or use the Buy feature inside your wallet app. PLUCO does not sell crypto.");
     }
   }
 
   async function copyAddress(): Promise<boolean> {
-    if (!account) return false;
+    if (!receiveAddress) return false;
     try {
       if (!navigator.clipboard) throw new Error("clipboard unavailable");
-      await navigator.clipboard.writeText(account);
-      setNotice("Wallet address copied.");
+      await navigator.clipboard.writeText(receiveAddress);
+      setNotice(receiveIsBitcoin ? "Bitcoin address copied." : "EVM Wallet address copied.");
       return true;
     } catch {
-      setNotice("Copy is unavailable in this browser. Select the address above to copy it manually, then send the native token on any supported chain to it.");
+      setNotice("Copy is unavailable in this browser. Select the address above to copy it manually.");
       return false;
-    }
-  }
-
-  async function copyBitcoinAddress(): Promise<void> {
-    if (!bitcoinAddress) return;
-    try {
-      if (!navigator.clipboard) throw new Error("clipboard unavailable");
-      await navigator.clipboard.writeText(bitcoinAddress);
-      setNotice("Bitcoin wallet address copied.");
-    } catch {
-      setNotice("Copy is unavailable in this browser. Select the Bitcoin address to copy it manually.");
     }
   }
 
@@ -84,11 +80,11 @@ export function WalletHub() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="eyebrow">Wallet</p>
-          <h2 className="mt-2 text-[24px]">{account ? "Your wallet, your assets." : "Log in or sign up"}</h2>
+          <h2 className="mt-2 text-[24px]">{account ? "EVM Wallet" : "Log in or sign up"}</h2>
           <p className="mt-2 max-w-[560px] text-[13px] leading-6 text-mute">
             {account
-              ? "One EVM address works on Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche — plus one Bitcoin wallet for embedded accounts. PLUCO never asks for your recovery phrase or private key."
-              : "Continue with email, Google or a passkey and a wallet is created for you — one EVM wallet for every supported chain and one Bitcoin wallet, synced across devices — or connect a wallet app you already own. PLUCO never asks for your recovery phrase or private key."}
+              ? "One EVM Wallet: one EVM address that works on every supported EVM chain, and Bitcoin held in the same wallet at its Bitcoin address. PLUCO never asks for your recovery phrase or private key."
+              : "Continue with email, Google or a passkey and an EVM Wallet is created for you — one wallet for every supported EVM chain plus Bitcoin, synced across devices — or connect a wallet app you already own. PLUCO never asks for your recovery phrase or private key."}
           </p>
         </div>
         {account ? (
@@ -104,34 +100,46 @@ export function WalletHub() {
       {account ? (
         <div className="mt-6 grid gap-4 sm:grid-cols-[1fr_auto]">
           <div className="rounded-xl border border-line bg-ink p-4">
-            <p className="text-[11px] text-faint">Connected EVM address (all supported EVM chains)</p>
-            <p className="num mt-2 break-all text-[14px] text-paper">{account}</p>
-            <div className="mt-4 flex flex-wrap gap-2">
+            <p className="text-[11px] text-faint">EVM Wallet address</p>
+            <p className="num mt-2 break-all text-[14px] text-paper">{receiveAddress}</p>
+            <p className="mt-2 text-[11px] leading-5 text-mute">
+              {receiveIsBitcoin
+                ? "Receive only Bitcoin at this address."
+                : "The same EVM address works on every supported EVM chain."}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
               <button type="button" onClick={() => void copyAddress()} className="btn-secondary">
-                <Copy size={13} /> Copy address
+                <Copy size={13} /> {receiveIsBitcoin ? "Copy BTC address" : "Copy address"}
               </button>
-              <a className="btn-secondary" href={"https://basescan.org/address/" + account} target="_blank" rel="noreferrer">
-                <ExternalLink size={13} /> BaseScan
+              <a className="btn-secondary" href={explorerAddressUrl(receiveChain, receiveAddress ?? "")} target="_blank" rel="noreferrer">
+                <ExternalLink size={13} /> {receiveIsBitcoin ? "Mempool.space" : receiveLabel + " explorer"}
               </a>
             </div>
-            {isEmbeddedWallet && bitcoinAddress ? (
-              <div className="mt-4 border-t border-line pt-4">
-                <p className="flex items-center gap-1.5 text-[11px] text-faint"><ChainIcon chain="bitcoin" size={13} /> Bitcoin wallet address</p>
-                <p className="num mt-2 break-all text-[13px] text-paper">{bitcoinAddress}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" onClick={() => void copyBitcoinAddress()} className="btn-secondary">
-                    <Copy size={13} /> Copy BTC address
-                  </button>
-                  <a className="btn-secondary" href={BITCOIN_EXPLORER + "/address/" + bitcoinAddress} target="_blank" rel="noreferrer">
-                    <ExternalLink size={13} /> Mempool.space
-                  </a>
-                </div>
-              </div>
+            <label className="mt-4 grid gap-1 border-t border-line pt-4 text-[11px] text-faint">
+              Network to receive on
+              <select
+                value={String(receiveChain)}
+                onChange={(event) => setReceiveChain(Number(event.target.value))}
+                className="focus-ring h-11 rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-paper"
+              >
+                <option value={String(BITCOIN_CHAIN_ID)}>Bitcoin</option>
+                {EVM_CHAINS.map((chain) => (
+                  <option key={chain.chainId} value={String(chain.chainId)}>{chain.name}</option>
+                ))}
+              </select>
+            </label>
+            {receiveIsBitcoin && !bitcoinAddress ? (
+              <p role="status" className="mt-2 text-[11px] leading-5 text-body">
+                {bitcoinUnavailable
+                  ? "Bitcoin is unavailable right now: the sign-in project does not have Bitcoin extended-chain wallets enabled for this account. Your EVM assets are unaffected."
+                  : isEmbeddedWallet
+                    ? "The wallet's Bitcoin address is still being created. Reload the page if it does not appear."
+                    : "Bitcoin is part of the email, Google or passkey EVM Wallet. An external wallet app keeps custody on its own chain."}
+              </p>
             ) : null}
           </div>
           <div className="rounded-xl border border-line bg-ink p-4 sm:min-w-[190px]">
             <p className="text-[11px] text-faint">{onBase ? "Balance on Base" : "Balance on " + currentChainName}</p>
-            {/* formatEth output is exact — no Number() rounding that would hide tiny balances. */}
             <p className="num mt-2 break-all text-[25px] leading-tight text-paper">
               {refreshing && balance === null ? "…" : balance === null ? "— ETH" : balance + " ETH"}
             </p>
@@ -147,7 +155,7 @@ export function WalletHub() {
             <div className="grid h-10 w-10 place-items-center rounded-full bg-surface-2"><Wallet size={18} /></div>
             <div>
               <p className="text-[14px] font-medium text-paper">Log in or sign up</p>
-              <p className="mt-1 text-[12px] text-mute">Email, Google or passkey first — your wallet is created for you. Wallet apps are below.</p>
+              <p className="mt-1 text-[12px] text-mute">Email, Google or passkey first — your EVM Wallet is created for you. Wallet apps are below.</p>
             </div>
           </div>
           <div className="mt-4">
@@ -176,7 +184,7 @@ export function WalletHub() {
       {notice && <p role="status" className="mt-3 text-[12px] leading-5 text-mute">{notice}</p>}
       <div className="mt-5 border-t border-line pt-4">
         <p className="text-[12px] leading-6 text-mute">
-          <strong className="font-medium text-paper">Import an existing wallet:</strong> open your trusted wallet app, use its Import wallet flow, and then return here to connect it. PLUCO never asks for your recovery phrase or private key. To fund this wallet, use its own Buy feature or send the native token on any supported chain to the address above.
+          <strong className="font-medium text-paper">Import an existing wallet:</strong> open your trusted wallet app, use its Import wallet flow, and then return here to connect it. PLUCO never asks for your recovery phrase or private key. To fund this EVM Wallet, use its own Buy feature or send the chain&apos;s token on any supported chain to the address above.
         </p>
       </div>
     </section>
