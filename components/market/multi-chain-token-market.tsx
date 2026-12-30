@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { BrowserProvider, Contract, formatUnits, getAddress, parseUnits, ZeroAddress, type Eip1193Provider } from "ethers";
 import { ArrowDownUp, ArrowRightLeft, Check, ChevronDown, CircleAlert, Clock, Coins, ExternalLink, Loader2, LoaderCircle, RefreshCw, Search, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
 import { TokenIcon } from "@/components/ui/token-icon";
@@ -230,7 +231,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   const appliedTokenLists = useRef(new Set<number>());
   const priceFeed = useTokenPrices();
   const priceFeedRef = useRef(priceFeed);
-  priceFeedRef.current = priceFeed;
+  useEffect(() => { priceFeedRef.current = priceFeed; }, [priceFeed]);
 
   const unverified = !isExplicitlyVerified(from.verificationStatus) || (to !== null && !isExplicitlyVerified(to.verificationStatus));
   const fromChainName = chainNameForId(from.chainId);
@@ -845,9 +846,15 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     }
   }, [account, chainId, provider, switchChain, unknownOutcome]);
 
-  const quoteFresh = Boolean(quote && Date.now() - quoteAt <= 30_000);
+  const [expiredQuoteAt, setExpiredQuoteAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (!quote) return;
+    const remaining = Math.max(0, quoteAt + 30_000 - Date.now());
+    const timer = window.setTimeout(() => setExpiredQuoteAt(quoteAt), remaining);
+    return () => window.clearTimeout(timer);
+  }, [quote, quoteAt]);
+  const quoteFresh = Boolean(quote && expiredQuoteAt !== quoteAt);
   const fromPrice = from.chainId === BASE ? priceFor(priceFeed, from.address) : undefined;
-  const toPrice = to && to.chainId === BASE ? priceFor(priceFeed, to.address) : undefined;
   const fromChainTokenList = tokenLists[from.chainId] ?? [nativeTokenFor(from.chainId)];
   const curatedUi: Token[] = (CHAIN_TOKENS[from.chainId] ?? [])
     .filter((token) => token.address !== BITCOIN_TOKEN_ADDRESS)
