@@ -1,6 +1,7 @@
 # Accounts and wallets
 
-PLUCO has three ways to hold a wallet, plus PLUCO email/password accounts.
+PLUCO has an automatically created account wallet (Privy embedded) and
+external wallets, plus PLUCO email/password accounts.
 They are separate identities: signing in does not by itself prove ownership
 of an external wallet, and every transaction is signed by the wallet the
 user chooses. PLUCO never holds user keys or funds in any of them.
@@ -12,14 +13,39 @@ through Privy (`@privy-io/react-auth`, bridged in
 `components/account/privy-bridge.tsx`), which auto-creates a self-custodial
 embedded EVM wallet for the account.
 
+- Created automatically at sign-up: the first sign-in with email, Google or
+  a passkey creates the account's wallet as part of the login. There is no
+  separate wallet setup step. If automatic creation has not happened yet for
+  a signed-in account with no wallet, the app creates it silently once.
+- Brought back automatically on every login: signing in again — on the same
+  device or a new one — re-attaches the same wallet (same address, balances
+  and assets) without a manual connect step. One wallet per account: an
+  account that already has a wallet never gets a second one, and its
+  address is never replaced.
+- External wallet apps are untouched: a wallet app the user connected (or
+  the one remembered in this browser) is not replaced by the embedded
+  wallet on a background session restore. An explicit "Disconnect wallet"
+  signs out of the embedded wallet; the next sign-in brings the same wallet
+  back.
+- Recovery phrase and private key: when the user wants them, the wallet
+  settings (the connected wallet on the Connect page) have a guarded
+  export section — risk warning, confirmation checkbox, then "Reveal
+  recovery phrase" opens Privy's secure export window, where the user can
+  view or copy the recovery phrase or private key. The key material is
+  assembled in a separate secure window: PLUCO never receives it, never
+  shows it in its own page, never logs it and never stores it. The
+  confirmation clears when the window closes or the wallet changes.
 - Custody: the wallet is Privy's embedded wallet, controlled through the
   user's Privy sign-in. PLUCO never sees or holds its keys, and only the
   public Privy App ID is configured in the browser
   (`NEXT_PUBLIC_PRIVY_APP_ID` or `privyAppId` in `public/config.json`) —
   no app secret.
-- Recovery: through the sign-in method itself — the email one-time code,
-  the Google account, or the passkey. Losing access to all of those means
-  losing access to the wallet; PLUCO cannot reset it for you.
+- Recovery modes: through the sign-in method itself — the email one-time
+  code, the Google account, or the passkey — and through the export above
+  (the written-down recovery phrase or private key restores the wallet in
+  another wallet client). Losing access to all sign-in methods and the
+  exported phrase means losing access to the wallet; PLUCO cannot reset it
+  for you.
 - The user funds the wallet themselves on Base (ETH for gas and purchases)
   and pays their own gas. No sponsored gas: PLUCO pays nothing for user
   transactions.
@@ -34,7 +60,7 @@ SDKs in `lib/wallet-apps.ts` (`@coinbase/wallet-sdk`,
 own pairing modal in `components/account/walletconnect-modal.tsx`). There
 is no Reown/AppKit integration. The connected wallet is used for the
 session and signs its own transactions; custody and recovery are entirely
-that wallet's.
+that wallet's — PLUCO cannot export an external wallet's phrase or key.
 
 ## Legacy device wallet (recovery only)
 
@@ -45,6 +71,8 @@ a recovery path, not how new wallets are created:
 
 - Unlock an existing device wallet with its passphrase, or restore one from
   its 12/24-word seed phrase to recover funds.
+- Seed phrase reveal stays in the legacy wallet panel (risk warning,
+  confirmation checkbox, reveal/copy/hide, cleared on lock).
 - Custody honesty: the encrypted wallet lives in that browser's storage.
   PLUCO does not know the passphrase and cannot reset it. Clearing browser
   storage, or replacing the wallet on the device, removes access there —
