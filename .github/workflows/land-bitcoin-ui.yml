@@ -1,0 +1,715 @@
+name: Land bitcoin wallet UI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/land-bitcoin-ui.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply patch and commit
+        shell: bash
+        run: |
+          cat > /tmp/bitcoin.patch <<'PATCH'
+          --- a/docs/accounts-and-wallets.md
+          +++ b/docs/accounts-and-wallets.md
+          @@ -65,20 +65,48 @@
+           - Trading across chains: the token market (`components/market/base-token-market.tsx`)
+             gets live quotes from LI.FI for same-chain swaps and cross-chain transfers
+          -  between any of those EVM chains, and can send to Bitcoin. Before signing, the
+          -  transaction destination must be the verified LI.FI diamond for the pay chain
+          -  and any approval spender must be diamond/Permit2/Permit2Proxy (the same three
+          -  addresses on all seven chains, checked from https://li.quest/v1/chains on
+          -  2026-12-30); anything else is rejected. Quotes are bound to the account,
+          -  chains, tokens, amount, slippage and unverified-token acknowledgement, and
+          -  expire after 30 seconds. Gas is paid in the pay chain's own native token
+          -  (ETH, POL, BNB or AVAX).
+          +  between any of those EVM chains, can send to Bitcoin, and can sell native BTC
+          +  from the account's Bitcoin wallet for an EVM token (or ETH) on any supported
+          +  EVM chain. Before signing an EVM transaction, the transaction destination
+          +  must be the verified LI.FI diamond for the pay chain and any approval spender
+          +  must be diamond/Permit2/Permit2Proxy (the same three addresses on all seven
+          +  chains, checked from https://li.quest/v1/chains on 2026-12-30); anything else
+          +  is rejected. Quotes are bound to the account, chains, tokens, amount,
+          +  slippage and unverified-token acknowledgement, and expire after 30 seconds.
+          +  Gas is paid in the pay chain's own native token (ETH, POL, BNB or AVAX).
+           - Bitcoin wallet: a signed-in embedded account gets one Bitcoin wallet (Privy
+          -  extended-chain `bitcoin-segwit`) created silently once and restored from the
+          -  account's linked wallets on every login — never a second one. Its address
+          -  can receive BTC and its confirmed balance is read from mempool.space; buying
+          -  BTC with tokens from any supported EVM chain is available from the trade
+          -  page (the payout goes to this Bitcoin address). Sending out of the Bitcoin
+          -  wallet and selling BTC from it are not available in the browser yet — the
+          -  recovery phrase/private key can be exported (below) to a Bitcoin wallet app.
+          +  extended-chain `bitcoin-segwit`, native SegWit P2WPKH) created silently once
+          +  and restored from the account's linked wallets on every login — never a
+          +  second one. Its address can receive BTC and its confirmed balance is read
+          +  from mempool.space. Sending BTC to any mainnet Bitcoin address and selling
+          +  BTC for an EVM token are available in the app:
+          +  - The Privy web SDK (`@privy-io/react-auth/extended-chains`) exposes no
+          +    sendTransaction/signPSBT for Bitcoin; it only signs raw hashes
+          +    (`useSignRawHash` on the `bitcoin-segwit` wallet, secp256k1 ECDSA). PLUCO
+          +    therefore builds the Bitcoin transaction itself in `lib/wallet/bitcoin.ts`
+          +    (browser and unit tested): BIP143 sighashes for the wallet's own P2WPKH
+          +    inputs, strict-DER low-S signatures from Privy's raw signature, witness
+          +    assembly and raw transaction serialization, plus a conservative fee
+          +    estimator. UTXOs and fee rates come from mempool.space, and the signed raw
+          +    transaction is broadcast to mempool.space. Each send shows the exact
+          +    recipient, amount, network fee and change, and requires a confirmation
+          +    checkbox before any hash is signed; only confirmed UTXOs are spent.
+          +  - Selling BTC: LI.FI's Bitcoin-source quote returns a PSBT in
+          +    `transactionRequest.data`. Before it is shown or signed, every input must
+          +    be the wallet's own P2WPKH script (from the PSBT's witness_utxo /
+          +    non_witness_utxo), SIGHASH_ALL only, outputs untouched, dust outputs
+          +    rejected and the fee bounded. The quote is bound to the Bitcoin address,
+          +    the EVM destination (the account's own EVM address) and the selected
+          +    token; after signing, the raw transaction is broadcast through
+          +    mempool.space.
+          +  - Guardrails: mainnet address validation (P2WPKH/P2WSH/P2TR/P2PKH/P2SH),
+          +    the Bitcoin public key on the account must match the wallet address before
+          +    signing, the transaction fee is capped, and a lost broadcast reply leaves
+          +    the flow locked as "outcome unknown" with the txid to check on
+          +    mempool.space rather than retrying.
+          +  - If the Privy app does not have Bitcoin extended chains enabled (the wallet
+          +    cannot be created or its public key/signer is unavailable), the UI shows a
+          +    plain unavailable message instead of failing silently; the EVM wallet is
+          +    unaffected. The recovery phrase/private key can still be exported (below)
+          +    to a Bitcoin wallet app.
+           - Official logos: every chain shows its own mark (`public/chains/*.svg`, from
+             the LI.FI chain list, which republishes each chain's brand asset) and
+          --- a/components/account/privy-bridge.tsx
+          +++ b/components/account/privy-bridge.tsx
+          @@ -40,4 +40,5 @@
+             useCreateWallet as useCreateExtendedWallet,
+             useExportWallet as useExportExtendedWallet,
+          +  useSignRawHash,
+           } from "@privy-io/react-auth/extended-chains";
+           import { BASE_CHAIN_ID, readChainId, type InjectedProvider } from "@/lib/injected-wallet";
+          @@ -45,5 +46,5 @@
+           import { adaptProvider } from "@/lib/wallet-apps";
+           import {
+          -  bitcoinWalletAddressFromUser,
+          +  bitcoinWalletFromUser,
+             hasEmbeddedWalletOnUser,
+             isEmbeddedWalletAlreadyExistsError,
+          @@ -71,4 +72,14 @@
+             /** The account's ONE Bitcoin wallet address (Privy bitcoin-segwit), or null while it is being created/unavailable. */
+             bitcoinAddress: string | null;
+          +  /** Compressed public key of the account's Bitcoin wallet (hex), or null when unavailable. */
+          +  bitcoinPublicKey: string | null;
+          +  /** True when the app/session could not create or use the Bitcoin wallet (extended chains not enabled). */
+          +  bitcoinUnavailable: boolean;
+          +  /**
+          +   * Sign a 32-byte hash with the account's Bitcoin wallet (Privy raw sign,
+          +   * secp256k1 ECDSA). Used to sign BIP143 sighashes for this wallet's own
+          +   * P2WPKH inputs; PLUCO computes the sighash and assembles the transaction.
+          +   */
+          +  signBitcoinHash: (hash: string) => Promise<string>;
+             /** Open Privy's secure export window for the account's Bitcoin wallet. */
+             exportBitcoin: (address?: string) => Promise<void>;
+          @@ -139,4 +150,5 @@
+             const { createWallet: createExtendedWallet } = useCreateExtendedWallet();
+             const { exportWallet: exportExtendedWallet } = useExportExtendedWallet();
+          +  const { signRawHash } = useSignRawHash();
+             const hasPasskey = Boolean(user?.linkedAccounts?.some((row) => row.type === "passkey"));
+             const [passkeyDismissed, setPasskeyDismissed] = useState(false);
+          @@ -171,6 +183,8 @@
+             const hasLinkedEmbedded = hasEmbeddedWalletOnUser(user?.linkedAccounts);
+             // The account's ONE Bitcoin wallet (bitcoin-segwit), read from its linked
+          -  // wallets so every login restores the same address.
+          -  const bitcoinAddress = bitcoinWalletAddressFromUser(user?.linkedAccounts);
+          +  // wallets so every login restores the same address (and public key).
+          +  const bitcoinWallet = bitcoinWalletFromUser(user?.linkedAccounts);
+          +  const bitcoinAddress = bitcoinWallet?.address ?? null;
+          +  const bitcoinPublicKey = bitcoinWallet?.publicKey ?? null;
+           
+             // Authenticated but no embedded wallet: createOnLogin may have failed
+          @@ -301,4 +315,20 @@
+                 },
+                 bitcoinAddress: bitcoinUnavailable && !bitcoinAddress ? null : bitcoinAddress,
+          +      bitcoinPublicKey: bitcoinUnavailable && !bitcoinAddress ? null : bitcoinPublicKey,
+          +      bitcoinUnavailable: bitcoinUnavailable && !bitcoinAddress,
+          +      signBitcoinHash: async (hash: string) => {
+          +        if (!authenticated || !bitcoinAddress) {
+          +          throw new Error("Your Bitcoin wallet is not ready yet.");
+          +        }
+          +        if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
+          +          throw new Error("Invalid Bitcoin signature hash.");
+          +        }
+          +        const result = await signRawHash({
+          +          address: bitcoinAddress,
+          +          chainType: "bitcoin-segwit",
+          +          hash: hash as `0x${string}`,
+          +        });
+          +        return result.signature;
+          +      },
+                 exportBitcoin: async (address?: string) => {
+                   if (!authenticated || !bitcoinAddress) {
+          @@ -308,5 +338,5 @@
+                 },
+               });
+          -  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, linkPasskey, hasPasskey, exportWallet, exportExtendedWallet]);
+          +  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, linkPasskey, hasPasskey, exportWallet, exportExtendedWallet, signRawHash]);
+           
+             useEffect(() => () => onControls(null), [onControls]);
+          --- a/components/account/wallet-provider.tsx
+          +++ b/components/account/wallet-provider.tsx
+          @@ -44,4 +44,10 @@
+             /** The account's ONE Bitcoin wallet address (Privy embedded accounts), or null. */
+             bitcoinAddress: string | null;
+          +  /** Compressed public key of the account's Bitcoin wallet (hex), or null when unavailable. */
+          +  bitcoinPublicKey: string | null;
+          +  /** True when the sign-in project cannot create or use the Bitcoin wallet (extended chains not enabled). */
+          +  bitcoinUnavailable: boolean;
+          +  /** Sign a 32-byte hash with the account's Bitcoin wallet (Privy raw sign for bitcoin-segwit). */
+          +  signBitcoinHash: (hash: string) => Promise<string>;
+             connect: (id?: string) => Promise<void>;
+             disconnect: () => void;
+          @@ -146,4 +152,6 @@
+             const [privyWanted, setPrivyWanted] = useState(false);
+             const [bitcoinAddress, setBitcoinAddress] = useState<string | null>(null);
+          +  const [bitcoinPublicKey, setBitcoinPublicKey] = useState<string | null>(null);
+          +  const [bitcoinUnavailable, setBitcoinUnavailable] = useState(false);
+             useEffect(() => {
+               if (privyWanted) return;
+          @@ -382,4 +390,6 @@
+               setChainId(null);
+               setBitcoinAddress(null);
+          +    setBitcoinPublicKey(null);
+          +    setBitcoinUnavailable(false);
+               setConnecting(false);
+               setError(null);
+          @@ -421,4 +431,6 @@
+               setPrivyReady(Boolean(controls?.ready));
+               setBitcoinAddress(controls?.bitcoinAddress ?? null);
+          +    setBitcoinPublicKey(controls?.bitcoinPublicKey ?? null);
+          +    setBitcoinUnavailable(Boolean(controls?.bitcoinUnavailable));
+               if (controls?.ready) {
+                 setPrivyFailed(false);
+          @@ -675,4 +687,20 @@
+             }, []);
+           
+          +  // Sign a BIP143 sighash with the account's bitcoin-segwit wallet through
+          +  // Privy's raw-hash signer. Only the active email wallet may use it: an
+          +  // external wallet account has no Bitcoin wallet in this session.
+          +  const signBitcoinHash = useCallback(async (hash: string) => {
+          +    const current = selectedRef.current;
+          +    if (!current || current.rdns !== "privy") {
+          +      throw new Error("Bitcoin signing is only available for your email wallet's Bitcoin wallet.");
+          +    }
+          +    const controls = privyControls.current;
+          +    if (!controls) {
+          +      throw new Error("Bitcoin signing is not available right now. Reload the page and try again.");
+          +    }
+          +    if (!controls.bitcoinAddress) throw new Error("Your Bitcoin wallet is not ready yet.");
+          +    return controls.signBitcoinHash(hash);
+          +  }, []);
+          +
+             // "ready" only once Privy itself reports ready; before that the buttons
+             // honestly say sign-in is still loading instead of failing on tap.
+          @@ -695,4 +723,7 @@
+               isEmbeddedWallet: selected?.rdns === "privy",
+               bitcoinAddress,
+          +    bitcoinPublicKey,
+          +    bitcoinUnavailable,
+          +    signBitcoinHash,
+               connect,
+               disconnect,
+          @@ -700,5 +731,5 @@
+               switchChain,
+               exportRecovery,
+          -  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, connect, disconnect, switchToBase, switchChain, exportRecovery]);
+          +  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, signBitcoinHash, connect, disconnect, switchToBase, switchChain, exportRecovery]);
+           
+             return (
+          --- a/app/app/wallet/page.tsx
+          +++ b/app/app/wallet/page.tsx
+          @@ -16,4 +16,5 @@
+           import { Check, Copy, ExternalLink, Loader2, QrCode, RefreshCw } from "lucide-react";
+           import Link from "next/link";
+          +import { BitcoinSend } from "@/components/account/bitcoin-send";
+           import { WalletPanel } from "@/components/account/wallet-panel";
+           import { EmbeddedWalletSetup } from "@/components/account/embedded-wallet-setup";
+          @@ -49,5 +50,15 @@
+           
+           export default function AppWallet() {
+          -  const { account, activeName, chainId, bitcoinAddress, isEmbeddedWallet, error: walletError } = useWallet();
+          +  const {
+          +    account,
+          +    activeName,
+          +    chainId,
+          +    bitcoinAddress,
+          +    bitcoinPublicKey,
+          +    bitcoinUnavailable,
+          +    signBitcoinHash,
+          +    isEmbeddedWallet,
+          +    error: walletError,
+          +  } = useWallet();
+             const [copied, setCopied] = useState(false);
+             const [copyFailed, setCopyFailed] = useState(false);
+          @@ -348,5 +359,5 @@
+                     <p className="mt-2 text-[12px] leading-6 text-mute">
+                       Your account&apos;s own Bitcoin wallet, created with your account and restored on every login.
+          -            You can receive BTC here, and buy BTC with a token from any supported EVM chain on the trade page.
+          +            Receive BTC here, send BTC below, and buy or sell BTC for EVM tokens on the trade page.
+                     </p>
+                     <p className="num mt-3 break-all text-[12px] text-paper">{bitcoinAddress}</p>
+          @@ -380,9 +391,21 @@
+                           : "Reading confirmed balance from mempool.space…"}
+                     </p>
+          -          <p className="mt-2 text-[11px] leading-5 text-faint">
+          -            Sending out of the Bitcoin wallet and selling BTC from it are not available in the browser yet.
+          +          <BitcoinSend
+          +            address={bitcoinAddress}
+          +            publicKey={bitcoinPublicKey}
+          +            signHash={signBitcoinHash}
+          +            unavailable={bitcoinUnavailable}
+          +            onSent={() => loadBitcoin()}
+          +          />
+          +          <p className="mt-3 text-[11px] leading-5 text-faint">
+                       The recovery phrase and private key can be exported on the Connect page.
+                     </p>
+                   </>
+          +        ) : bitcoinUnavailable ? (
+          +          <p role="status" className="mt-2 text-[12px] leading-6 text-body">
+          +            Bitcoin actions are unavailable right now: the sign-in project does not have Bitcoin
+          +            extended-chain wallets enabled for this account, so its Bitcoin wallet could not be loaded or
+          +            created. Your EVM wallet is unaffected. Reloading the page retries.
+          +          </p>
+                 ) : (
+                   <p className="mt-2 text-[12px] leading-6 text-mute">
+          --- a/components/market/multi-chain-token-market.tsx
+          +++ b/components/market/multi-chain-token-market.tsx
+          @@ -56,5 +56,12 @@
+           import { priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
+           import { LivePrice } from "@/components/market/live-price";
+          -import { readBitcoinBalance } from "@/lib/wallet/multichain";
+          +import { formatBtc, readBitcoinBalance } from "@/lib/wallet/multichain";
+          +import {
+          +  bitcoinKeyMatchesAddress,
+          +  signPsbtP2wpkh,
+          +  validateLifiBitcoinPsbt,
+          +  type BitcoinPsbtSummary,
+          +} from "@/lib/wallet/bitcoin";
+          +import { broadcastBitcoinTransaction } from "@/lib/wallet/bitcoin-actions";
+           
+           const API = "https://li.quest/v1";
+          @@ -62,6 +69,9 @@
+           const NATIVE = ZeroAddress;
+           const TRADING_ENABLED = process.env.NEXT_PUBLIC_TRADING_ENABLED !== "false";
+          -const PAY_CHAIN_IDS = [8453, 1, 42161, 10, 137, 56, 43114] as const;
+          -const RECEIVE_CHAIN_IDS = [...PAY_CHAIN_IDS, BITCOIN_CHAIN_ID] as const;
+          +const EVM_PAY_CHAIN_IDS = [8453, 1, 42161, 10, 137, 56, 43114] as const;
+          +const PAY_CHAIN_IDS = [...EVM_PAY_CHAIN_IDS, BITCOIN_CHAIN_ID] as const;
+          +const RECEIVE_CHAIN_IDS = [...EVM_PAY_CHAIN_IDS, BITCOIN_CHAIN_ID] as const;
+          +const BITCOIN_UNAVAILABLE_MESSAGE = "Bitcoin is unavailable right now: the sign-in project does not have Bitcoin extended-chain wallets enabled for this account.";
+          +const BITCOIN_WALLET_NOT_READY_MESSAGE = "Your Bitcoin wallet is not ready yet. Sign in with your email, Google or passkey account wallet (not an external wallet app) and give it a moment, then try again.";
+           
+           const ERC20_ABI = [
+          @@ -86,5 +96,5 @@
+           
+           type Quote = {
+          -  action: { fromToken: Token; toToken: Token; fromAmount: string };
+          +  action: { fromToken: Token; toToken: Token; fromAmount: string; fromAddress?: string; toAddress?: string };
+             estimate: {
+               toAmount: string;
+          @@ -190,5 +200,15 @@
+           
+           export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { presetToSymbol?: string; hideAssets?: boolean } = {}) {
+          -  const { account, provider, chainId, switchChain, bitcoinAddress, connecting } = useWallet();
+          +  const {
+          +    account,
+          +    provider,
+          +    chainId,
+          +    switchChain,
+          +    bitcoinAddress,
+          +    bitcoinPublicKey,
+          +    bitcoinUnavailable,
+          +    signBitcoinHash,
+          +    connecting,
+          +  } = useWallet();
+             const [tokenLists, setTokenLists] = useState<Record<number, Token[]>>({ [BASE]: [nativeBaseToken] });
+             const [picker, setPicker] = useState<"from" | "to" | null>(null);
+          @@ -218,4 +238,5 @@
+             const [txHash, setTxHash] = useState("");
+             const [unknownOutcome, setUnknownOutcome] = useState<{ hash: string | null } | null>(null);
+          +  const [btcPsbt, setBtcPsbt] = useState<BitcoinPsbtSummary | null>(null);
+             const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
+             const [existingAllowance, setExistingAllowance] = useState<bigint | null>(null);
+          @@ -251,4 +272,5 @@
+               setNeedsFreshReview(false);
+               setImpactConfirmed(false);
+          +    setBtcPsbt(null);
+             }, []);
+           
+          @@ -356,5 +378,15 @@
+               if (picker === "from") {
+                 if (token.chainId === BITCOIN_CHAIN_ID) {
+          -        setFailure("Paying with Bitcoin is not supported in the browser yet — pay with an EVM chain and receive BTC.");
+          +        if (!bitcoinAddress) {
+          +          setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+          +          return;
+          +        }
+          +        if (to && to.chainId === BITCOIN_CHAIN_ID) setTo(nativeBaseToken);
+          +        setFrom(token);
+          +        invalidateQuote();
+          +        setAcknowledgeUnverified(false);
+          +        setPicker(null);
+          +        setQuery("");
+          +        setCustomAddress("");
+                   return;
+                 }
+          @@ -362,4 +394,14 @@
+                 setFrom(token);
+               } else {
+          +      if (token.chainId === BITCOIN_CHAIN_ID) {
+          +        if (from.chainId === BITCOIN_CHAIN_ID) {
+          +          setFailure("Choose an EVM chain and token to receive — selling BTC delivers an EVM token.");
+          +          return;
+          +        }
+          +        if (!bitcoinAddress) {
+          +          setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+          +          return;
+          +        }
+          +      }
+                 if (token.chainId === from.chainId && token.address.toLowerCase() === from.address.toLowerCase()) setFrom(to ?? token);
+                 setTo(token);
+          @@ -374,6 +416,19 @@
+             function selectChain(side: "from" | "to", targetChain: number) {
+               if (side === "from" && targetChain === BITCOIN_CHAIN_ID) {
+          -      setFailure("Paying with Bitcoin is not supported in the browser yet — pay with an EVM chain and receive BTC.");
+          -      return;
+          +      if (!bitcoinAddress) {
+          +        setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+          +        return;
+          +      }
+          +      if (to && to.chainId === BITCOIN_CHAIN_ID) setTo(nativeBaseToken);
+          +    }
+          +    if (side === "to" && targetChain === BITCOIN_CHAIN_ID) {
+          +      if (from.chainId === BITCOIN_CHAIN_ID) {
+          +        setFailure("Choose an EVM chain and token to receive — selling BTC delivers an EVM token.");
+          +        return;
+          +      }
+          +      if (!bitcoinAddress) {
+          +        setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+          +        return;
+          +      }
+               }
+               const token = tokenLists[targetChain]?.find((row) => row.address === NATIVE || row.address === BITCOIN_TOKEN_ADDRESS)
+          @@ -381,6 +436,9 @@
+               if (side === "from") {
+                 if (to && to.chainId === targetChain && to.address.toLowerCase() === token.address.toLowerCase()) {
+          -        const usdc = tokenLists[targetChain]?.find((row) => row.symbol === "USDC");
+          -        if (usdc) setTo(usdc);
+          +        if (targetChain === BITCOIN_CHAIN_ID) setTo(nativeBaseToken);
+          +        else {
+          +          const usdc = tokenLists[targetChain]?.find((row) => row.symbol === "USDC");
+          +          if (usdc) setTo(usdc);
+          +        }
+                 }
+                 setFrom(token);
+          @@ -441,6 +499,16 @@
+               }
+               if (from.chainId === BITCOIN_CHAIN_ID) {
+          -      setFailure("Paying with Bitcoin is not supported in the browser yet — pay with an EVM chain and receive BTC, or use your Bitcoin wallet.");
+          -      return;
+          +      if (!bitcoinAddress) {
+          +        setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+          +        return;
+          +      }
+          +      if (!bitcoinPublicKey || !bitcoinKeyMatchesAddress(bitcoinPublicKey, bitcoinAddress)) {
+          +        setFailure("Your Bitcoin wallet cannot sign right now (no matching public key on this account), so no sell quote can be signed. Nothing can be sent; your BTC stays at this address.");
+          +        return;
+          +      }
+          +      if (!to || to.chainId === BITCOIN_CHAIN_ID) {
+          +        setFailure("Choose an EVM chain and token to receive — selling BTC delivers an EVM token.");
+          +        return;
+          +      }
+             }
+             if (to && to.chainId === from.chainId && from.address.toLowerCase() === to.address.toLowerCase()) {
+          @@ -453,5 +521,9 @@
+               }
+               if (to.chainId === BITCOIN_CHAIN_ID && account && !bitcoinAddress) {
+          -      setFailure("Your Bitcoin wallet is not ready yet. Give it a moment or reload, then request the quote again.");
+          +      setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+          +      return;
+          +    }
+          +    if (from.chainId === BITCOIN_CHAIN_ID && !account) {
+          +      setFailure("Connect your account wallet first — the sell delivers to its EVM address.");
+                 return;
+               }
+          @@ -508,4 +580,5 @@
+                 setNeedsFreshReview(false);
+                 setImpactConfirmed(false);
+          +      setBtcPsbt(null);
+               }
+               try {
+          @@ -516,5 +589,5 @@
+                   toToken: to.address,
+                   fromAmount: rawAmount.toString(),
+          -        fromAddress: account ?? NATIVE,
+          +        fromAddress: from.chainId === BITCOIN_CHAIN_ID ? bitcoinAddress! : (account ?? NATIVE),
+                   slippage: String(slippageBps / 10_000),
+                   order: "RECOMMENDED",
+          @@ -522,42 +595,67 @@
+                 });
+                 if (to.chainId === BITCOIN_CHAIN_ID && bitcoinAddress) params.set("toAddress", bitcoinAddress);
+          +      else if (from.chainId === BITCOIN_CHAIN_ID && account) params.set("toAddress", account);
+                 const response = await fetchWithTimeout(API + "/quote?" + params.toString(), 15_000);
+                 const data = await response.json();
+                 if (!response.ok) throw new Error(data?.message || data?.error || "No executable route is available for this pair and amount.");
+                 const result = data as Quote;
+          -      if (!validAddress(result.transactionRequest?.to || "") || !/^0x[0-9a-fA-F]+$/.test(result.transactionRequest.data || "") ||
+          -          (result.transactionRequest.chainId !== undefined && result.transactionRequest.chainId !== from.chainId) ||
+          -          !result.estimate?.toAmount || !result.estimate?.toAmountMin ||
+          -          result.action?.fromToken?.chainId !== from.chainId || result.action?.toToken?.chainId !== to.chainId ||
+          -          result.action?.fromToken?.address?.toLowerCase() !== from.address.toLowerCase() ||
+          -          result.action?.toToken?.address?.toLowerCase() !== to.address.toLowerCase() ||
+          -          result.action?.fromAmount !== rawAmount.toString() ||
+          -          result.action?.fromToken?.decimals !== from.decimals ||
+          -          result.action?.toToken?.decimals !== to.decimals ||
+          +      const isBtcSource = from.chainId === BITCOIN_CHAIN_ID;
+          +      const sharedOk = Boolean(
+          +        result.estimate?.toAmount && result.estimate?.toAmountMin &&
+          +        result.action?.fromToken?.chainId === from.chainId && result.action?.toToken?.chainId === to.chainId &&
+          +        result.action?.fromToken?.address?.toLowerCase() === from.address.toLowerCase() &&
+          +        result.action?.toToken?.address?.toLowerCase() === to.address.toLowerCase() &&
+          +        result.action?.fromAmount === rawAmount.toString() &&
+          +        result.action?.fromToken?.decimals === from.decimals &&
+          +        result.action?.toToken?.decimals === to.decimals &&
+          +        BigInt(result.estimate.toAmount) > 0n && BigInt(result.estimate.toAmountMin) > 0n &&
+          +        BigInt(result.estimate.toAmountMin) <= BigInt(result.estimate.toAmount) &&
+          +        toAmountMinMatchesSlippage(BigInt(result.estimate.toAmount), BigInt(result.estimate.toAmountMin), slippageBps) &&
+          +        result.action?.fromToken?.verificationStatus !== "flagged" && result.action?.toToken?.verificationStatus !== "flagged",
+          +      );
+          +      let btcSummary: BitcoinPsbtSummary | null = null;
+          +      if (isBtcSource) {
+          +        const psbtHex = typeof result.transactionRequest?.data === "string" ? result.transactionRequest.data.replace(/^0x/i, "") : "";
+          +        const btcOk = sharedOk && Boolean(bitcoinAddress) && Boolean(bitcoinPublicKey) && Boolean(account) &&
+          +          result.action?.fromAddress?.toLowerCase() === bitcoinAddress?.toLowerCase() &&
+          +          result.action?.toAddress?.toLowerCase() === account?.toLowerCase() &&
+          +          /^70736274ff[0-9a-fA-F]+$/.test(psbtHex) && psbtHex.length % 2 === 0;
+          +        if (!btcOk) {
+          +          throw new Error("The routing provider returned an incomplete, chain-mismatched or non-signable Bitcoin quote. No transaction can be sent.");
+          +        }
+          +        btcSummary = validateLifiBitcoinPsbt(psbtHex, bitcoinAddress!, bitcoinPublicKey!);
+          +      } else {
+          +        const evmOk = sharedOk &&
+          +          validAddress(result.transactionRequest?.to || "") && /^0x[0-9a-fA-F]+$/.test(result.transactionRequest.data || "") &&
+          +          (result.transactionRequest.chainId === undefined || result.transactionRequest.chainId === from.chainId) &&
+                 (from.address === NATIVE
+          -            ? BigInt(result.transactionRequest.value || "0") !== rawAmount
+          -            : BigInt(result.transactionRequest.value || "0") !== 0n) ||
+          -          (from.address !== NATIVE &&
+          +            ? BigInt(result.transactionRequest.value || "0") === rawAmount
+          +            : BigInt(result.transactionRequest.value || "0") === 0n) &&
+          +          !(from.address !== NATIVE &&
+                   (!result.estimate?.approvalAddress || !validAddress(result.estimate.approvalAddress) ||
+          -             result.estimate.approvalAddress.toLowerCase() === NATIVE.toLowerCase())) ||
+          -          BigInt(result.estimate.toAmount) <= 0n || BigInt(result.estimate.toAmountMin) <= 0n ||
+          -          BigInt(result.estimate.toAmountMin) > BigInt(result.estimate.toAmount) ||
+          -          !toAmountMinMatchesSlippage(BigInt(result.estimate.toAmount), BigInt(result.estimate.toAmountMin), slippageBps) ||
+          -          !isAllowlistedLifiRouterOnChain(from.chainId, result.transactionRequest.to) ||
+          -          (result.estimate.approvalAddress !== undefined &&
+          -            !isAllowlistedLifiSpenderOnChain(from.chainId, result.estimate.approvalAddress)) ||
+          -          (from.address !== NATIVE && !isAllowlistedLifiSpenderOnChain(from.chainId, result.estimate.approvalAddress)) ||
+          -          result.action?.fromToken?.verificationStatus === "flagged" || result.action?.toToken?.verificationStatus === "flagged") {
+          -        throw new Error("The routing provider returned an incomplete or chain-mismatched quote for " + fromChainName + ". No transaction can be sent.");
+          +             result.estimate.approvalAddress.toLowerCase() === NATIVE.toLowerCase())) &&
+          +          isAllowlistedLifiRouterOnChain(from.chainId, result.transactionRequest.to) &&
+          +          !(result.estimate.approvalAddress !== undefined &&
+          +            !isAllowlistedLifiSpenderOnChain(from.chainId, result.estimate.approvalAddress)) &&
+          +          !(from.address !== NATIVE && !isAllowlistedLifiSpenderOnChain(from.chainId, result.estimate.approvalAddress));
+          +        if (!evmOk) {
+          +          throw new Error("The routing provider returned an incomplete or chain-mismatched quote for " + fromChainName + ". No transaction can be sent.");
+          +        }
+               }
+               if (current !== requestId.current || generation !== quoteGeneration.current) return;
+          -    const referenceUsd = (token: Token, raw: bigint) => {
+          +    const referenceUsd = (token: Token, raw: bigint, quoted?: Token) => {
+                 if (!isExplicitlyVerified(token.verificationStatus)) return null;
+          -      const price = (token.chainId === BASE ? priceFor(priceFeedRef.current, token.address)?.priceUsd : undefined) ?? Number(token.priceUSD);
+          -      if (!Number.isFinite(price) || price <= 0) return null;
+          +      const live = token.chainId === BASE ? priceFor(priceFeedRef.current, token.address)?.priceUsd : undefined;
+          +      const price = [live, Number(token.priceUSD), Number(quoted?.priceUSD)].find(
+          +        (value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0,
+          +      );
+          +      if (price === undefined) return null;
+                 const value = Number(formatUnits(raw, token.decimals)) * price;
+                 return Number.isFinite(value) ? value : null;
+               };
+          -    const impact = priceImpactGate(referenceUsd(from, rawAmount), referenceUsd(to, BigInt(result.estimate.toAmount)));
+          +    const impact = priceImpactGate(
+          +      referenceUsd(from, rawAmount, result.action?.fromToken),
+          +      referenceUsd(to, BigInt(result.estimate.toAmount), result.action?.toToken),
+          +    );
+               const previous = quoteRef.current;
+               const worse = Boolean(silent && previous && materiallyWorseQuote(
+          @@ -577,4 +675,5 @@
+                 quoteRef.current = result;
+                 setQuote(result);
+          +    setBtcPsbt(btcSummary);
+                 setQuoteSnapshot(snapshot);
+                 setQuoteImpact(impact);
+          @@ -592,10 +691,9 @@
+                 if (current === requestId.current) setLoadingQuote(false);
+               }
+          -  }, [account, acknowledgeUnverified, amount, bitcoinAddress, from, fromChainName, invalidateQuote, slippage, to, unverified]);
+          +  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, from, fromChainName, invalidateQuote, slippage, to, unverified]);
+           
+             const executeSwap = useCallback(async () => {
+               if (!TRADING_ENABLED) { setFailure("Trading is temporarily paused by the operator."); return; }
+          -    if (!quote || !provider || !account) { setFailure("Connect a wallet and request a fresh quote first."); return; }
+          -    if (from.chainId === BITCOIN_CHAIN_ID) { setFailure("Paying with Bitcoin is not supported in the browser yet."); return; }
+          +    if (!quote || !account || (from.chainId !== BITCOIN_CHAIN_ID && !provider)) { setFailure("Connect a wallet and request a fresh quote first."); return; }
+               if (inFlight.current) return;
+               if (unknownOutcome) { setFailure("A previous swap was submitted, outcome unknown — check the explorer and unlock below before signing again."); return; }
+          @@ -638,4 +736,67 @@
+               const nativeSymbol = evmChainById(swapChainId)?.nativeSymbol ?? "ETH";
+               try {
+          +      if (from.chainId === BITCOIN_CHAIN_ID) {
+          +        if (!bitcoinAddress || !bitcoinPublicKey) {
+          +          throw new Error("Your Bitcoin wallet is not ready to sign. Nothing was sent.");
+          +        }
+          +        if (!bitcoinKeyMatchesAddress(bitcoinPublicKey, bitcoinAddress)) {
+          +          throw new Error("Your Bitcoin wallet cannot sign this transaction: the account's public key does not match the wallet address. Nothing was sent.");
+          +        }
+          +        if (!to || to.chainId === BITCOIN_CHAIN_ID) {
+          +          throw new Error("Choose an EVM chain and token to receive. Nothing was sent.");
+          +        }
+          +        if (!quote.action || quote.action.fromToken.chainId !== BITCOIN_CHAIN_ID ||
+          +            quote.action.fromAddress?.toLowerCase() !== bitcoinAddress.toLowerCase() ||
+          +            quote.action.toAddress?.toLowerCase() !== account.toLowerCase() ||
+          +            quote.action.toToken.chainId !== to.chainId ||
+          +            quote.action.toToken.address.toLowerCase() !== to.address.toLowerCase() ||
+          +            quote.action.fromAmount !== currentRaw?.toString()) {
+          +          throw new Error("This quote is not bound to your Bitcoin wallet, amount and destination token. Request a fresh quote; nothing was sent.");
+          +        }
+          +        const psbtHex = typeof quote.transactionRequest?.data === "string" ? quote.transactionRequest.data.replace(/^0x/i, "") : "";
+          +        if (!/^70736274ff[0-9a-fA-F]+$/.test(psbtHex) || psbtHex.length % 2 !== 0) {
+          +          throw new Error("The quote does not contain a signable Bitcoin transaction (PSBT). Nothing was sent; request a fresh quote.");
+          +        }
+          +        const summary = validateLifiBitcoinPsbt(psbtHex, bitcoinAddress, bitcoinPublicKey);
+          +        if (!btcPsbt || btcPsbt.feeSats !== summary.feeSats || btcPsbt.inputCount !== summary.inputCount) {
+          +          throw new Error("The Bitcoin transaction changed since you reviewed the quote. Request a fresh quote and review it before signing.");
+          +        }
+          +        if (Date.now() - quoteAt > 30_000) throw new Error("The quote expired before signing. Request a fresh quote; no Bitcoin was sent.");
+          +        setNotice(
+          +          "Confirm the Bitcoin transaction in your wallet (Privy signs each input hash). " +
+          +          "Network fee: " + formatBtc(summary.feeSats) + " BTC (" + summary.feeSats.toString() + " sats), " +
+          +          "minimum received: " + formatUnits(BigInt(quote.estimate.toAmountMin), to.decimals) + " " + to.symbol + " on " + chainNameForId(to.chainId) + "."
+          +        );
+          +        setTxHash("");
+          +        const signed = await signPsbtP2wpkh({
+          +          psbtHex,
+          +          address: bitcoinAddress,
+          +          publicKey: bitcoinPublicKey,
+          +          signHash: signBitcoinHash,
+          +        });
+          +        let txid: string;
+          +        try {
+          +          txid = await broadcastBitcoinTransaction(signed.txHex);
+          +        } catch (broadcastError) {
+          +          const message = broadcastError instanceof Error ? broadcastError.message : String(broadcastError);
+          +          if (/rejected/i.test(message)) throw broadcastError;
+          +          setUnknownOutcome({ hash: signed.txid });
+          +          setTxHash(signed.txid);
+          +          throw new Error(
+          +            "Bitcoin transaction signed but the broadcast reply was lost: outcome unknown. Check " +
+          +            signed.txid + " on mempool.space before retrying; signing stays locked until you confirm you checked."
+          +          );
+          +        }
+          +        setNotice(
+          +          "Bitcoin transaction broadcast. It settles into " + to.symbol + " on " + chainNameForId(to.chainId) +
+          +          " at the quoted minimum. Tx: " + txid
+          +        );
+          +        setTxHash(txid);
+          +        setPendingApproval(null);
+          +        setBalanceRefresh((value) => value + 1);
+          +        invalidateQuote();
+          +        setAmount("");
+          +        return;
+          +      }
+               if (chainId !== swapChainId) await switchChain(swapChainId);
+               const activeBrowser = new BrowserProvider(provider as unknown as Eip1193Provider);
+          @@ -788,5 +949,5 @@
+                 setBusy(false);
+               }
+          -  }, [account, acknowledgeUnverified, amount, chainId, from, impactConfirmed, invalidateQuote, needsFreshReview, provider, quote, quoteAt, quoteImpact, quoteSnapshot, slippage, switchChain, to, unknownOutcome, unverified]);
+          +  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, btcPsbt, chainId, from, impactConfirmed, invalidateQuote, needsFreshReview, provider, quote, quoteAt, quoteImpact, quoteSnapshot, signBitcoinHash, slippage, switchChain, to, unknownOutcome, unverified]);
+           
+             const revokeApproval = useCallback(async (target: PendingApproval) => {
+          @@ -867,5 +1028,5 @@
+               });
+             const shortChainName = (id: number) => id === BITCOIN_CHAIN_ID ? "Bitcoin" : evmChainById(id)?.short ?? chainNameForId(id);
+          -  const fromNativeSymbol = evmChainById(from.chainId)?.nativeSymbol ?? "ETH";
+          +  const fromNativeSymbol = from.chainId === BITCOIN_CHAIN_ID ? "BTC" : evmChainById(from.chainId)?.nativeSymbol ?? "ETH";
+           
+             return (
+          @@ -881,5 +1042,5 @@
+                     </button>
+                   </div>
+          -        <p className="mt-2 text-[12px] leading-6 text-mute">Trade tokens on Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche — same chain or across chains — and buy Bitcoin with an EVM token. One EVM wallet address works on every chain. PLUCO adds no swap fee; routing fees are shown in the quote before you sign.</p>
+          +        <p className="mt-2 text-[12px] leading-6 text-mute">Trade tokens on Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche — same chain or across chains — buy Bitcoin with an EVM token, or sell Bitcoin from your account&apos;s Bitcoin wallet for an EVM token. One EVM wallet address works on every chain. PLUCO adds no swap fee; routing fees are shown in the quote before you sign.</p>
+           
+                   <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          @@ -993,9 +1154,9 @@
+                     {showConnect ? <WalletButtons /> : null}
+                   </div>
+          -        ) : chainId !== from.chainId ? (
+          +        ) : from.chainId !== BITCOIN_CHAIN_ID && chainId !== from.chainId ? (
+                     <button type="button" onClick={() => void switchChain(from.chainId).catch((error) => setFailure(errorMessage(error)))} className="btn mt-5 w-full"><ArrowRightLeft size={16} aria-hidden="true" />Switch to {fromChainName}</button>
+                   ) : quote && quoteFresh ? (
+                     TRADING_ENABLED
+          -            ? <button type="button" disabled={busy || Boolean(unknownOutcome) || needsFreshReview || Boolean(quoteImpact && (quoteImpact.level === "confirm" || quoteImpact.level === "no-reference") && !impactConfirmed)} onClick={() => void executeSwap()} className="btn mt-5 w-full disabled:opacity-50">{busy ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : <Check size={16} aria-hidden="true" />} {busy ? "Processing…" : "Confirm swap in wallet"}</button>
+          +            ? <button type="button" disabled={busy || Boolean(unknownOutcome) || needsFreshReview || Boolean(quoteImpact && (quoteImpact.level === "confirm" || quoteImpact.level === "no-reference") && !impactConfirmed)} onClick={() => void executeSwap()} className="btn mt-5 w-full disabled:opacity-50">{busy ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : <Check size={16} aria-hidden="true" />} {busy ? "Processing…" : from.chainId === BITCOIN_CHAIN_ID ? "Sign & send Bitcoin payment" : "Confirm swap in wallet"}</button>
+                       : <button type="button" disabled className="btn mt-5 w-full cursor-not-allowed opacity-50">Trading not enabled</button>
+                   ) : (
+          @@ -1003,5 +1164,5 @@
+                   )}
+                   {quote && <button type="button" onClick={() => void getQuote()} disabled={loadingQuote || busy} className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-1.5 text-center text-[11px] text-mute underline underline-offset-4 hover:text-paper"><RefreshCw size={14} aria-hidden="true" className={loadingQuote ? "animate-spin" : ""} />Refresh quote</button>}
+          -        <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[10px] leading-5 text-faint"><Clock size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{fromChainName} gas is paid in {fromNativeSymbol}. Quotes expire after 30 seconds. Review the exact transaction in your wallet before signing.</span></p>
+          +        <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[10px] leading-5 text-faint"><Clock size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{from.chainId === BITCOIN_CHAIN_ID ? "Bitcoin network fees are paid in BTC from your Bitcoin wallet. Quotes expire after 30 seconds. Review the exact transaction before signing." : fromChainName + " gas is paid in " + fromNativeSymbol + ". Quotes expire after 30 seconds. Review the exact transaction in your wallet before signing."}</span></p>
+               </section>
+           
+          @@ -1014,7 +1175,10 @@
+                     <div className="flex justify-between gap-4"><span className="text-mute">Expected output (exact)</span><span className="num break-all text-right text-paper">{formatUnits(BigInt(quote.estimate.toAmount), to?.decimals || 18)} {to?.symbol}</span></div>
+                     <div className="flex justify-between gap-4"><span className="text-mute">Minimum received (exact, {slippage}% slippage)</span><span className="num break-all text-right text-paper">{formatUnits(BigInt(quote.estimate.toAmountMin), to?.decimals || 18)} {to?.symbol}</span></div>
+          -          {from.address !== NATIVE && quote.estimate.approvalAddress ? <div className="flex justify-between gap-4"><span className="text-mute">Approval spender</span><span className="num break-all text-right text-paper">{quote.estimate.approvalAddress} (verified LI.FI)</span></div> : null}
+          -          <div className="flex justify-between gap-4"><span className="text-mute">Router destination</span><span className="num break-all text-right text-paper">{quote.transactionRequest.to} (verified LI.FI diamond)</span></div>
+          -          {from.address !== NATIVE && quote.estimate.approvalAddress && existingAllowance !== null && existingAllowance > BigInt(quote.action.fromAmount) ? (
+          +          {from.chainId !== BITCOIN_CHAIN_ID && from.address !== NATIVE && quote.estimate.approvalAddress ? <div className="flex justify-between gap-4"><span className="text-mute">Approval spender</span><span className="num break-all text-right text-paper">{quote.estimate.approvalAddress} (verified LI.FI)</span></div> : null}
+          +          {from.chainId === BITCOIN_CHAIN_ID
+          +            ? <div className="flex justify-between gap-4"><span className="text-mute">Bitcoin transaction</span><span className="text-right">PSBT · {btcPsbt ? btcPsbt.inputCount + " input" + (btcPsbt.inputCount === 1 ? "" : "s") : "signed in your Bitcoin wallet"}</span></div>
+          +            : <div className="flex justify-between gap-4"><span className="text-mute">Router destination</span><span className="num break-all text-right text-paper">{quote.transactionRequest.to} (verified LI.FI diamond)</span></div>}
+          +          {btcPsbt ? <div className="flex justify-between gap-4"><span className="text-mute">Bitcoin network fee</span><span className="num text-right text-paper">{formatBtc(btcPsbt.feeSats)} BTC ({btcPsbt.feeSats.toString()} sats)</span></div> : null}
+          +          {from.chainId !== BITCOIN_CHAIN_ID && from.address !== NATIVE && quote.estimate.approvalAddress && existingAllowance !== null && existingAllowance > BigInt(quote.action.fromAmount) ? (
+                       <div className="rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[11px] leading-5 text-amber-100">
+                         Existing allowance warning: spender {quote.estimate.approvalAddress} can already pull up to {formatUnits(existingAllowance, from.decimals)} {from.symbol} — more than this swap needs. That excess persists until revoked.
+          @@ -1037,5 +1201,5 @@
+                   </section>
+           
+          -        {!hideAssets && <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
+          +        {!hideAssets && from.chainId !== BITCOIN_CHAIN_ID && <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
+                     <div className="flex items-center justify-between"><h3 className="flex items-center gap-2 text-[15px] font-semibold"><Coins size={16} aria-hidden="true" className="text-mute" />{fromChainName} assets</h3><span className="text-[10px] text-mute">{curatedUi.length} curated</span></div>
+                     <p className="mt-2 text-[11px] leading-5 text-mute">Curated assets on {fromChainName} from the verified routing token list. The list is not a complete registry of {fromChainName} tokens; use contract lookup for other assets.</p>
+          PATCH
+          git apply --whitespace=nowarn /tmp/bitcoin.patch
+          git rm .github/workflows/land-bitcoin-ui.yml
+          git config user.name "pally"
+          git config user.email "pally@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          git commit -m "Bitcoin wallet: send BTC and sell BTC for EVM tokens"
+          git push origin HEAD:main
