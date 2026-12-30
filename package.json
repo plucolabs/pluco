@@ -11,7 +11,8 @@
     "deploy:workers": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit --incremental false",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "postinstall": "node scripts/install-vendor-packages.mjs"
   },
   "dependencies": {
     "@coinbase/wallet-sdk": "^4.4.0",

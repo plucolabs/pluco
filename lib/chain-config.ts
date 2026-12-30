@@ -1,21 +1,6 @@
-export type ChainConfig = {
-  chainId: number;
-  walletConnectProjectId: string;
-  /** Public Privy App ID for the email embedded wallet. Empty until configured. */
-  privyAppId: string;
-  originals: string;
-  originalsDeploymentTx?: string;
-  registry: string;
-  marketplace: string;
-  /** Previous immutable marketplace retained for existing listing settlement after cutover. */
-  legacyMarketplace?: string;
-  legacyMarketplaceDeploymentTx?: string;
-  marketplaceDeploymentTx?: string;
-  /** Enabled only after the unified marketplace is deployed and verified on Base. */
-  marketplaceOffersEnabled?: boolean;
-  creatorAttestation?: string;
-  creatorAttestationDeploymentBlock?: number;
-};
+import type { ChainConfig } from "@plucolabs/pluco-types";
+
+export type { ChainConfig };
 
 export const BASE_MAINNET = 8453;
 
@@ -82,6 +67,7 @@ export function loadChainConfig(): Promise<ChainConfig> {
         creatorAttestation: isNonZeroAddress(file.creatorAttestation)
           ? file.creatorAttestation!
           : FALLBACK.creatorAttestation && isNonZeroAddress(FALLBACK.creatorAttestation) ? FALLBACK.creatorAttestation : undefined,
+        storefront: isNonZeroAddress(file.storefront) ? file.storefront! : undefined,
       };
     } catch {
       return FALLBACK;
