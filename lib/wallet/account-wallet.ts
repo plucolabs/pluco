@@ -105,25 +105,44 @@ export function hasEmbeddedWalletOnUser(
   });
 }
 
+export type BitcoinWalletInfo = {
+  address: string;
+  /** Compressed secp256k1 public key (hex) when Privy reports one. */
+  publicKey: string | null;
+};
+
 /**
  * The account's ONE Bitcoin wallet (Privy extended-chain SegWit wallet)
- * from the user's linked accounts. Bitcoin wallets are a different chain
- * type from the EVM embedded wallet and never replace it.
+ * from the user's linked accounts, with its public key so the
+ * bitcoin-segwit (P2WPKH) signing flow can verify the address it signs
+ * for. Bitcoin wallets are a different chain type from the EVM embedded
+ * wallet and never replace it.
  */
-export function bitcoinWalletAddressFromUser(
+export function bitcoinWalletFromUser(
   linkedAccounts: readonly unknown[] | null | undefined,
-): string | null {
+): BitcoinWalletInfo | null {
   if (!Array.isArray(linkedAccounts)) return null;
   for (const account of linkedAccounts) {
     const record = asRecord(account);
     if (!record || record.type !== "wallet") continue;
     const chainType = String(record.chainType ?? record.chain_type ?? "").toLowerCase();
     if (chainType !== "bitcoin-segwit" && chainType !== "bitcoin-taproot") continue;
-    if (typeof record.address === "string" && BITCOIN_ADDRESS_PATTERN.test(record.address)) {
-      return record.address;
-    }
+    if (typeof record.address !== "string" || !BITCOIN_ADDRESS_PATTERN.test(record.address)) continue;
+    const rawKey = record.publicKey ?? record.public_key;
+    const key = typeof rawKey === "string" ? rawKey.trim().replace(/^0x/i, "") : "";
+    return {
+      address: record.address,
+      publicKey: /^(02|03)[0-9a-fA-F]{64}$/.test(key) ? key : null,
+    };
   }
   return null;
+}
+
+/** The account's ONE Bitcoin wallet address, or null when it has none. */
+export function bitcoinWalletAddressFromUser(
+  linkedAccounts: readonly unknown[] | null | undefined,
+): string | null {
+  return bitcoinWalletFromUser(linkedAccounts)?.address ?? null;
 }
 
 export function hasBitcoinWalletOnUser(linkedAccounts: readonly unknown[] | null | undefined): boolean {

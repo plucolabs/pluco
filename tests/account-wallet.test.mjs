@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  bitcoinWalletFromUser,
+  bitcoinWalletAddressFromUser,
   hasEmbeddedWalletOnUser,
   isEmbeddedWalletAlreadyExistsError,
   isEmbeddedWalletClient,
@@ -95,4 +97,23 @@ test("login automatically re-attaches the existing embedded wallet", () => {
   assert.equal(shouldAttachEmbeddedSession({ ...base, loginRequested: true, suppressed: true }), false);
   assert.equal(shouldAttachEmbeddedSession({ ...base, embeddedAddress: "junk" }), false);
   assert.equal(shouldAttachEmbeddedSession({ ...base, embeddedAddress: null }), false);
+});
+
+test("the Bitcoin wallet is read with its public key for signing", () => {
+  const pubkey = "02" + "a".repeat(64);
+  const camel = [{ type: "wallet", address: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", chainType: "bitcoin-segwit", walletClientType: "privy", publicKey: pubkey }];
+  assert.deepEqual(bitcoinWalletFromUser(camel), { address: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", publicKey: pubkey });
+  const snake = [{ type: "wallet", address: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", chain_type: "bitcoin-segwit", public_key: pubkey.toUpperCase() }];
+  assert.equal(bitcoinWalletFromUser(snake)?.publicKey, pubkey.toUpperCase());
+  assert.equal(bitcoinWalletAddressFromUser(snake), "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh");
+  assert.deepEqual(
+    bitcoinWalletFromUser([{ type: "wallet", address: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", chainType: "bitcoin-segwit" }]),
+    { address: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", publicKey: null },
+  );
+  assert.equal(
+    bitcoinWalletFromUser([{ type: "wallet", address: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", chainType: "bitcoin-segwit", publicKey: "04" + "b".repeat(128) }])?.publicKey,
+    null,
+  );
+  assert.equal(bitcoinWalletFromUser([{ type: "wallet", address: "0x" + "a".repeat(40), chainType: "ethereum", walletClientType: "privy" }]), null);
+  assert.equal(bitcoinWalletFromUser(null), null);
 });
