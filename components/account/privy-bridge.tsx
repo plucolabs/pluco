@@ -5,6 +5,12 @@
  * sends a one-time code, Privy auto-creates a self-custodial embedded EVM
  * wallet for users without one, and the same wallet syncs across devices.
  *
+ * The account wallet is created automatically as part of sign-up/sign-in
+ * and re-attached automatically on every later login (same address, never a
+ * new one). If automatic creation has not happened yet for a signed-in
+ * account with no wallet, it is created silently once; an account that
+ * already has a wallet never gets a second one.
+ *
  * This module is dynamically imported only when a public Privy App ID is
  * configured (NEXT_PUBLIC_PRIVY_APP_ID or privyAppId in public/config.json),
  * keeping the SDK out of the initial bundle. No Privy app secret ever belongs
@@ -14,6 +20,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   PrivyProvider,
+  useExportWallet,
   useLinkAccount,
   useLogin,
   usePrivy,
@@ -22,6 +29,12 @@ import {
 } from "@privy-io/react-auth";
 import { BASE_CHAIN_ID, readChainId, type InjectedProvider } from "@/lib/injected-wallet";
 import { adaptProvider } from "@/lib/wallet-apps";
+import {
+  hasEmbeddedWalletOnUser,
+  isEmbeddedWalletAlreadyExistsError,
+  primaryEmbeddedWallet,
+  shouldCreateEmbeddedWallet,
+} from "@/lib/wallet/account-wallet";
 
 export type PrivyLoginMethod = "email" | "google" | "passkey";
 
@@ -33,6 +46,12 @@ export type PrivyControls = {
   /** Post-login passkey enrolment (Privy linkPasskey); existing sign-ins only. */
   linkPasskey?: () => void;
   hasPasskey?: boolean;
+  /**
+   * Open Privy's secure export window (recovery phrase / private key) for
+   * the account's embedded wallet. The phrase/key stays inside Privy's
+   * isolated window and is never exposed to PLUCO.
+   */
+  exportWallet: (address?: string) => Promise<void>;
 };
 
 export type PrivySession = {
@@ -78,6 +97,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProps, "appId" | "children">) {
   const { ready, authenticated, logout, createWallet, user } = usePrivy();
   const { linkPasskey } = useLinkAccount();
+  const { exportWallet } = useExportWallet();
   const hasPasskey = Boolean(user?.linkedAccounts?.some((row) => row.type === "passkey"));
   const [passkeyDismissed, setPasskeyDismissed] = useState(false);
   useEffect(() => {
@@ -86,7 +106,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
       queueMicrotask(() => setPasskeyDismissed(dismissed));
     } catch { /* prompt simply shows */ }
   }, [user?.id]);
-  const { wallets } = useWallets();
+  const { wallets, ready: walletsReady } = useWallets();
   const { login } = useLogin({
     onError: (error) => {
       const code = typeof error === "string" ? error : "";
@@ -100,19 +120,26 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
   const loadAttempt = useRef<{ key: string; at: number; nonce: number } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
-  const embedded = wallets.find(
-    (wallet) => wallet.walletClientType === "privy" || wallet.walletClientType === "privy-v2",
-  );
+  // One wallet per account: the primary embedded wallet is the account's
+  // wallet on every login, never a fresh address.
+  const embedded = primaryEmbeddedWallet(wallets);
+  // The account already owns an embedded wallet (even if `wallets` has not
+  // listed it yet): never create another one in that case.
+  const hasLinkedEmbedded = hasEmbeddedWalletOnUser(user?.linkedAccounts);
 
   // Authenticated but no embedded wallet: createOnLogin may have failed
   // (or the account predates it). After a grace period for the automatic
-  // creation, try createWallet once; a later Continue tap retries it.
+  // creation, try createWallet once — silently, with no setup screen. A
+  // later Continue tap retries it.
   const attemptCreateWallet = useCallback(async () => {
     try {
       await withTimeout(createWallet(), 60000);
       // useWallets updates with the new wallet and the session effect
       // below reports it; nothing else to do here.
-    } catch {
+    } catch (error) {
+      // Automatic creation and this call raced: the wallet already exists,
+      // so this is success. The wallets list reports the existing wallet.
+      if (isEmbeddedWalletAlreadyExistsError(error)) return;
       // autoCreateAttempted stays set: no automatic retry loop. A manual
       // Continue tap calls attemptCreateWallet again directly.
       onLoginError(
@@ -127,14 +154,34 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
       if (!authenticated || embedded) autoCreateAttempted.current = false;
       return;
     }
-    if (autoCreateAttempted.current) return;
+    if (!shouldCreateEmbeddedWallet({
+      ready,
+      authenticated,
+      walletsReady,
+      hasEmbeddedInWallets: Boolean(embedded),
+      hasEmbeddedOnUser: hasLinkedEmbedded,
+      alreadyAttempted: autoCreateAttempted.current,
+    })) return;
     const timer = window.setTimeout(() => {
       if (autoCreateAttempted.current) return;
       autoCreateAttempted.current = true;
       void attemptCreateWallet();
     }, 6000);
     return () => window.clearTimeout(timer);
-  }, [ready, authenticated, embedded, attemptCreateWallet]);
+  }, [ready, authenticated, walletsReady, embedded, hasLinkedEmbedded, attemptCreateWallet]);
+
+  // The account owns a wallet but this device has not loaded it: surface it
+  // so the user can retry instead of waiting silently.
+  useEffect(() => {
+    if (!ready || !authenticated || embedded || !hasLinkedEmbedded || !walletsReady) return;
+    const timer = window.setTimeout(() => {
+      onLoginError(
+        "You are signed in, and your wallet is on this account, but it could not be loaded on this device yet. Tap Continue to try again.",
+        "wallet",
+      );
+    }, 12000);
+    return () => window.clearTimeout(timer);
+  }, [ready, authenticated, embedded, hasLinkedEmbedded, walletsReady, onLoginError]);
 
   useEffect(() => {
     onControls({
@@ -143,8 +190,13 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
       login: (method = "email") => {
         if (authenticated && !embedded) {
           // Already signed in: a fresh login modal cannot help; retry
-          // creating the embedded wallet instead.
-          void attemptCreateWallet();
+          // creating (or loading) the embedded wallet instead.
+          if (hasLinkedEmbedded) {
+            loadAttempt.current = null;
+            setRetryNonce((nonce) => nonce + 1);
+          } else {
+            void attemptCreateWallet();
+          }
           return;
         }
         if (authenticated && embedded) {
@@ -159,8 +211,14 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
       logout,
       linkPasskey: () => linkPasskey(),
       hasPasskey,
+      exportWallet: async (address?: string) => {
+        if (!authenticated || !embedded) {
+          throw new Error("Your email wallet is not ready to export yet.");
+        }
+        await exportWallet({ address: address || embedded.address });
+      },
     });
-  }, [ready, authenticated, embedded, login, logout, onControls, attemptCreateWallet, linkPasskey, hasPasskey]);
+  }, [ready, authenticated, embedded, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, linkPasskey, hasPasskey, exportWallet]);
 
   useEffect(() => () => onControls(null), [onControls]);
 
@@ -243,6 +301,8 @@ export default function PrivyBridge({ appId, onControls, onSession, onLoginError
       loginMessage: "Your wallet is created automatically and syncs across devices.",
     },
     embeddedWallets: {
+      // Creates the wallet on first sign-in for accounts that have none;
+      // an account that already has one keeps the same wallet on every login.
       ethereum: { createOnLogin: "users-without-wallets" },
       solana: { createOnLogin: "off" },
     },
