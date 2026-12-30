@@ -84,6 +84,16 @@ function walletSessionError(error: unknown): Error {
       "Wallet sign-in for uploads is not switched on for the PLUCO account server yet, so this upload could not be linked to your account. Nothing was uploaded."
     );
   }
+  if (/uri which is not allowed|signed for another app/.test(lower)) {
+    return new Error(
+      "Wallet sign-in was rejected because this site address is not on the PLUCO account server's allowlist yet. Nothing was uploaded — this needs an operator fix, not another signature."
+    );
+  }
+  if (/load failed|failed to fetch|network|fetch is aborted|aborted/.test(lower)) {
+    return new Error(
+      "Wallet sign-in could not reach the PLUCO account server. Check your connection and try the upload again — nothing was uploaded."
+    );
+  }
   if (/captcha/.test(code) || /captcha/.test(lower)) {
     return new Error("Wallet sign-in needs a verification check that could not run here. Open PLUCO in a normal browser tab and try again — nothing was uploaded.");
   }

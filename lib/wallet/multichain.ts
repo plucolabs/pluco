@@ -144,20 +144,54 @@ export function parseMempoolAddressStats(json: unknown): BitcoinAddressStats {
   };
 }
 
-/** Read a Bitcoin address balance from the public mempool.space API. */
+/**
+ * Bitcoin balance sources, in order. mempool.space is primary; Blockstream's
+ * Esplora API returns the identical address-stats shape and is the fallback
+ * when the primary is unreachable or aborts (observed on iOS Safari, where a
+ * single fetch under the wallet page's many simultaneous RPC reads surfaced
+ * as a raw "Fetch is aborted" and never resolved). Each attempt gets its own
+ * manual timeout — AbortSignal.timeout is not relied on — and the caller
+ * only ever sees a plain-language error, never a raw abort.
+ */
+export const BITCOIN_BALANCE_SOURCES = [BITCOIN_EXPLORER, "https://blockstream.info"] as const;
+
+async function fetchBitcoinStats(base: string, address: string, signal?: AbortSignal): Promise<BitcoinAddressStats> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  const onCallerAbort = () => controller.abort();
+  signal?.addEventListener("abort", onCallerAbort, { once: true });
+  try {
+    const response = await fetch(base + "/api/address/" + encodeURIComponent(address), {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error("Bitcoin balance service responded " + response.status + ".");
+    }
+    return parseMempoolAddressStats(await response.json());
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
+/** Read a Bitcoin address balance, retrying across public Esplora sources. */
 export async function readBitcoinBalance(address: string, signal?: AbortSignal): Promise<BitcoinAddressStats> {
   if (!/^(bc1[a-zA-HJ-NP-Z0-9]{11,71}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(address)) {
     throw new Error("That is not a valid Bitcoin address.");
   }
-  const response = await fetch(BITCOIN_EXPLORER + "/api/address/" + encodeURIComponent(address), {
-    headers: { accept: "application/json" },
-    cache: "no-store",
-    signal: signal ?? AbortSignal.timeout(12_000),
-  });
-  if (!response.ok) {
-    throw new Error("Bitcoin balance service responded " + response.status + ".");
+  let lastError: unknown = null;
+  for (const base of [...BITCOIN_BALANCE_SOURCES, BITCOIN_EXPLORER]) {
+    if (signal?.aborted) break;
+    try {
+      return await fetchBitcoinStats(base, address, signal);
+    } catch (cause) {
+      lastError = cause;
+    }
   }
-  return parseMempoolAddressStats(await response.json());
+  void lastError;
+  throw new Error("Could not read the Bitcoin balance right now. Tap Refresh to try again.");
 }
 
 /** Format satoshis as an exact BTC decimal string (no float rounding). */

@@ -140,3 +140,16 @@ test("storage writes are limited to wallet accounts (no separate creator login p
   }
   assert.match(migration, /storage\.foldername\(name\)\)\[1\] = \(select auth\.uid\(\)::text\)/);
 });
+
+test("supabase fallback URL is the real project host (typo made uploads Load failed)", () => {
+  const source = readFileSync(new URL("../lib/supabase.ts", import.meta.url), "utf8");
+  assert.match(source, /https:\/\/yoobqiijmwgfwxfxftsl\.supabase\.co/);
+  assert.doesNotMatch(source, /yoobqiijmwgfgwxfxftsl/);
+});
+
+test("bitcoin balance retries across Esplora sources and never surfaces a raw abort", () => {
+  const source = readFileSync(new URL("../lib/wallet/multichain.ts", import.meta.url), "utf8");
+  assert.match(source, /BITCOIN_BALANCE_SOURCES = \[BITCOIN_EXPLORER, "https:\/\/blockstream\.info"\]/);
+  assert.match(source, /Could not read the Bitcoin balance right now\. Tap Refresh to try again\./);
+  assert.doesNotMatch(source, /signal: signal \?\? AbortSignal\.timeout/);
+});
