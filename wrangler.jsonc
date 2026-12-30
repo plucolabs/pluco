@@ -17,5 +17,10 @@
   },
   "observability": {
     "enabled": true
+  },
+  "previews": {
+    "vars": {
+      "NEXT_PUBLIC_BASE_PATH": ""
+    }
   }
 }
