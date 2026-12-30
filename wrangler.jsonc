@@ -17,5 +17,13 @@
   },
   "observability": {
     "enabled": true
+  },
+  "previews": {
+    "vars": {
+      "NEXT_PUBLIC_BASE_PATH": ""
+    }
+  },
+  "build": {
+    "command": "node scripts/ensure-open-next.mjs"
   }
 }
