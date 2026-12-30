@@ -706,17 +706,17 @@ export function sighashBip143(
   }
   const zero32 = new Uint8Array(32);
 
-  let hashPrevouts = zero32;
+  let hashPrevouts: Uint8Array = zero32;
   if (!anyoneCanPay) {
     const outs: Uint8Array[] = [];
     for (const input of tx.inputs) outs.push(txidToBytes(input.txid), u32LE(input.vout));
     hashPrevouts = hash256(concatBytes(...outs));
   }
-  let hashSequence = zero32;
+  let hashSequence: Uint8Array = zero32;
   if (!anyoneCanPay && baseType !== 0x03 && baseType !== 0x02) {
     hashSequence = hash256(concatBytes(...tx.inputs.map((input) => u32LE(input.sequence))));
   }
-  let hashOutputs = zero32;
+  let hashOutputs: Uint8Array = zero32;
   if (baseType !== 0x03 && baseType !== 0x02) {
     hashOutputs = hash256(concatBytes(...tx.outputs.map((output) => concatBytes(u64LE(output.value), encodeVarInt(output.script.length), output.script))));
   } else if (baseType === 0x03 && inputIndex < tx.outputs.length) {
