@@ -23,13 +23,13 @@ const heading = localFont({
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_ORIGIN),
   title: {
-    default: "PLUCO | Discover, collect and sell art on Base",
+    default: "PLUCO | Discover, collect and sell digital art",
     template: "%s | PLUCO",
   },
   description:
-    "Discover digital art, explore collections, and collect or sell artwork on Base.",
+    "Discover digital art, explore collections, and collect or sell artwork, with a wallet for every EVM chain and Bitcoin.",
   applicationName: "PLUCO",
-  keywords: ["NFT marketplace", "Base", "digital art", "collectibles", "mint", "PLUCO"],
+  keywords: ["NFT marketplace", "digital art", "collectibles", "mint", "PLUCO"],
   authors: [{ name: "Vectolith" }],
   creator: "Vectolith",
   category: "marketplace",
@@ -37,16 +37,16 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "PLUCO",
-    title: "PLUCO | Discover, collect and sell art on Base",
+    title: "PLUCO | Discover, collect and sell digital art",
     description:
-      "Discover digital art, explore collections, and collect or sell artwork on Base.",
+      "Discover digital art, explore collections, and collect or sell artwork, with a wallet for every EVM chain and Bitcoin.",
     images: [OG_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
-    title: "PLUCO | Discover, collect and sell art on Base",
+    title: "PLUCO | Discover, collect and sell digital art",
     description:
-      "Discover digital art, explore collections, and collect or sell artwork on Base.",
+      "Discover digital art, explore collections, and collect or sell artwork, with a wallet for every EVM chain and Bitcoin.",
     images: [OG_IMAGE.url],
   },
       icons: {
@@ -64,6 +64,7 @@ export const viewport: Viewport = {
   // PLUCO is dark-only (black/white); no light theme colour.
   themeColor: "#050505",
   colorScheme: "dark",
+  viewportFit: "cover",
 };
 
 export default function RootLayout({

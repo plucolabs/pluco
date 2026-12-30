@@ -6,7 +6,7 @@ import { pageMetadata } from "@/lib/seo";
 // own title (not the homepage's) and keep it out of search indexes.
 export const metadata: Metadata = pageMetadata({
   title: "Wallet and portfolio",
-  description: "Your PLUCO wallet, balances and portfolio on Base.",
+  description: "Your PLUCO wallet, balances and portfolio across EVM chains and Bitcoin.",
   path: "/app/wallet/",
   noindex: true,
 });

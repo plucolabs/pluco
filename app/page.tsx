@@ -17,18 +17,18 @@ import {
 } from "@/components/marketing/market-home";
 
 export const metadata: Metadata = pageMetadata({
-  title: "PLUCO | Discover, collect and sell art on Base",
+  title: "PLUCO | Discover, collect and sell digital art",
   description:
-    "PLUCO is the marketplace where independent creators launch a collection of up to 100,000 pieces on Base and earn royalties on PLUCO resales.",
+    "PLUCO is the marketplace where independent creators launch a collection of up to 200 pieces and earn royalties on PLUCO resales.",
   path: "/",
   absoluteTitle: true,
 });
 
 const marqueeItems = [
   "Launch a collection",
-  "Supply up to 100,000 pieces",
+  "Supply up to 200 pieces",
   "Royalties on PLUCO marketplace resales",
-  "Built on Base mainnet",
+  "A wallet for every chain",
   "No listing fees",
   "A wallet included",
   "Your contract, your name",
@@ -44,7 +44,7 @@ export default function HomePage() {
       <HomeShowcase
         eyebrow="Fresh on the market"
         title="Art you can collect right now."
-        body="Pieces currently listed on PLUCO, read live from Base."
+        body="Pieces currently listed on the PLUCO marketplace."
       />
       <Marquee items={marqueeItems} />
 

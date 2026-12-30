@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 // Client page, so its title lives here instead of inheriting "Home".
 export const metadata: Metadata = {
   title: "Explore",
-  description: "Search artwork and collections listed on PLUCO, read live from Base.",
+  description: "Search artwork and collections listed on PLUCO.",
   robots: { index: false, follow: true },
 };
 

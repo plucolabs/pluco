@@ -83,15 +83,12 @@ export function Footer() {
             </div>
           ))}
         </nav>
-        <div className="mt-6 flex flex-col items-center justify-center gap-1 border-t border-line pt-5 text-center sm:flex-row sm:gap-3">
+        <div className="mt-6 flex flex-col gap-1 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <span>© {new Date().getFullYear()} VECTOLITH</span>
-          <span aria-hidden="true" className="hidden sm:inline">·</span>
           <span>Built for art and the people who collect it.</span>
         </div>
-        <p className="mx-auto mt-3 max-w-[560px] text-center text-[11px] leading-5 text-faint">
-          Official site: <span className="text-mute">{SITE_ORIGIN.replace("https://", "")}</span> — check the
-          address before signing. PLUCO will never ask for your seed phrase or private key;
-          any site or message that does is not PLUCO.
+        <p className="mt-3 max-w-[560px] text-[11px] leading-5 text-faint">
+          PLUCO · <span className="text-mute">{SITE_ORIGIN.replace("https://", "")}</span>. Check the address before signing. PLUCO will never ask for your seed phrase or private key; any site or message that does is not PLUCO.
         </p>
       </div>
     </footer>

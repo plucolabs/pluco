@@ -9,13 +9,13 @@ export const metadata: Metadata = {
   // Default for /app itself; feed/explore layouts set their own titles so
   // every /app/* route does not read "Home". (Wallet sets its own too.)
   title: { default: "Home", template: "%s | PLUCO" },
-  description: "Your PLUCO home: feed, explore and wallet on Base.",
+  description: "Your PLUCO home: feed, explore and wallet.",
   robots: { index: false, follow: true },
 };
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="wrap pb-28 pt-6">
+    <div className="wrap pb-[calc(7rem+env(safe-area-inset-bottom))] pt-6">
       {children}
       <AppBottomNav />
     </div>
