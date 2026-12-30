@@ -1,0 +1,38 @@
+name: Fix bitcoin type
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/fix-bitcoin-type.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+      - name: Patch and commit
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          p = 'lib/wallet/bitcoin.ts'
+          s = open(p, encoding='utf-8').read()
+          for name in ('hashPrevouts', 'hashSequence', 'hashOutputs'):
+              old = '  let ' + name + ' = zero32;'
+              new = '  let ' + name + ': Uint8Array = zero32;'
+              assert s.count(old) == 1, name
+              s = s.replace(old, new)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          git rm .github/workflows/fix-bitcoin-type.yml
+          git config user.name "pally"
+          git config user.email "pally@users.noreply.github.com"
+          git add -A
+          git commit -m "Fix BIP143 hash variable types for TypeScript 6"
+          git push origin HEAD:main
