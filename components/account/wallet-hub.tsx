@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowDownToLine, Copy, ExternalLink, LogOut, RefreshCw, TriangleAlert, Wallet } from "lucide-react";
 import { BaseIcon } from "@/components/ui/brand-icons";
 import { WalletButtons } from "@/components/account/wallet-buttons";
+import { WalletRecovery } from "@/components/account/wallet-recovery";
 import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth } from "@/lib/chain-config";
 
@@ -135,11 +136,12 @@ export function WalletHub() {
           <button type="button" onClick={disconnect} className="btn-secondary h-12 w-full"><LogOut size={15} aria-hidden="true" /> Disconnect wallet</button>
           {!onBase ? (
             <button type="button" onClick={() => void switchToBase().catch(() => undefined)} className="btn-secondary h-12 w-full text-gold sm:col-span-2">
-              <TriangleAlert size={15} aria-hidden="true" /> Wrong network — switch to Base
+              <TriangleAlert size={15} aria-hidden="true" /> Wrong network — switch to Busy
             </button>
           ) : null}
         </div>
       ) : null}
+      {account ? <WalletRecovery /> : null}
       {account && error ? <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{error}</p> : null}
       {notice && <p role="status" className="mt-3 text-[12px] leading-5 text-mute">{notice}</p>}
       <div className="mt-5 border-t border-line pt-4">
