@@ -11,6 +11,8 @@
  * account with no wallet, it is created silently once; an account that
  * already has a wallet never gets a second one.
  *
+ * This wallet IS the PLUCO account: the same account collects and creates.
+ *
  * This module is dynamically imported only when a public Privy App ID is
  * configured (NEXT_PUBLIC_PRIVY_APP_ID or privyAppId in public/config.json),
  * keeping the SDK out of the initial bundle. No Privy app secret ever belongs
@@ -266,10 +268,10 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
   if (!ready || !authenticated || hasPasskey || passkeyDismissed) return null;
   return (
     <div role="status" className="fixed bottom-3 left-3 z-[96] max-w-[340px] border border-line-strong bg-ink/95 p-4 text-[12px] leading-5 text-body shadow-2xl backdrop-blur-xl">
-      <p className="font-medium text-paper">Add a passkey to this wallet sign-in?</p>
+      <p className="font-medium text-paper">Add a passkey to this account?</p>
       <p className="mt-1 text-faint">
-        Optional: next time you can use wallet sign-in with passkey instead of an
-        email code. This is for your wallet sign-in only, not your PLUCO creator account.
+        Optional: next time you can sign in with a passkey instead of an
+        email code. Same account, same wallet.
       </p>
       <div className="mt-3 flex gap-2">
         <button type="button" onClick={() => linkPasskey()}

@@ -80,8 +80,6 @@ export function Navbar() {
   const { account, activeName, onBase, chainId, error: walletError, switchToBase, disconnect } = useWallet();
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
-  const [accountEmail, setAccountEmail] = useState<string | null>(null);
-  const [signOutError, setSignOutError] = useState<string | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const drawerOpenerRef = useRef<HTMLElement | null>(null);
@@ -177,28 +175,6 @@ export function Navbar() {
         return () => document.removeEventListener("keydown", onKeyDown);
       }, [menuOpen]);
 
-      useEffect(() => {
-        let live = true;
-        let unsubscribe: (() => void) | null = null;
-        // Supabase Auth loads on demand so its client library is an async
-        // chunk instead of part of every page's initial JS.
-        void import("@/lib/supabase").then(({ supabaseBrowser }) => {
-          if (!live) return;
-          const supabase = supabaseBrowser();
-          void supabase.auth.getSession()
-            .then(({ data }) => { if (live) setAccountEmail(data.session?.user.email ?? null); })
-            .catch(() => { if (live) setAccountEmail(null); });
-          const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-            if (live) setAccountEmail(session?.user.email ?? null);
-          });
-          unsubscribe = () => sub.subscription.unsubscribe();
-        }).catch(() => { if (live) setAccountEmail(null); });
-        return () => {
-          live = false;
-          unsubscribe?.();
-        };
-      }, []);
-
       async function copyAddress() {
         if (!address) return;
         setCopyFailed(false);
@@ -208,22 +184,6 @@ export function Navbar() {
           window.setTimeout(() => setCopied(false), 2000);
         } catch {
           setCopyFailed(true);
-        }
-      }
-
-      async function signOutAccount() {
-        setSignOutError(null);
-        try {
-          const { supabaseBrowser } = await import("@/lib/supabase");
-          const { error } = await supabaseBrowser().auth.signOut();
-          if (error) {
-            setSignOutError(error.message);
-            return;
-          }
-          setAccountEmail(null);
-          setOpen(false);
-        } catch {
-          setSignOutError("Could not sign out. Check your connection and try again.");
         }
       }
 
@@ -483,24 +443,6 @@ export function Navbar() {
                   <LogOut size={17} aria-hidden="true" className="shrink-0" />
                   Disconnect wallet
                 </button>
-              ) : null}
-              {accountEmail ? (
-                <div className="mt-1 border-t border-line pt-3">
-                  <p className="break-all px-2 text-[11px] text-mute" title={accountEmail}>
-                    PLUCO account · {accountEmail}
-                  </p>
-                  {signOutError ? (
-                    <p role="alert" className="px-2 pt-1 text-[11px] leading-5 text-gold">{signOutError}</p>
-                  ) : null}
-                  <button
-                    type="button"
-                    onClick={() => void signOutAccount()}
-                    className="focus-ring flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-3 text-left text-[14px] text-body transition hover:bg-paper/[.05] hover:text-paper"
-                  >
-                    <LogOut size={17} aria-hidden="true" className="shrink-0" />
-                    Sign out of PLUCO account
-                  </button>
-                </div>
               ) : null}
             </div>
           </aside>
