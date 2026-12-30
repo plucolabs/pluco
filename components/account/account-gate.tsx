@@ -7,7 +7,6 @@ import type { Session } from "@supabase/supabase-js";
 import { ArrowLeft, Check, Eye, EyeOff, KeyRound, Loader2, LogIn, UserPlus, Wallet } from "lucide-react";
 import { Logo } from "../layout/logo";
 import { Circuitry } from "@/components/ui/circuitry";
-import { supabaseBrowser } from "@/lib/supabase";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet, shortAddress } from "@/components/account/wallet-provider";
 import { nextFromSearch, validatedNextPath } from "@/components/creator/batch-c-core";
@@ -155,8 +154,8 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
     (nextPath ?? validatedNextPath(window.location.pathname, "/"));
 
   useEffect(() => {
-    const supabase = supabaseBrowser();
     let live = true;
+    let unsubscribe: (() => void) | null = null;
     const sessionTimeout = window.setTimeout(() => {
       if (live) {
         setError("We couldn't restore your session. Please sign in again.");
@@ -164,41 +163,55 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
       }
     }, 8000);
 
-    void supabase.auth
-      .getSession()
-      .then(({ data, error: sessionError }) => {
+    // Supabase Auth is loaded on demand so its client library is an async
+    // chunk instead of part of every page's initial JS.
+    void import("@/lib/supabase")
+      .then(({ supabaseBrowser }) => {
         if (!live) return;
-        if (sessionError) {
-          setError("We couldn't restore your session. Please sign in again.");
-        }
-        setSession(data.session);
-        setReady(true);
+        const supabase = supabaseBrowser();
+        void supabase.auth
+          .getSession()
+          .then(({ data, error: sessionError }) => {
+            if (!live) return;
+            if (sessionError) {
+              setError("We couldn't restore your session. Please sign in again.");
+            }
+            setSession(data.session);
+            setReady(true);
+          })
+          .catch(() => {
+            if (!live) return;
+            setError("We couldn't restore your session. Please sign in again.");
+            setReady(true);
+          })
+          .finally(() => {
+            window.clearTimeout(sessionTimeout);
+          });
+
+        // A password-reset email lands here with a recovery session; without
+        // this branch there is nowhere to actually choose the new password.
+        if (window.location.hash.includes("type=recovery")) queueMicrotask(() => { if (live) setRecovery(true); });
+
+        const { data: sub } = supabase.auth.onAuthStateChange((event, next) => {
+          if (!live) return;
+          if (event === "PASSWORD_RECOVERY") setRecovery(true);
+          setSession(next);
+          setReady(true);
+          setError(null);
+        });
+        unsubscribe = () => sub.subscription.unsubscribe();
       })
       .catch(() => {
         if (!live) return;
+        window.clearTimeout(sessionTimeout);
         setError("We couldn't restore your session. Please sign in again.");
         setReady(true);
-      })
-      .finally(() => {
-        window.clearTimeout(sessionTimeout);
       });
-
-    // A password-reset email lands here with a recovery session; without
-    // this branch there is nowhere to actually choose the new password.
-    if (window.location.hash.includes("type=recovery")) queueMicrotask(() => { if (live) setRecovery(true); });
-
-    const { data: sub } = supabase.auth.onAuthStateChange((event, next) => {
-      if (!live) return;
-      if (event === "PASSWORD_RECOVERY") setRecovery(true);
-      setSession(next);
-      setReady(true);
-      setError(null);
-    });
 
     return () => {
       live = false;
       window.clearTimeout(sessionTimeout);
-      sub.subscription.unsubscribe();
+      unsubscribe?.();
     };
   }, []);
 
@@ -216,6 +229,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
     setError(null);
     setMessage(null);
     try {
+      const { supabaseBrowser } = await import("@/lib/supabase");
       const { error: updateError } = await supabaseBrowser().auth.updateUser({ password: newPassword });
       if (updateError) {
         setError(friendlyAuthError(updateError.message));
@@ -347,8 +361,8 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
     setBusy(true);
     setError(null);
     setMessage(null);
-    const supabase = supabaseBrowser();
     try {
+      const supabase = (await import("@/lib/supabase")).supabaseBrowser();
       if (mode === "reset") {
         const { error: resetError } = await supabase.auth.resetPasswordForEmail(
           email.trim(),
