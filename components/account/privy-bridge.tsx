@@ -233,7 +233,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     if (!ready || !authenticated) {
       if (!authenticated) {
         btcCreateAttempted.current = false;
-        setBitcoinUnavailable(false);
+        queueMicrotask(() => setBitcoinUnavailable(false));
       }
       return;
     }
