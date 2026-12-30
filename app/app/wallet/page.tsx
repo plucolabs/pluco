@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatUnits } from "ethers";
 import { Check, Copy, ExternalLink, Loader2, QrCode, RefreshCw } from "lucide-react";
 import Link from "next/link";
+import { BitcoinSend } from "@/components/account/bitcoin-send";
 import { WalletPanel } from "@/components/account/wallet-panel";
 import { EmbeddedWalletSetup } from "@/components/account/embedded-wallet-setup";
 import { WalletButtons } from "@/components/account/wallet-buttons";
@@ -48,7 +49,17 @@ function tokenAmount(raw: bigint, decimals: number): string {
 }
 
 export default function AppWallet() {
-  const { account, activeName, chainId, bitcoinAddress, isEmbeddedWallet, error: walletError } = useWallet();
+  const {
+    account,
+    activeName,
+    chainId,
+    bitcoinAddress,
+    bitcoinPublicKey,
+    bitcoinUnavailable,
+    signBitcoinHash,
+    isEmbeddedWallet,
+    error: walletError,
+  } = useWallet();
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [showQr, setShowQr] = useState(false);
@@ -347,7 +358,7 @@ export default function AppWallet() {
             <>
               <p className="mt-2 text-[12px] leading-6 text-mute">
                 Your account&apos;s own Bitcoin wallet, created with your account and restored on every login.
-                You can receive BTC here, and buy BTC with a token from any supported EVM chain on the trade page.
+                Receive BTC here, send BTC below, and buy or sell BTC for EVM tokens on the trade page.
               </p>
               <p className="num mt-3 break-all text-[12px] text-paper">{bitcoinAddress}</p>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -379,11 +390,23 @@ export default function AppWallet() {
                     ? (bitcoin.error || "Could not read the Bitcoin balance right now.")
                     : "Reading confirmed balance from mempool.space…"}
               </p>
-              <p className="mt-2 text-[11px] leading-5 text-faint">
-                Sending out of the Bitcoin wallet and selling BTC from it are not available in the browser yet.
+              <BitcoinSend
+                address={bitcoinAddress}
+                publicKey={bitcoinPublicKey}
+                signHash={signBitcoinHash}
+                unavailable={bitcoinUnavailable}
+                onSent={() => loadBitcoin()}
+              />
+              <p className="mt-3 text-[11px] leading-5 text-faint">
                 The recovery phrase and private key can be exported on the Connect page.
               </p>
             </>
+          ) : bitcoinUnavailable ? (
+            <p role="status" className="mt-2 text-[12px] leading-6 text-body">
+              Bitcoin actions are unavailable right now: the sign-in project does not have Bitcoin
+              extended-chain wallets enabled for this account, so its Bitcoin wallet could not be loaded or
+              created. Your EVM wallet is unaffected. Reloading the page retries.
+            </p>
           ) : (
             <p className="mt-2 text-[12px] leading-6 text-mute">
               Your Bitcoin wallet is created automatically with your account. If it does not appear after a

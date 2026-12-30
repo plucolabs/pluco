@@ -64,22 +64,50 @@ embedded EVM wallet for the account.
   verified token list per chain live in `lib/chains.ts`.
 - Trading across chains: the token market (`components/market/base-token-market.tsx`)
   gets live quotes from LI.FI for same-chain swaps and cross-chain transfers
-  between any of those EVM chains, and can send to Bitcoin. Before signing, the
-  transaction destination must be the verified LI.FI diamond for the pay chain
-  and any approval spender must be diamond/Permit2/Permit2Proxy (the same three
-  addresses on all seven chains, checked from https://li.quest/v1/chains on
-  2026-12-30); anything else is rejected. Quotes are bound to the account,
-  chains, tokens, amount, slippage and unverified-token acknowledgement, and
-  expire after 30 seconds. Gas is paid in the pay chain's own native token
-  (ETH, POL, BNB or AVAX).
+  between any of those EVM chains, can send to Bitcoin, and can sell native BTC
+  from the account's Bitcoin wallet for an EVM token (or ETH) on any supported
+  EVM chain. Before signing an EVM transaction, the transaction destination
+  must be the verified LI.FI diamond for the pay chain and any approval spender
+  must be diamond/Permit2/Permit2Proxy (the same three addresses on all seven
+  chains, checked from https://li.quest/v1/chains on 2026-12-30); anything else
+  is rejected. Quotes are bound to the account, chains, tokens, amount,
+  slippage and unverified-token acknowledgement, and expire after 30 seconds.
+  Gas is paid in the pay chain's own native token (ETH, POL, BNB or AVAX).
 - Bitcoin wallet: a signed-in embedded account gets one Bitcoin wallet (Privy
-  extended-chain `bitcoin-segwit`) created silently once and restored from the
-  account's linked wallets on every login — never a second one. Its address
-  can receive BTC and its confirmed balance is read from mempool.space; buying
-  BTC with tokens from any supported EVM chain is available from the trade
-  page (the payout goes to this Bitcoin address). Sending out of the Bitcoin
-  wallet and selling BTC from it are not available in the browser yet — the
-  recovery phrase/private key can be exported (below) to a Bitcoin wallet app.
+  extended-chain `bitcoin-segwit`, native SegWit P2WPKH) created silently once
+  and restored from the account's linked wallets on every login — never a
+  second one. Its address can receive BTC and its confirmed balance is read
+  from mempool.space. Sending BTC to any mainnet Bitcoin address and selling
+  BTC for an EVM token are available in the app:
+  - The Privy web SDK (`@privy-io/react-auth/extended-chains`) exposes no
+    sendTransaction/signPSBT for Bitcoin; it only signs raw hashes
+    (`useSignRawHash` on the `bitcoin-segwit` wallet, secp256k1 ECDSA). PLUCO
+    therefore builds the Bitcoin transaction itself in `lib/wallet/bitcoin.ts`
+    (browser and unit tested): BIP143 sighashes for the wallet's own P2WPKH
+    inputs, strict-DER low-S signatures from Privy's raw signature, witness
+    assembly and raw transaction serialization, plus a conservative fee
+    estimator. UTXOs and fee rates come from mempool.space, and the signed raw
+    transaction is broadcast to mempool.space. Each send shows the exact
+    recipient, amount, network fee and change, and requires a confirmation
+    checkbox before any hash is signed; only confirmed UTXOs are spent.
+  - Selling BTC: LI.FI's Bitcoin-source quote returns a PSBT in
+    `transactionRequest.data`. Before it is shown or signed, every input must
+    be the wallet's own P2WPKH script (from the PSBT's witness_utxo /
+    non_witness_utxo), SIGHASH_ALL only, outputs untouched, dust outputs
+    rejected and the fee bounded. The quote is bound to the Bitcoin address,
+    the EVM destination (the account's own EVM address) and the selected
+    token; after signing, the raw transaction is broadcast through
+    mempool.space.
+  - Guardrails: mainnet address validation (P2WPKH/P2WSH/P2TR/P2PKH/P2SH),
+    the Bitcoin public key on the account must match the wallet address before
+    signing, the transaction fee is capped, and a lost broadcast reply leaves
+    the flow locked as "outcome unknown" with the txid to check on
+    mempool.space rather than retrying.
+  - If the Privy app does not have Bitcoin extended chains enabled (the wallet
+    cannot be created or its public key/signer is unavailable), the UI shows a
+    plain unavailable message instead of failing silently; the EVM wallet is
+    unaffected. The recovery phrase/private key can still be exported (below)
+    to a Bitcoin wallet app.
 - Official logos: every chain shows its own mark (`public/chains/*.svg`, from
   the LI.FI chain list, which republishes each chain's brand asset) and
   curated tokens show their official logo (self-hosted in `public/tokens` or

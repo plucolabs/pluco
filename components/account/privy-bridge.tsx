@@ -39,12 +39,13 @@ import {
 import {
   useCreateWallet as useCreateExtendedWallet,
   useExportWallet as useExportExtendedWallet,
+  useSignRawHash,
 } from "@privy-io/react-auth/extended-chains";
 import { BASE_CHAIN_ID, readChainId, type InjectedProvider } from "@/lib/injected-wallet";
 import { EVM_CHAINS, type EvmChain } from "@/lib/chains";
 import { adaptProvider } from "@/lib/wallet-apps";
 import {
-  bitcoinWalletAddressFromUser,
+  bitcoinWalletFromUser,
   hasEmbeddedWalletOnUser,
   isEmbeddedWalletAlreadyExistsError,
   primaryEmbeddedWallet,
@@ -70,6 +71,16 @@ export type PrivyControls = {
   exportWallet: (address?: string) => Promise<void>;
   /** The account's ONE Bitcoin wallet address (Privy bitcoin-segwit), or null while it is being created/unavailable. */
   bitcoinAddress: string | null;
+  /** Compressed public key of the account's Bitcoin wallet (hex), or null when unavailable. */
+  bitcoinPublicKey: string | null;
+  /** True when the app/session could not create or use the Bitcoin wallet (extended chains not enabled). */
+  bitcoinUnavailable: boolean;
+  /**
+   * Sign a 32-byte hash with the account's Bitcoin wallet (Privy raw sign,
+   * secp256k1 ECDSA). Used to sign BIP143 sighashes for this wallet's own
+   * P2WPKH inputs; PLUCO computes the sighash and assembles the transaction.
+   */
+  signBitcoinHash: (hash: string) => Promise<string>;
   /** Open Privy's secure export window for the account's Bitcoin wallet. */
   exportBitcoin: (address?: string) => Promise<void>;
 };
@@ -138,6 +149,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
   const { exportWallet } = useExportWallet();
   const { createWallet: createExtendedWallet } = useCreateExtendedWallet();
   const { exportWallet: exportExtendedWallet } = useExportExtendedWallet();
+  const { signRawHash } = useSignRawHash();
   const hasPasskey = Boolean(user?.linkedAccounts?.some((row) => row.type === "passkey"));
   const [passkeyDismissed, setPasskeyDismissed] = useState(false);
   useEffect(() => {
@@ -170,8 +182,10 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
   // listed it yet): never create another one in that case.
   const hasLinkedEmbedded = hasEmbeddedWalletOnUser(user?.linkedAccounts);
   // The account's ONE Bitcoin wallet (bitcoin-segwit), read from its linked
-  // wallets so every login restores the same address.
-  const bitcoinAddress = bitcoinWalletAddressFromUser(user?.linkedAccounts);
+  // wallets so every login restores the same address (and public key).
+  const bitcoinWallet = bitcoinWalletFromUser(user?.linkedAccounts);
+  const bitcoinAddress = bitcoinWallet?.address ?? null;
+  const bitcoinPublicKey = bitcoinWallet?.publicKey ?? null;
 
   // Authenticated but no embedded wallet: createOnLogin may have failed
   // (or the account predates it). After a grace period for the automatic
@@ -300,6 +314,22 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         await exportWallet({ address: address || embedded.address });
       },
       bitcoinAddress: bitcoinUnavailable && !bitcoinAddress ? null : bitcoinAddress,
+      bitcoinPublicKey: bitcoinUnavailable && !bitcoinAddress ? null : bitcoinPublicKey,
+      bitcoinUnavailable: bitcoinUnavailable && !bitcoinAddress,
+      signBitcoinHash: async (hash: string) => {
+        if (!authenticated || !bitcoinAddress) {
+          throw new Error("Your Bitcoin wallet is not ready yet.");
+        }
+        if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
+          throw new Error("Invalid Bitcoin signature hash.");
+        }
+        const result = await signRawHash({
+          address: bitcoinAddress,
+          chainType: "bitcoin-segwit",
+          hash: hash as `0x${string}`,
+        });
+        return result.signature;
+      },
       exportBitcoin: async (address?: string) => {
         if (!authenticated || !bitcoinAddress) {
           throw new Error("Your Bitcoin wallet is not ready to export yet.");
@@ -307,7 +337,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         await exportExtendedWallet({ address: address || bitcoinAddress });
       },
     });
-  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, linkPasskey, hasPasskey, exportWallet, exportExtendedWallet]);
+  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, linkPasskey, hasPasskey, exportWallet, exportExtendedWallet, signRawHash]);
 
   useEffect(() => () => onControls(null), [onControls]);
 

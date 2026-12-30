@@ -43,6 +43,12 @@ type WalletState = {
   isEmbeddedWallet: boolean;
   /** The account's ONE Bitcoin wallet address (Privy embedded accounts), or null. */
   bitcoinAddress: string | null;
+  /** Compressed public key of the account's Bitcoin wallet (hex), or null when unavailable. */
+  bitcoinPublicKey: string | null;
+  /** True when the sign-in project cannot create or use the Bitcoin wallet (extended chains not enabled). */
+  bitcoinUnavailable: boolean;
+  /** Sign a 32-byte hash with the account's Bitcoin wallet (Privy raw sign for bitcoin-segwit). */
+  signBitcoinHash: (hash: string) => Promise<string>;
   connect: (id?: string) => Promise<void>;
   disconnect: () => void;
   switchToBase: () => Promise<void>;
@@ -145,6 +151,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   // so restore is never delayed. Log in queues until the bridge is ready.
   const [privyWanted, setPrivyWanted] = useState(false);
   const [bitcoinAddress, setBitcoinAddress] = useState<string | null>(null);
+  const [bitcoinPublicKey, setBitcoinPublicKey] = useState<string | null>(null);
+  const [bitcoinUnavailable, setBitcoinUnavailable] = useState(false);
   useEffect(() => {
     if (privyWanted) return;
     if (storedWallet() === "privy" || privyIntent()) {
@@ -381,6 +389,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setAccount(null);
     setChainId(null);
     setBitcoinAddress(null);
+    setBitcoinPublicKey(null);
+    setBitcoinUnavailable(false);
     setConnecting(false);
     setError(null);
   }, [clearPrivyTimeout]);
@@ -420,6 +430,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     privyControls.current = controls;
     setPrivyReady(Boolean(controls?.ready));
     setBitcoinAddress(controls?.bitcoinAddress ?? null);
+    setBitcoinPublicKey(controls?.bitcoinPublicKey ?? null);
+    setBitcoinUnavailable(Boolean(controls?.bitcoinUnavailable));
     if (controls?.ready) {
       setPrivyFailed(false);
       const queued = queuedPrivyMethod.current;
@@ -674,6 +686,22 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     await controls.exportWallet(accountRef.current);
   }, []);
 
+  // Sign a BIP143 sighash with the account's bitcoin-segwit wallet through
+  // Privy's raw-hash signer. Only the active email wallet may use it: an
+  // external wallet account has no Bitcoin wallet in this session.
+  const signBitcoinHash = useCallback(async (hash: string) => {
+    const current = selectedRef.current;
+    if (!current || current.rdns !== "privy") {
+      throw new Error("Bitcoin signing is only available for your email wallet's Bitcoin wallet.");
+    }
+    const controls = privyControls.current;
+    if (!controls) {
+      throw new Error("Bitcoin signing is not available right now. Reload the page and try again.");
+    }
+    if (!controls.bitcoinAddress) throw new Error("Your Bitcoin wallet is not ready yet.");
+    return controls.signBitcoinHash(hash);
+  }, []);
+
   // "ready" only once Privy itself reports ready; before that the buttons
   // honestly say sign-in is still loading instead of failing on tap.
   const emailWallet: EmailWalletStatus =
@@ -694,12 +722,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     emailWallet,
     isEmbeddedWallet: selected?.rdns === "privy",
     bitcoinAddress,
+    bitcoinPublicKey,
+    bitcoinUnavailable,
+    signBitcoinHash,
     connect,
     disconnect,
     switchToBase,
     switchChain,
     exportRecovery,
-  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, connect, disconnect, switchToBase, switchChain, exportRecovery]);
+  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, signBitcoinHash, connect, disconnect, switchToBase, switchChain, exportRecovery]);
 
   return (
     <WalletContext.Provider value={value}>

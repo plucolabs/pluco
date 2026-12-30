@@ -55,14 +55,24 @@ import {
 import { CURATED_TOKENS, tokenBySlug, tokenPagePath } from "@/lib/tokens";
 import { priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
 import { LivePrice } from "@/components/market/live-price";
-import { readBitcoinBalance } from "@/lib/wallet/multichain";
+import { formatBtc, readBitcoinBalance } from "@/lib/wallet/multichain";
+import {
+  bitcoinKeyMatchesAddress,
+  signPsbtP2wpkh,
+  validateLifiBitcoinPsbt,
+  type BitcoinPsbtSummary,
+} from "@/lib/wallet/bitcoin";
+import { broadcastBitcoinTransaction } from "@/lib/wallet/bitcoin-actions";
 
 const API = "https://li.quest/v1";
 const BASE = 8453;
 const NATIVE = ZeroAddress;
 const TRADING_ENABLED = process.env.NEXT_PUBLIC_TRADING_ENABLED !== "false";
-const PAY_CHAIN_IDS = [8453, 1, 42161, 10, 137, 56, 43114] as const;
-const RECEIVE_CHAIN_IDS = [...PAY_CHAIN_IDS, BITCOIN_CHAIN_ID] as const;
+const EVM_PAY_CHAIN_IDS = [8453, 1, 42161, 10, 137, 56, 43114] as const;
+const PAY_CHAIN_IDS = [...EVM_PAY_CHAIN_IDS, BITCOIN_CHAIN_ID] as const;
+const RECEIVE_CHAIN_IDS = [...EVM_PAY_CHAIN_IDS, BITCOIN_CHAIN_ID] as const;
+const BITCOIN_UNAVAILABLE_MESSAGE = "Bitcoin is unavailable right now: the sign-in project does not have Bitcoin extended-chain wallets enabled for this account.";
+const BITCOIN_WALLET_NOT_READY_MESSAGE = "Your Bitcoin wallet is not ready yet. Sign in with your email, Google or passkey account wallet (not an external wallet app) and give it a moment, then try again.";
 
 const ERC20_ABI = [
   "function name() view returns (string)",
@@ -85,7 +95,7 @@ type Token = {
 };
 
 type Quote = {
-  action: { fromToken: Token; toToken: Token; fromAmount: string };
+  action: { fromToken: Token; toToken: Token; fromAmount: string; fromAddress?: string; toAddress?: string };
   estimate: {
     toAmount: string;
     toAmountMin: string;
@@ -189,7 +199,17 @@ async function fetchTokenList(chainId: number = BASE): Promise<Token[]> {
 }
 
 export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { presetToSymbol?: string; hideAssets?: boolean } = {}) {
-  const { account, provider, chainId, switchChain, bitcoinAddress, connecting } = useWallet();
+  const {
+    account,
+    provider,
+    chainId,
+    switchChain,
+    bitcoinAddress,
+    bitcoinPublicKey,
+    bitcoinUnavailable,
+    signBitcoinHash,
+    connecting,
+  } = useWallet();
   const [tokenLists, setTokenLists] = useState<Record<number, Token[]>>({ [BASE]: [nativeBaseToken] });
   const [picker, setPicker] = useState<"from" | "to" | null>(null);
   const [pickerChainId, setPickerChainId] = useState<number>(BASE);
@@ -217,6 +237,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   const [failure, setFailure] = useState("");
   const [txHash, setTxHash] = useState("");
   const [unknownOutcome, setUnknownOutcome] = useState<{ hash: string | null } | null>(null);
+  const [btcPsbt, setBtcPsbt] = useState<BitcoinPsbtSummary | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [existingAllowance, setExistingAllowance] = useState<bigint | null>(null);
   const [fromBalance, setFromBalance] = useState("—");
@@ -250,6 +271,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     setQuoteImpact(null);
     setNeedsFreshReview(false);
     setImpactConfirmed(false);
+    setBtcPsbt(null);
   }, []);
 
   const previousAccount = useRef<string | null>(account);
@@ -355,12 +377,32 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   function selectToken(token: Token) {
     if (picker === "from") {
       if (token.chainId === BITCOIN_CHAIN_ID) {
-        setFailure("Paying with Bitcoin is not supported in the browser yet — pay with an EVM chain and receive BTC.");
+        if (!bitcoinAddress) {
+          setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+          return;
+        }
+        if (to && to.chainId === BITCOIN_CHAIN_ID) setTo(nativeBaseToken);
+        setFrom(token);
+        invalidateQuote();
+        setAcknowledgeUnverified(false);
+        setPicker(null);
+        setQuery("");
+        setCustomAddress("");
         return;
       }
       if (to && token.chainId === to.chainId && token.address.toLowerCase() === to.address.toLowerCase()) setTo(from);
       setFrom(token);
     } else {
+      if (token.chainId === BITCOIN_CHAIN_ID) {
+        if (from.chainId === BITCOIN_CHAIN_ID) {
+          setFailure("Choose an EVM chain and token to receive — selling BTC delivers an EVM token.");
+          return;
+        }
+        if (!bitcoinAddress) {
+          setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+          return;
+        }
+      }
       if (token.chainId === from.chainId && token.address.toLowerCase() === from.address.toLowerCase()) setFrom(to ?? token);
       setTo(token);
     }
@@ -373,15 +415,31 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
 
   function selectChain(side: "from" | "to", targetChain: number) {
     if (side === "from" && targetChain === BITCOIN_CHAIN_ID) {
-      setFailure("Paying with Bitcoin is not supported in the browser yet — pay with an EVM chain and receive BTC.");
-      return;
+      if (!bitcoinAddress) {
+        setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+        return;
+      }
+      if (to && to.chainId === BITCOIN_CHAIN_ID) setTo(nativeBaseToken);
+    }
+    if (side === "to" && targetChain === BITCOIN_CHAIN_ID) {
+      if (from.chainId === BITCOIN_CHAIN_ID) {
+        setFailure("Choose an EVM chain and token to receive — selling BTC delivers an EVM token.");
+        return;
+      }
+      if (!bitcoinAddress) {
+        setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+        return;
+      }
     }
     const token = tokenLists[targetChain]?.find((row) => row.address === NATIVE || row.address === BITCOIN_TOKEN_ADDRESS)
       ?? nativeTokenFor(targetChain);
     if (side === "from") {
       if (to && to.chainId === targetChain && to.address.toLowerCase() === token.address.toLowerCase()) {
-        const usdc = tokenLists[targetChain]?.find((row) => row.symbol === "USDC");
-        if (usdc) setTo(usdc);
+        if (targetChain === BITCOIN_CHAIN_ID) setTo(nativeBaseToken);
+        else {
+          const usdc = tokenLists[targetChain]?.find((row) => row.symbol === "USDC");
+          if (usdc) setTo(usdc);
+        }
       }
       setFrom(token);
     } else {
@@ -440,8 +498,18 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       return;
     }
     if (from.chainId === BITCOIN_CHAIN_ID) {
-      setFailure("Paying with Bitcoin is not supported in the browser yet — pay with an EVM chain and receive BTC, or use your Bitcoin wallet.");
-      return;
+      if (!bitcoinAddress) {
+        setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+        return;
+      }
+      if (!bitcoinPublicKey || !bitcoinKeyMatchesAddress(bitcoinPublicKey, bitcoinAddress)) {
+        setFailure("Your Bitcoin wallet cannot sign right now (no matching public key on this account), so no sell quote can be signed. Nothing can be sent; your BTC stays at this address.");
+        return;
+      }
+      if (!to || to.chainId === BITCOIN_CHAIN_ID) {
+        setFailure("Choose an EVM chain and token to receive — selling BTC delivers an EVM token.");
+        return;
+      }
     }
     if (to && to.chainId === from.chainId && from.address.toLowerCase() === to.address.toLowerCase()) {
       setFailure("Choose two different tokens — swapping a token for itself is not a trade.");
@@ -452,7 +520,11 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       return;
     }
     if (to.chainId === BITCOIN_CHAIN_ID && account && !bitcoinAddress) {
-      setFailure("Your Bitcoin wallet is not ready yet. Give it a moment or reload, then request the quote again.");
+      setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
+      return;
+    }
+    if (from.chainId === BITCOIN_CHAIN_ID && !account) {
+      setFailure("Connect your account wallet first — the sell delivers to its EVM address.");
       return;
     }
     let rawAmount: bigint;
@@ -507,6 +579,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       setQuoteImpact(null);
       setNeedsFreshReview(false);
       setImpactConfirmed(false);
+      setBtcPsbt(null);
     }
     try {
       const params = new URLSearchParams({
@@ -515,50 +588,75 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         fromToken: from.address,
         toToken: to.address,
         fromAmount: rawAmount.toString(),
-        fromAddress: account ?? NATIVE,
+        fromAddress: from.chainId === BITCOIN_CHAIN_ID ? bitcoinAddress! : (account ?? NATIVE),
         slippage: String(slippageBps / 10_000),
         order: "RECOMMENDED",
         integrator: "pluco",
       });
       if (to.chainId === BITCOIN_CHAIN_ID && bitcoinAddress) params.set("toAddress", bitcoinAddress);
+      else if (from.chainId === BITCOIN_CHAIN_ID && account) params.set("toAddress", account);
       const response = await fetchWithTimeout(API + "/quote?" + params.toString(), 15_000);
       const data = await response.json();
       if (!response.ok) throw new Error(data?.message || data?.error || "No executable route is available for this pair and amount.");
       const result = data as Quote;
-      if (!validAddress(result.transactionRequest?.to || "") || !/^0x[0-9a-fA-F]+$/.test(result.transactionRequest.data || "") ||
-          (result.transactionRequest.chainId !== undefined && result.transactionRequest.chainId !== from.chainId) ||
-          !result.estimate?.toAmount || !result.estimate?.toAmountMin ||
-          result.action?.fromToken?.chainId !== from.chainId || result.action?.toToken?.chainId !== to.chainId ||
-          result.action?.fromToken?.address?.toLowerCase() !== from.address.toLowerCase() ||
-          result.action?.toToken?.address?.toLowerCase() !== to.address.toLowerCase() ||
-          result.action?.fromAmount !== rawAmount.toString() ||
-          result.action?.fromToken?.decimals !== from.decimals ||
-          result.action?.toToken?.decimals !== to.decimals ||
+      const isBtcSource = from.chainId === BITCOIN_CHAIN_ID;
+      const sharedOk = Boolean(
+        result.estimate?.toAmount && result.estimate?.toAmountMin &&
+        result.action?.fromToken?.chainId === from.chainId && result.action?.toToken?.chainId === to.chainId &&
+        result.action?.fromToken?.address?.toLowerCase() === from.address.toLowerCase() &&
+        result.action?.toToken?.address?.toLowerCase() === to.address.toLowerCase() &&
+        result.action?.fromAmount === rawAmount.toString() &&
+        result.action?.fromToken?.decimals === from.decimals &&
+        result.action?.toToken?.decimals === to.decimals &&
+        BigInt(result.estimate.toAmount) > 0n && BigInt(result.estimate.toAmountMin) > 0n &&
+        BigInt(result.estimate.toAmountMin) <= BigInt(result.estimate.toAmount) &&
+        toAmountMinMatchesSlippage(BigInt(result.estimate.toAmount), BigInt(result.estimate.toAmountMin), slippageBps) &&
+        result.action?.fromToken?.verificationStatus !== "flagged" && result.action?.toToken?.verificationStatus !== "flagged",
+      );
+      let btcSummary: BitcoinPsbtSummary | null = null;
+      if (isBtcSource) {
+        const psbtHex = typeof result.transactionRequest?.data === "string" ? result.transactionRequest.data.replace(/^0x/i, "") : "";
+        const btcOk = sharedOk && Boolean(bitcoinAddress) && Boolean(bitcoinPublicKey) && Boolean(account) &&
+          result.action?.fromAddress?.toLowerCase() === bitcoinAddress?.toLowerCase() &&
+          result.action?.toAddress?.toLowerCase() === account?.toLowerCase() &&
+          /^70736274ff[0-9a-fA-F]+$/.test(psbtHex) && psbtHex.length % 2 === 0;
+        if (!btcOk) {
+          throw new Error("The routing provider returned an incomplete, chain-mismatched or non-signable Bitcoin quote. No transaction can be sent.");
+        }
+        btcSummary = validateLifiBitcoinPsbt(psbtHex, bitcoinAddress!, bitcoinPublicKey!);
+      } else {
+        const evmOk = sharedOk &&
+          validAddress(result.transactionRequest?.to || "") && /^0x[0-9a-fA-F]+$/.test(result.transactionRequest.data || "") &&
+          (result.transactionRequest.chainId === undefined || result.transactionRequest.chainId === from.chainId) &&
           (from.address === NATIVE
-            ? BigInt(result.transactionRequest.value || "0") !== rawAmount
-            : BigInt(result.transactionRequest.value || "0") !== 0n) ||
-          (from.address !== NATIVE &&
+            ? BigInt(result.transactionRequest.value || "0") === rawAmount
+            : BigInt(result.transactionRequest.value || "0") === 0n) &&
+          !(from.address !== NATIVE &&
             (!result.estimate?.approvalAddress || !validAddress(result.estimate.approvalAddress) ||
-             result.estimate.approvalAddress.toLowerCase() === NATIVE.toLowerCase())) ||
-          BigInt(result.estimate.toAmount) <= 0n || BigInt(result.estimate.toAmountMin) <= 0n ||
-          BigInt(result.estimate.toAmountMin) > BigInt(result.estimate.toAmount) ||
-          !toAmountMinMatchesSlippage(BigInt(result.estimate.toAmount), BigInt(result.estimate.toAmountMin), slippageBps) ||
-          !isAllowlistedLifiRouterOnChain(from.chainId, result.transactionRequest.to) ||
-          (result.estimate.approvalAddress !== undefined &&
-            !isAllowlistedLifiSpenderOnChain(from.chainId, result.estimate.approvalAddress)) ||
-          (from.address !== NATIVE && !isAllowlistedLifiSpenderOnChain(from.chainId, result.estimate.approvalAddress)) ||
-          result.action?.fromToken?.verificationStatus === "flagged" || result.action?.toToken?.verificationStatus === "flagged") {
-        throw new Error("The routing provider returned an incomplete or chain-mismatched quote for " + fromChainName + ". No transaction can be sent.");
+             result.estimate.approvalAddress.toLowerCase() === NATIVE.toLowerCase())) &&
+          isAllowlistedLifiRouterOnChain(from.chainId, result.transactionRequest.to) &&
+          !(result.estimate.approvalAddress !== undefined &&
+            !isAllowlistedLifiSpenderOnChain(from.chainId, result.estimate.approvalAddress)) &&
+          !(from.address !== NATIVE && !isAllowlistedLifiSpenderOnChain(from.chainId, result.estimate.approvalAddress));
+        if (!evmOk) {
+          throw new Error("The routing provider returned an incomplete or chain-mismatched quote for " + fromChainName + ". No transaction can be sent.");
+        }
       }
       if (current !== requestId.current || generation !== quoteGeneration.current) return;
-      const referenceUsd = (token: Token, raw: bigint) => {
+      const referenceUsd = (token: Token, raw: bigint, quoted?: Token) => {
         if (!isExplicitlyVerified(token.verificationStatus)) return null;
-        const price = (token.chainId === BASE ? priceFor(priceFeedRef.current, token.address)?.priceUsd : undefined) ?? Number(token.priceUSD);
-        if (!Number.isFinite(price) || price <= 0) return null;
+        const live = token.chainId === BASE ? priceFor(priceFeedRef.current, token.address)?.priceUsd : undefined;
+        const price = [live, Number(token.priceUSD), Number(quoted?.priceUSD)].find(
+          (value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0,
+        );
+        if (price === undefined) return null;
         const value = Number(formatUnits(raw, token.decimals)) * price;
         return Number.isFinite(value) ? value : null;
       };
-      const impact = priceImpactGate(referenceUsd(from, rawAmount), referenceUsd(to, BigInt(result.estimate.toAmount)));
+      const impact = priceImpactGate(
+        referenceUsd(from, rawAmount, result.action?.fromToken),
+        referenceUsd(to, BigInt(result.estimate.toAmount), result.action?.toToken),
+      );
       const previous = quoteRef.current;
       const worse = Boolean(silent && previous && materiallyWorseQuote(
         {
@@ -576,6 +674,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       ));
       quoteRef.current = result;
       setQuote(result);
+      setBtcPsbt(btcSummary);
       setQuoteSnapshot(snapshot);
       setQuoteImpact(impact);
       setQuoteAt(fetchStartedAt);
@@ -591,12 +690,11 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     } finally {
       if (current === requestId.current) setLoadingQuote(false);
     }
-  }, [account, acknowledgeUnverified, amount, bitcoinAddress, from, fromChainName, invalidateQuote, slippage, to, unverified]);
+  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, from, fromChainName, invalidateQuote, slippage, to, unverified]);
 
   const executeSwap = useCallback(async () => {
     if (!TRADING_ENABLED) { setFailure("Trading is temporarily paused by the operator."); return; }
-    if (!quote || !provider || !account) { setFailure("Connect a wallet and request a fresh quote first."); return; }
-    if (from.chainId === BITCOIN_CHAIN_ID) { setFailure("Paying with Bitcoin is not supported in the browser yet."); return; }
+    if (!quote || !account || (from.chainId !== BITCOIN_CHAIN_ID && !provider)) { setFailure("Connect a wallet and request a fresh quote first."); return; }
     if (inFlight.current) return;
     if (unknownOutcome) { setFailure("A previous swap was submitted, outcome unknown — check the explorer and unlock below before signing again."); return; }
     if (Date.now() - quoteAt > 30_000) {
@@ -637,6 +735,69 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     const swapChainName = chainNameForId(swapChainId);
     const nativeSymbol = evmChainById(swapChainId)?.nativeSymbol ?? "ETH";
     try {
+      if (from.chainId === BITCOIN_CHAIN_ID) {
+        if (!bitcoinAddress || !bitcoinPublicKey) {
+          throw new Error("Your Bitcoin wallet is not ready to sign. Nothing was sent.");
+        }
+        if (!bitcoinKeyMatchesAddress(bitcoinPublicKey, bitcoinAddress)) {
+          throw new Error("Your Bitcoin wallet cannot sign this transaction: the account's public key does not match the wallet address. Nothing was sent.");
+        }
+        if (!to || to.chainId === BITCOIN_CHAIN_ID) {
+          throw new Error("Choose an EVM chain and token to receive. Nothing was sent.");
+        }
+        if (!quote.action || quote.action.fromToken.chainId !== BITCOIN_CHAIN_ID ||
+            quote.action.fromAddress?.toLowerCase() !== bitcoinAddress.toLowerCase() ||
+            quote.action.toAddress?.toLowerCase() !== account.toLowerCase() ||
+            quote.action.toToken.chainId !== to.chainId ||
+            quote.action.toToken.address.toLowerCase() !== to.address.toLowerCase() ||
+            quote.action.fromAmount !== currentRaw?.toString()) {
+          throw new Error("This quote is not bound to your Bitcoin wallet, amount and destination token. Request a fresh quote; nothing was sent.");
+        }
+        const psbtHex = typeof quote.transactionRequest?.data === "string" ? quote.transactionRequest.data.replace(/^0x/i, "") : "";
+        if (!/^70736274ff[0-9a-fA-F]+$/.test(psbtHex) || psbtHex.length % 2 !== 0) {
+          throw new Error("The quote does not contain a signable Bitcoin transaction (PSBT). Nothing was sent; request a fresh quote.");
+        }
+        const summary = validateLifiBitcoinPsbt(psbtHex, bitcoinAddress, bitcoinPublicKey);
+        if (!btcPsbt || btcPsbt.feeSats !== summary.feeSats || btcPsbt.inputCount !== summary.inputCount) {
+          throw new Error("The Bitcoin transaction changed since you reviewed the quote. Request a fresh quote and review it before signing.");
+        }
+        if (Date.now() - quoteAt > 30_000) throw new Error("The quote expired before signing. Request a fresh quote; no Bitcoin was sent.");
+        setNotice(
+          "Confirm the Bitcoin transaction in your wallet (Privy signs each input hash). " +
+          "Network fee: " + formatBtc(summary.feeSats) + " BTC (" + summary.feeSats.toString() + " sats), " +
+          "minimum received: " + formatUnits(BigInt(quote.estimate.toAmountMin), to.decimals) + " " + to.symbol + " on " + chainNameForId(to.chainId) + "."
+        );
+        setTxHash("");
+        const signed = await signPsbtP2wpkh({
+          psbtHex,
+          address: bitcoinAddress,
+          publicKey: bitcoinPublicKey,
+          signHash: signBitcoinHash,
+        });
+        let txid: string;
+        try {
+          txid = await broadcastBitcoinTransaction(signed.txHex);
+        } catch (broadcastError) {
+          const message = broadcastError instanceof Error ? broadcastError.message : String(broadcastError);
+          if (/rejected/i.test(message)) throw broadcastError;
+          setUnknownOutcome({ hash: signed.txid });
+          setTxHash(signed.txid);
+          throw new Error(
+            "Bitcoin transaction signed but the broadcast reply was lost: outcome unknown. Check " +
+            signed.txid + " on mempool.space before retrying; signing stays locked until you confirm you checked."
+          );
+        }
+        setNotice(
+          "Bitcoin transaction broadcast. It settles into " + to.symbol + " on " + chainNameForId(to.chainId) +
+          " at the quoted minimum. Tx: " + txid
+        );
+        setTxHash(txid);
+        setPendingApproval(null);
+        setBalanceRefresh((value) => value + 1);
+        invalidateQuote();
+        setAmount("");
+        return;
+      }
       if (chainId !== swapChainId) await switchChain(swapChainId);
       const activeBrowser = new BrowserProvider(provider as unknown as Eip1193Provider);
       const signer = await activeBrowser.getSigner();
@@ -787,7 +948,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       inFlight.current = false;
       setBusy(false);
     }
-  }, [account, acknowledgeUnverified, amount, chainId, from, impactConfirmed, invalidateQuote, needsFreshReview, provider, quote, quoteAt, quoteImpact, quoteSnapshot, slippage, switchChain, to, unknownOutcome, unverified]);
+  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, btcPsbt, chainId, from, impactConfirmed, invalidateQuote, needsFreshReview, provider, quote, quoteAt, quoteImpact, quoteSnapshot, signBitcoinHash, slippage, switchChain, to, unknownOutcome, unverified]);
 
   const revokeApproval = useCallback(async (target: PendingApproval) => {
     if (!provider || !account || inFlight.current || unknownOutcome) {
@@ -866,7 +1027,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       };
     });
   const shortChainName = (id: number) => id === BITCOIN_CHAIN_ID ? "Bitcoin" : evmChainById(id)?.short ?? chainNameForId(id);
-  const fromNativeSymbol = evmChainById(from.chainId)?.nativeSymbol ?? "ETH";
+  const fromNativeSymbol = from.chainId === BITCOIN_CHAIN_ID ? "BTC" : evmChainById(from.chainId)?.nativeSymbol ?? "ETH";
 
   return (
     <div className="grid gap-8 lg:grid-cols-[1.05fr_.95fr]">
@@ -880,7 +1041,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             <RefreshCw size={16} aria-hidden="true" className={loadingTokens ? "animate-spin" : ""} />
           </button>
         </div>
-        <p className="mt-2 text-[12px] leading-6 text-mute">Trade tokens on Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche — same chain or across chains — and buy Bitcoin with an EVM token. One EVM wallet address works on every chain. PLUCO adds no swap fee; routing fees are shown in the quote before you sign.</p>
+        <p className="mt-2 text-[12px] leading-6 text-mute">Trade tokens on Base, Ethereum, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche — same chain or across chains — buy Bitcoin with an EVM token, or sell Bitcoin from your account&apos;s Bitcoin wallet for an EVM token. One EVM wallet address works on every chain. PLUCO adds no swap fee; routing fees are shown in the quote before you sign.</p>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <div>
@@ -992,17 +1153,17 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             <button type="button" disabled={connecting} aria-expanded={showConnect} onClick={() => setShowConnect((value) => !value)} className="btn btn-secondary w-full disabled:opacity-50">{connecting ? "Connecting…" : "Connect wallet — choose how"}</button>
             {showConnect ? <WalletButtons /> : null}
           </div>
-        ) : chainId !== from.chainId ? (
+        ) : from.chainId !== BITCOIN_CHAIN_ID && chainId !== from.chainId ? (
           <button type="button" onClick={() => void switchChain(from.chainId).catch((error) => setFailure(errorMessage(error)))} className="btn mt-5 w-full"><ArrowRightLeft size={16} aria-hidden="true" />Switch to {fromChainName}</button>
         ) : quote && quoteFresh ? (
           TRADING_ENABLED
-            ? <button type="button" disabled={busy || Boolean(unknownOutcome) || needsFreshReview || Boolean(quoteImpact && (quoteImpact.level === "confirm" || quoteImpact.level === "no-reference") && !impactConfirmed)} onClick={() => void executeSwap()} className="btn mt-5 w-full disabled:opacity-50">{busy ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : <Check size={16} aria-hidden="true" />} {busy ? "Processing…" : "Confirm swap in wallet"}</button>
+            ? <button type="button" disabled={busy || Boolean(unknownOutcome) || needsFreshReview || Boolean(quoteImpact && (quoteImpact.level === "confirm" || quoteImpact.level === "no-reference") && !impactConfirmed)} onClick={() => void executeSwap()} className="btn mt-5 w-full disabled:opacity-50">{busy ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : <Check size={16} aria-hidden="true" />} {busy ? "Processing…" : from.chainId === BITCOIN_CHAIN_ID ? "Sign & send Bitcoin payment" : "Confirm swap in wallet"}</button>
             : <button type="button" disabled className="btn mt-5 w-full cursor-not-allowed opacity-50">Trading not enabled</button>
         ) : (
           <button type="button" disabled={loadingQuote || loadingTokens || !to || busy} onClick={() => void getQuote()} className="btn mt-5 w-full disabled:opacity-50">{loadingQuote ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : null}{loadingQuote ? "Finding a route…" : "Get swap quote"}</button>
         )}
         {quote && <button type="button" onClick={() => void getQuote()} disabled={loadingQuote || busy} className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-1.5 text-center text-[11px] text-mute underline underline-offset-4 hover:text-paper"><RefreshCw size={14} aria-hidden="true" className={loadingQuote ? "animate-spin" : ""} />Refresh quote</button>}
-        <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[10px] leading-5 text-faint"><Clock size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{fromChainName} gas is paid in {fromNativeSymbol}. Quotes expire after 30 seconds. Review the exact transaction in your wallet before signing.</span></p>
+        <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[10px] leading-5 text-faint"><Clock size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{from.chainId === BITCOIN_CHAIN_ID ? "Bitcoin network fees are paid in BTC from your Bitcoin wallet. Quotes expire after 30 seconds. Review the exact transaction before signing." : fromChainName + " gas is paid in " + fromNativeSymbol + ". Quotes expire after 30 seconds. Review the exact transaction in your wallet before signing."}</span></p>
       </section>
 
       <aside className="space-y-5">
@@ -1013,9 +1174,12 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
               <div className="flex justify-between gap-4"><span className="text-mute">Route</span><span>{from.symbol} on {fromChainName} → {to?.symbol} on {toChainName}</span></div>
               <div className="flex justify-between gap-4"><span className="text-mute">Expected output (exact)</span><span className="num break-all text-right text-paper">{formatUnits(BigInt(quote.estimate.toAmount), to?.decimals || 18)} {to?.symbol}</span></div>
               <div className="flex justify-between gap-4"><span className="text-mute">Minimum received (exact, {slippage}% slippage)</span><span className="num break-all text-right text-paper">{formatUnits(BigInt(quote.estimate.toAmountMin), to?.decimals || 18)} {to?.symbol}</span></div>
-              {from.address !== NATIVE && quote.estimate.approvalAddress ? <div className="flex justify-between gap-4"><span className="text-mute">Approval spender</span><span className="num break-all text-right text-paper">{quote.estimate.approvalAddress} (verified LI.FI)</span></div> : null}
-              <div className="flex justify-between gap-4"><span className="text-mute">Router destination</span><span className="num break-all text-right text-paper">{quote.transactionRequest.to} (verified LI.FI diamond)</span></div>
-              {from.address !== NATIVE && quote.estimate.approvalAddress && existingAllowance !== null && existingAllowance > BigInt(quote.action.fromAmount) ? (
+              {from.chainId !== BITCOIN_CHAIN_ID && from.address !== NATIVE && quote.estimate.approvalAddress ? <div className="flex justify-between gap-4"><span className="text-mute">Approval spender</span><span className="num break-all text-right text-paper">{quote.estimate.approvalAddress} (verified LI.FI)</span></div> : null}
+              {from.chainId === BITCOIN_CHAIN_ID
+                ? <div className="flex justify-between gap-4"><span className="text-mute">Bitcoin transaction</span><span className="text-right">PSBT · {btcPsbt ? btcPsbt.inputCount + " input" + (btcPsbt.inputCount === 1 ? "" : "s") : "signed in your Bitcoin wallet"}</span></div>
+                : <div className="flex justify-between gap-4"><span className="text-mute">Router destination</span><span className="num break-all text-right text-paper">{quote.transactionRequest.to} (verified LI.FI diamond)</span></div>}
+              {btcPsbt ? <div className="flex justify-between gap-4"><span className="text-mute">Bitcoin network fee</span><span className="num text-right text-paper">{formatBtc(btcPsbt.feeSats)} BTC ({btcPsbt.feeSats.toString()} sats)</span></div> : null}
+              {from.chainId !== BITCOIN_CHAIN_ID && from.address !== NATIVE && quote.estimate.approvalAddress && existingAllowance !== null && existingAllowance > BigInt(quote.action.fromAmount) ? (
                 <div className="rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[11px] leading-5 text-amber-100">
                   Existing allowance warning: spender {quote.estimate.approvalAddress} can already pull up to {formatUnits(existingAllowance, from.decimals)} {from.symbol} — more than this swap needs. That excess persists until revoked.
                   <button type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => account && void revokeApproval({ token: from.address, symbol: from.symbol, spender: quote.estimate.approvalAddress!, account, decimals: from.decimals, chainId: from.chainId })} className="mt-2 flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper disabled:opacity-50">Revoke allowance (approve 0)</button>
@@ -1036,7 +1200,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           )}
         </section>
 
-        {!hideAssets && <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
+        {!hideAssets && from.chainId !== BITCOIN_CHAIN_ID && <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
           <div className="flex items-center justify-between"><h3 className="flex items-center gap-2 text-[15px] font-semibold"><Coins size={16} aria-hidden="true" className="text-mute" />{fromChainName} assets</h3><span className="text-[10px] text-mute">{curatedUi.length} curated</span></div>
           <p className="mt-2 text-[11px] leading-5 text-mute">Curated assets on {fromChainName} from the verified routing token list. The list is not a complete registry of {fromChainName} tokens; use contract lookup for other assets.</p>
           <div className="mt-4 grid grid-cols-2 gap-2">
