@@ -10,10 +10,12 @@ import {
   readChainId,
   subscribeInjected,
   switchToBase as switchProviderToBase,
+  switchToChain as switchProviderToChain,
   type InjectedProvider,
   type WalletOption,
 } from "@/lib/injected-wallet";
 import { loadChainConfig } from "@/lib/chain-config";
+import { evmChainById, isSupportedEvmChainId } from "@/lib/chains";
 import type { PrivyControls, PrivyLoginMethod, PrivySession } from "@/components/account/privy-bridge";
 import type { WalletAppId } from "@/lib/wallet-apps";
 import { WalletConnectModal } from "@/components/account/walletconnect-modal";
@@ -25,6 +27,7 @@ import { setActiveWalletContext } from "@/lib/wallet-session";
 const PrivyBridge = dynamic(() => import("@/components/account/privy-bridge"), { ssr: false });
 
 export type EmailWalletStatus = "loading" | "setup" | "ready" | "error";
+export type RecoveryKind = "evm" | "bitcoin";
 
 type WalletState = {
   account: string | null;
@@ -38,12 +41,15 @@ type WalletState = {
   emailWallet: EmailWalletStatus;
   /** True when the active wallet is the automatically created email/Google embedded wallet. */
   isEmbeddedWallet: boolean;
+  /** The account's ONE Bitcoin wallet address (Privy embedded accounts), or null. */
+  bitcoinAddress: string | null;
   connect: (id?: string) => Promise<void>;
   disconnect: () => void;
   switchToBase: () => Promise<void>;
+  /** Switch to any supported EVM chain (Base, Ethereum, Arbitrum, Optimism, Polygon, BNB, Avalanche). */
   switchChain: (chainId: number) => Promise<void>;
   /** Open the provider's guarded recovery export (phrase/private key) for the embedded wallet. */
-  exportRecovery: () => Promise<void>;
+  exportRecovery: (kind?: RecoveryKind) => Promise<void>;
 };
 
 type SelectedWallet = WalletOption & { disconnectSdk?: () => Promise<void> };
@@ -138,6 +144,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   // idle — except a stored/intended Privy session, which loads at once
   // so restore is never delayed. Log in queues until the bridge is ready.
   const [privyWanted, setPrivyWanted] = useState(false);
+  const [bitcoinAddress, setBitcoinAddress] = useState<string | null>(null);
   useEffect(() => {
     if (privyWanted) return;
     if (storedWallet() === "privy" || privyIntent()) {
@@ -373,6 +380,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setSelected(null);
     setAccount(null);
     setChainId(null);
+    setBitcoinAddress(null);
     setConnecting(false);
     setError(null);
   }, [clearPrivyTimeout]);
@@ -411,6 +419,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const onPrivyControls = useCallback((controls: PrivyControls | null) => {
     privyControls.current = controls;
     setPrivyReady(Boolean(controls?.ready));
+    setBitcoinAddress(controls?.bitcoinAddress ?? null);
     if (controls?.ready) {
       setPrivyFailed(false);
       const queued = queuedPrivyMethod.current;
@@ -598,7 +607,25 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, [options, privyAppId, privyFailed, selectSession, clearPrivyTimeout]);
 
   const switchChain = useCallback(async (target: number) => {
-    if (target !== BASE_CHAIN_ID) throw new Error("Only Base mainnet is supported.");
+    if (!isSupportedEvmChainId(target)) throw new Error("That chain is not supported.");
+    const chain = evmChainById(target);
+    if (!chain) throw new Error("That chain is not supported.");
+    if (!selected) throw new Error("Connect a wallet first.");
+    const currentGeneration = generation.current;
+    try {
+      await switchProviderToChain(selected.provider, chain);
+      const currentChain = await readChainId(selected.provider);
+      if (generation.current !== currentGeneration) throw new Error("Wallet connection changed. Reconnect before transacting.");
+      if (currentChain !== target) throw new Error("The wallet is not on " + chain.name + ". No transaction was sent.");
+      setChainId(currentChain);
+      setError(null);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not switch to " + chain.name + ".");
+      throw error;
+    }
+  }, [selected]);
+
+  const switchToBase = useCallback(async () => {
     if (!selected) throw new Error("Connect a wallet first.");
     const currentGeneration = generation.current;
     try {
@@ -613,8 +640,6 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       throw error;
     }
   }, [selected]);
-
-  const switchToBase = useCallback(() => switchChain(BASE_CHAIN_ID), [switchChain]);
   // Stable identity so the modal's focus trap does not re-fire on renders.
   const cancelWalletConnect = useCallback(() => {
     wcAbort.current?.();
@@ -622,15 +647,27 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // Recovery export (phrase / private key) for the automatically created
-  // email wallet. The provider assembles it in its own isolated window;
-  // PLUCO never receives, displays in its DOM, or stores the phrase/key.
-  const exportRecovery = useCallback(async () => {
+  // email wallet and its Bitcoin wallet. The provider assembles it in its
+  // own isolated window; PLUCO never receives, displays in its DOM, or
+  // stores the phrase/key.
+  const exportRecovery = useCallback(async (kind: RecoveryKind = "evm") => {
     const current = selectedRef.current;
     if (!current || current.rdns !== "privy") {
       throw new Error("Recovery export is only available for your email wallet.");
     }
     const controls = privyControls.current;
-    if (!controls?.exportWallet) {
+    if (!controls) {
+      throw new Error("Recovery export is not available right now. Reload the page and try again.");
+    }
+    if (kind === "bitcoin") {
+      if (!controls.exportBitcoin) {
+        throw new Error("Bitcoin recovery export is not available right now. Reload the page and try again.");
+      }
+      if (!controls.bitcoinAddress) throw new Error("Your Bitcoin wallet is not ready yet.");
+      await controls.exportBitcoin(controls.bitcoinAddress);
+      return;
+    }
+    if (!controls.exportWallet) {
       throw new Error("Recovery export is not available right now. Reload the page and try again.");
     }
     if (!accountRef.current) throw new Error("Connect your email wallet first.");
@@ -656,12 +693,13 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     activeName: selected?.name ?? null,
     emailWallet,
     isEmbeddedWallet: selected?.rdns === "privy",
+    bitcoinAddress,
     connect,
     disconnect,
     switchToBase,
     switchChain,
     exportRecovery,
-  }), [account, selected, chainId, connecting, error, options, emailWallet, connect, disconnect, switchToBase, switchChain, exportRecovery]);
+  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, connect, disconnect, switchToBase, switchChain, exportRecovery]);
 
   return (
     <WalletContext.Provider value={value}>
