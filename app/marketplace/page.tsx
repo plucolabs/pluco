@@ -8,7 +8,7 @@ import { LiveListings } from "@/components/marketing/live-listings";
 export const metadata: Metadata = pageMetadata({
   title: "Marketplace",
   description:
-    "Artwork listed on the PLUCO marketplace on Base — up to the newest 100 active listings scanned per marketplace, settling onchain in ETH.",
+    "Artwork listed on the PLUCO marketplace on Base, settling onchain in ETH.",
   path: "/marketplace/",
 });
 
@@ -17,8 +17,8 @@ export default function MarketplacePage() {
     <main>
       <PageHero
         eyebrow="Marketplace"
-        title="One market for art on Base."
-        body="Listings settle onchain through the PLUCO marketplace on Base, drawn from up to the newest 100 active listings scanned per marketplace (more may exist beyond the scan). The seller keeps the token until it sells. Creator royalties are honoured on PLUCO marketplace resales; other venues may not honour EIP-2981. The marketplace fee is currently 2.5%, capped at 5% in the contract, and read live in the app."
+        title="One market for art."
+        body="Listings settle onchain through the PLUCO marketplace on Base. The seller keeps the token until it sells. Creator royalties are honoured on PLUCO marketplace resales; other venues may not honour EIP-2981. The marketplace fee is currently 2.5%, capped at 5% in the contract, and read live in the app."
       />
       <section className="wrap py-16">
         <LiveListings max={100} />

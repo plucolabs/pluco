@@ -6,7 +6,7 @@ import { pageMetadata } from "@/lib/seo";
 // /collections/<address>/ (also disallowed in robots.ts).
 export const metadata: Metadata = pageMetadata({
   title: "Collection",
-  description: "Artwork collection on Base, minted and traded on PLUCO.",
+  description: "Artwork collection minted and traded on PLUCO.",
   path: "/collections/view/",
   noindex: true,
 });

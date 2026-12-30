@@ -6,7 +6,7 @@ import { ItemDetail } from "@/components/market/item-detail";
 
 export const metadata: Metadata = pageMetadata({
   title: "Item",
-  description: "Artwork on Base, traded on PLUCO.",
+  description: "Artwork listed and traded on the PLUCO marketplace.",
   path: "/items/view/",
   noindex: true,
 });

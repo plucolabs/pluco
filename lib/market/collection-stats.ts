@@ -16,17 +16,17 @@ const CATALOG_SCAN_CAP_PER_MARKETPLACE = 220;
 
 /** Disclosure for any count/floor derived from the capped catalog scan. */
 export const CATALOG_SCAN_NOTE =
-  `Counts and floors cover the newest ${CATALOG_SCAN_CAP_PER_MARKETPLACE} active listings scanned per marketplace; older active listings beyond that scan are not included.`;
+  "Counts and floors are from recent listings; older active listings are not included.";
 
 /** Blocks read per activity window (Base mints a block about every 2 seconds). */
 export const ACTIVITY_WINDOW_BLOCKS = 2000;
 
 /** Honest label for the activity window: 2,000 blocks x ~2s is about 66 minutes. */
-export const ACTIVITY_WINDOW_LABEL = "last ~66 minutes of blocks (2,000 blocks)";
+export const ACTIVITY_WINDOW_LABEL = "last ~66 minutes";
 
 /** Disclosure for sales/volume derived from the activity window. */
 export const ACTIVITY_STATS_NOTE =
-  "Sales and volume cover only the " + ACTIVITY_WINDOW_LABEL + ". \u2014 means no sale was read for that collection in the window, not a lifetime total.";
+  "Sales and volume cover only the " + ACTIVITY_WINDOW_LABEL + " \u2014 not a lifetime total.";
 
 export const EMPTY_ACTIVITY_STATS: CollectionActivityStats = {
   sales: 0,
@@ -105,9 +105,9 @@ export function traitFacetsFor(items: MarketItem[]): { type: string; values: { v
 
 /** Disclosure for protocol-earnings figures derived from the activity window. */
 export const PROTOCOL_EARNINGS_NOTE =
-  "Fees and royalties are the amounts recorded in the marketplace sale events themselves, summed over only the " +
+  "Fees and royalties are summed from marketplace sale events over the " +
   ACTIVITY_WINDOW_LABEL +
-  ". Lifetime totals would need an indexer over every block since deployment, so they are not claimed here.";
+  ", not lifetime totals.";
 
 /**
  * Protocol earnings from activity events: only sale events count, and only

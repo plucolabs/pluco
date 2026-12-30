@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 export const metadata: Metadata = pageMetadata({
   title: "About",
   description:
-    "PLUCO is an open marketplace for digital art on Base: deployed registry and marketplace contracts, explicit ownership, and fees stated before you sign.",
+    "PLUCO is an open marketplace for digital art: deployed registry and marketplace contracts on Base, explicit ownership, and fees stated before you sign.",
   path: "/about/",
 });
 
@@ -38,8 +38,8 @@ export default function AboutPage() {
     <main>
       <PageHero
         eyebrow="About"
-        title="An open market for art on Base."
-        body="PLUCO is an open marketplace for digital art on Base, bringing artwork, collections and onchain ownership together."
+        title="An open market for art."
+        body="PLUCO is an open marketplace for digital art, bringing artwork, collections and onchain ownership together. The marketplace contracts are on Base mainnet; your wallet works across EVM chains and Bitcoin."
       />
 
       <section className="wrap py-16">

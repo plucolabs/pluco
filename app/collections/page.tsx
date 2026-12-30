@@ -6,7 +6,7 @@ import { CollectionsView } from "@/components/market/collections-view";
 export const metadata: Metadata = pageMetadata({
   title: "Collections",
   description:
-    "Browse PLUCO collections read live from Base: floors and listed counts from the newest 220 active listings scanned per marketplace; sales cover ~66 minutes.",
+    "Browse PLUCO collections: live floors and listed counts from recent listings, with sales from the last ~66 minutes.",
   path: "/collections/",
 });
 
@@ -18,9 +18,9 @@ export default function CollectionsPage() {
           <p className="eyebrow">Discover</p>
           <h1 className="mt-3 text-[34px] leading-[1.05] sm:text-[44px]">Collections</h1>
           <p className="mt-3 max-w-[560px] text-[13.5px] leading-6 text-mute">
-            Collections registered on Base, with live floor and listing stats from the newest 220
-            active listings scanned per marketplace; sales and volume cover roughly the last 66
-            minutes. Metrics the contracts do not expose are shown as unknown, never estimated.
+            Collections registered on Base, with live floor and listing stats from recent
+            listings; sales and volume cover the last ~66 minutes. Metrics the contracts do
+            not expose are shown as unknown, never estimated.
           </p>
         </div>
       </section>

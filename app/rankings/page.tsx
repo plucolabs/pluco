@@ -5,7 +5,7 @@ import { RankingsView } from "@/components/market/rankings-view";
 export const metadata: Metadata = pageMetadata({
   title: "Rankings",
   description:
-    "PLUCO collections ranked from live data: floors and listed counts from the newest 220 active listings scanned per marketplace, sales from the last ~66 minutes.",
+    "PLUCO collections ranked from live data: floors and listed counts from recent listings, sales from the last ~66 minutes.",
   path: "/rankings/",
 });
 
@@ -17,7 +17,7 @@ export default function RankingsPage() {
           <p className="eyebrow">Rankings</p>
           <h1 className="mt-3 text-[34px] leading-[1.05] sm:text-[44px]">Top collections</h1>
           <p className="mt-3 max-w-[620px] text-[13px] leading-6 text-mute">
-            Collections ranked using available live marketplace data — floors and listed counts from the newest 220 active listings scanned per marketplace, sales and volume from roughly the last 66 minutes. Metrics not exposed by the contracts are not estimated.
+            Collections ranked using available live marketplace data — floors and listed counts from recent listings, sales and volume from the last ~66 minutes. Metrics not exposed by the contracts are not estimated.
           </p>
         </div>
       </section>
