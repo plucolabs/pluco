@@ -1,30 +1,35 @@
 "use client";
 
 /**
- * Portfolio: the connected account's wallet across every supported chain.
+ * Portfolio: the account's EVM Wallet — one wallet across every supported
+ * EVM chain and Bitcoin.
  *
- * ONE EVM address works on Base, Ethereum, Arbitrum, Optimism, Polygon,
- * BNB Smart Chain and Avalanche — each chain card reads its own native
- * balance and curated verified tokens from that chain's RPC. ONE Bitcoin
- * wallet per embedded account shows its BTC address, QR, confirmed
- * balance (mempool.space) and explorer link. The legacy device wallet —
- * stored only in this browser — is kept below, clearly labelled.
+ * ONE EVM address works on every EVM chain below; the account wallet also
+ * holds Bitcoin at its Bitcoin address. Both are one wallet: one balance
+ * list (grouped and filterable by chain, with the total in one place), one
+ * Receive (network picker covering every EVM chain and Bitcoin), one Send
+ * (any asset, BTC included), one recovery section, and the trade page.
+ * The legacy device wallet is kept below, recovery-only.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatUnits } from "ethers";
 import { Check, Copy, ExternalLink, Loader2, QrCode, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { BitcoinSend } from "@/components/account/bitcoin-send";
 import { WalletPanel } from "@/components/account/wallet-panel";
 import { EmbeddedWalletSetup } from "@/components/account/embedded-wallet-setup";
 import { WalletButtons } from "@/components/account/wallet-buttons";
+import { WalletRecovery } from "@/components/account/wallet-recovery";
+import { WalletSend, type WalletSendAsset } from "@/components/account/wallet-send";
 import { useWallet } from "@/components/account/wallet-provider";
 import { AddressQr } from "@/components/account/address-qr";
 import { TokenIcon } from "@/components/ui/token-icon";
 import { ChainIcon } from "@/components/ui/chain-icon";
 import {
+  BITCOIN_CHAIN_ID,
   BITCOIN_EXPLORER,
+  BITCOIN_LOGO,
+  BITCOIN_TOKEN_ADDRESS,
   EVM_CHAINS,
   chainKeyForId,
   chainNameForId,
@@ -54,9 +59,7 @@ export default function AppWallet() {
     activeName,
     chainId,
     bitcoinAddress,
-    bitcoinPublicKey,
     bitcoinUnavailable,
-    signBitcoinHash,
     isEmbeddedWallet,
     error: walletError,
   } = useWallet();
@@ -66,14 +69,14 @@ export default function AppWallet() {
   const [holdings, setHoldings] = useState<Record<number, Loaded>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [bitcoin, setBitcoin] = useState<{ state: "idle" | "loading" | "ready" | "failed"; stats?: BitcoinAddressStats; error?: string }>({ state: "idle" });
-  const [btcCopied, setBtcCopied] = useState(false);
-  const [btcShowQr, setBtcShowQr] = useState(false);
+  const [chainFilter, setChainFilter] = useState<"all" | number>("all");
+  const [receiveChain, setReceiveChain] = useState<number>(8453);
+  const [receiveCopied, setReceiveCopied] = useState(false);
+  const [receiveQr, setReceiveQr] = useState(false);
   const priceFeed = useTokenPrices();
   const generation = useRef(0);
   const previousAccount = useRef<string | null>(account);
 
-  // Account-switch generation guard: clear the previous account's
-  // balances immediately and discard any read that lands after a switch.
   useEffect(() => {
     if (previousAccount.current !== account) {
       previousAccount.current = account;
@@ -82,9 +85,11 @@ export default function AppWallet() {
         setHoldings({});
         setBitcoin({ state: "idle" });
         setCopied(false);
-        setBtcCopied(false);
+        setReceiveCopied(false);
         setShowQr(false);
-        setBtcShowQr(false);
+        setReceiveQr(false);
+        setChainFilter("all");
+        setReceiveChain(8453);
       });
     }
   }, [account]);
@@ -157,17 +162,86 @@ export default function AppWallet() {
   const currentChainName = chainId === null ? "network unknown" : chainNameForId(chainId);
   const currentChainKey = chainId === null ? null : chainKeyForId(chainId);
 
+  let knownTotalUsd = 0;
+  let hasPriced = false;
+  let hasUnpriced = false;
+  if (account) {
+    for (const chain of EVM_CHAINS) {
+      const loaded = holdings[chain.chainId];
+      if (loaded?.state !== "ready") continue;
+      for (const { token, raw } of loaded.data.tokens) {
+        if (raw === null || raw <= 0n) continue;
+        if (chain.chainId === 8453) {
+          const units = Number(formatUnits(raw, token.decimals));
+          const price = priceFor(priceFeed, token.address);
+          const usd = usdValue(units, price) ?? (token.address === "0x0000000000000000000000000000000000000000" ? usdValue(units, basePrice) : null);
+          if (usd !== null) {
+            knownTotalUsd += usd;
+            hasPriced = true;
+          } else {
+            hasUnpriced = true;
+          }
+        } else {
+          hasUnpriced = true;
+        }
+      }
+    }
+    if (bitcoin.state === "ready" && bitcoin.stats && bitcoin.stats.balanceSats > 0n) hasUnpriced = true;
+  }
+
+  const sendAssets: WalletSendAsset[] = [];
+  if (account) {
+    for (const chain of EVM_CHAINS) {
+      const loaded = holdings[chain.chainId];
+      if (loaded?.state !== "ready") continue;
+      for (const { token, raw } of loaded.data.tokens) {
+        if (raw === null || raw <= 0n) continue;
+        sendAssets.push({
+          key: chain.chainId + ":" + token.address,
+          chainId: chain.chainId,
+          address: token.address,
+          symbol: token.symbol,
+          name: token.name,
+          decimals: token.decimals,
+          logo: token.logo,
+          balance: tokenAmount(raw, token.decimals),
+        });
+      }
+    }
+    if (isEmbeddedWallet && bitcoinAddress) {
+      sendAssets.push({
+        key: "bitcoin:btc",
+        chainId: BITCOIN_CHAIN_ID,
+        address: BITCOIN_TOKEN_ADDRESS,
+        symbol: "BTC",
+        name: "Bitcoin",
+        decimals: 8,
+        logo: BITCOIN_LOGO,
+        balance: bitcoin.state === "ready" && bitcoin.stats ? formatBtc(bitcoin.stats.balanceSats) : "—",
+      });
+    }
+  }
+
+  const visibleChains = EVM_CHAINS.filter((chain) => chainFilter === "all" || chainFilter === chain.chainId);
+  const showBitcoinGroup = chainFilter === "all" || chainFilter === BITCOIN_CHAIN_ID;
+  const receiveIsBitcoin = receiveChain === BITCOIN_CHAIN_ID;
+  const receiveAddress = receiveIsBitcoin ? bitcoinAddress : account;
+  const receiveLabel = receiveIsBitcoin ? "Bitcoin" : chainNameForId(receiveChain);
+
   return (
     <main className="max-w-[620px]">
       <p className="text-[11px] uppercase tracking-[.28em] text-faint">Portfolio</p>
-      <h1 className="mt-2 text-[24px] font-semibold text-paper">Your wallet</h1>
+      <h1 className="mt-2 text-[24px] font-semibold text-paper">EVM Wallet</h1>
+      <p className="mt-1.5 text-[12px] leading-6 text-mute">
+        One wallet for every supported EVM chain and Bitcoin. BTC is one asset of this wallet.
+      </p>
 
-      <section aria-label="Connected account" className="card mt-6 rounded-2xl p-5 sm:p-6">
+      <section aria-label="EVM Wallet" className="card mt-6 rounded-2xl p-5 sm:p-6">
         {account ? (
           <>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-[11px] text-faint">{activeName || "Connected account"}</p>
+                <p className="text-[11px] text-faint">{activeName || "EVM Wallet"}</p>
                 <p className="num mt-1.5 break-all text-[13.5px] text-paper">{account}</p>
               </div>
               <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-[11px] text-body">
@@ -176,9 +250,9 @@ export default function AppWallet() {
               </span>
             </div>
             <p className="mt-3 text-[12px] leading-6 text-mute">
-              This one EVM address works on every chain below — same wallet, same address, no bridge needed to
-              hold tokens on any of them. Your wallet is currently on {currentChainName}; trading switches
-              networks for the chain you pay from.
+              One wallet, one EVM address that works on every supported chain — same wallet, same address, no bridge
+              needed to hold tokens on any of them — and Bitcoin held at the wallet&apos;s Bitcoin address. Your
+              wallet is currently on {currentChainName}; trading switches networks for the chain you pay from.
             </p>
 
             <div className="mt-4 flex flex-wrap gap-2">
@@ -231,10 +305,8 @@ export default function AppWallet() {
           <>
             <h2 className="text-[16px] font-semibold text-paper">Log in or sign up</h2>
             <p className="mt-1.5 text-[12.5px] leading-6 text-mute">
-              Continue with email, Google or a passkey and a wallet is created for you —
-              one EVM wallet that works on Base, Ethereum, Arbitrum, Optimism, Polygon,
-              BNB Smart Chain and Avalanche, plus one Bitcoin wallet — synced across
-              devices. Or connect a wallet app.
+              Continue with email, Google or a passkey and an EVM Wallet is created for you — one wallet holding every
+              supported EVM-chain token plus Bitcoin, synced across devices. Or connect a wallet app.
             </p>
             <WalletButtons className="mt-4" />
           </>
@@ -242,27 +314,59 @@ export default function AppWallet() {
       </section>
 
       {account ? (
-        <section aria-label="Balances across chains" className="mt-8">
+        <section aria-label="Balances" className="mt-8">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-[16px] font-semibold text-paper">Balances across chains</h2>
+            <h2 className="text-[16px] font-semibold text-paper">Balances</h2>
             <LiveIndicator feed={priceFeed} />
           </div>
           <p className="mt-1.5 text-[12px] leading-6 text-mute">
-            Each chain reads its own native balance and the verified tokens we track on it. A failed read
-            shows as unknown (—), never as zero.
+            One list for the whole EVM Wallet: every supported EVM chain plus Bitcoin. Each chain reads its own
+            native balance and the verified tokens we track on it; a failed read shows as unknown (—), never as zero.
           </p>
+
+          <div className="mt-4 flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-line bg-surface p-5">
+            <div>
+              <p className="text-[11px] uppercase tracking-[.18em] text-faint">Total value</p>
+              <p className="num mt-1.5 text-[24px] font-semibold text-paper">
+                {hasPriced ? "≈ " + formatTokenPrice(knownTotalUsd) : "—"}
+              </p>
+              <p className="mt-1 text-[11px] leading-5 text-mute">
+                {hasUnpriced
+                  ? "Priced assets only — some held assets on other chains or Bitcoin have no price feed yet."
+                  : hasPriced
+                    ? "All held assets are priced."
+                    : "No priced holdings yet."}
+              </p>
+            </div>
+            <label className="grid gap-1 text-[11px] text-mute">
+              Chain
+              <select
+                value={String(chainFilter)}
+                onChange={(event) => setChainFilter(event.target.value === "all" ? "all" : Number(event.target.value))}
+                className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+              >
+                <option value="all">All chains</option>
+                <option value={String(BITCOIN_CHAIN_ID)}>Bitcoin</option>
+                {EVM_CHAINS.map((chain) => (
+                  <option key={chain.chainId} value={String(chain.chainId)}>{chain.name}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
           <div className="mt-4 grid gap-4">
-            {EVM_CHAINS.map((chain) => {
+            {visibleChains.map((chain) => {
               const loaded = holdings[chain.chainId];
               const key = chain.key;
               const ready = loaded?.state === "ready" ? loaded.data : null;
-              const nativeRow = ready?.tokens.find((row) => row.token.address.toLowerCase() === "0x0000000000000000000000000000000000000000");
+              const nativeAddress = chain.nativeTokenAddress.toLowerCase();
+              const nativeRow = ready?.tokens.find((row) => row.token.address.toLowerCase() === nativeAddress);
               const nativeFormatted = nativeRow?.raw != null ? formatUnits(nativeRow.raw, chain.nativeDecimals) : null;
               const nativeUsd = chain.chainId === 8453 && nativeFormatted !== null
                 ? usdValue(Number(nativeFormatted), basePrice)
                 : null;
               const tokenRows = (ready?.tokens ?? []).filter(
-                (row) => row.token.address.toLowerCase() !== "0x0000000000000000000000000000000000000000" && row.raw !== null && row.raw > 0n,
+                (row) => row.token.address.toLowerCase() !== nativeAddress && row.raw !== null && row.raw > 0n,
               );
               return (
                 <section key={chain.chainId} aria-label={chain.name + " balances"} className="rounded-2xl border border-line bg-surface p-5">
@@ -340,87 +444,149 @@ export default function AppWallet() {
                 </section>
               );
             })}
+
+            {showBitcoinGroup ? (
+              <section aria-label="Bitcoin balances" className="rounded-2xl border border-line bg-surface p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="flex items-center gap-2 text-[14px] font-semibold text-paper">
+                    <ChainIcon chain="bitcoin" size={20} /> Bitcoin
+                  </p>
+                  {bitcoinAddress ? (
+                    <a href={BITCOIN_EXPLORER + "/address/" + bitcoinAddress} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1 text-[11px] text-mute underline underline-offset-4 hover:text-paper">
+                      Explorer <ExternalLink size={12} aria-hidden="true" />
+                    </a>
+                  ) : null}
+                </div>
+                {bitcoinAddress ? (
+                  <>
+                    <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                      <TokenIcon symbol="BTC" address={BITCOIN_TOKEN_ADDRESS} size={26} chain="bitcoin" logoUrl={BITCOIN_LOGO} />
+                      <span className="num text-[20px] font-semibold text-paper">
+                        {bitcoin.state === "ready" && bitcoin.stats
+                          ? formatBtc(bitcoin.stats.balanceSats) + " BTC"
+                          : bitcoin.state === "loading" ? "… BTC" : "— BTC"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-5 text-mute">
+                      {bitcoin.state === "ready" && bitcoin.stats
+                        ? "Confirmed balance · " + bitcoin.stats.txCount + " transaction" + (bitcoin.stats.txCount === 1 ? "" : "s") + " · read from mempool.space"
+                        : bitcoin.state === "failed"
+                          ? (bitcoin.error || "Could not read the Bitcoin balance right now.")
+                          : "Reading confirmed balance from mempool.space…"}
+                    </p>
+                    <p className="num mt-3 break-all text-[12px] text-paper">{bitcoinAddress}</p>
+                    <button type="button" onClick={() => { setReceiveChain(BITCOIN_CHAIN_ID); setReceiveQr(true); }} className="btn-secondary mt-3 inline-flex min-h-11 items-center gap-1.5 text-[12px]">
+                      <QrCode size={13} aria-hidden="true" /> Receive BTC
+                    </button>
+                  </>
+                ) : bitcoinUnavailable ? (
+                  <p role="status" className="mt-2 text-[12px] leading-6 text-body">
+                    Bitcoin is unavailable right now: the sign-in project does not have Bitcoin extended-chain wallets
+                    enabled for this account. Your EVM assets are unaffected. Reloading the page retries.
+                  </p>
+                ) : isEmbeddedWallet ? (
+                  <p className="mt-2 text-[12px] leading-6 text-mute">
+                    Bitcoin is created automatically with your EVM Wallet. If it does not appear after a moment, reload
+                    the page — your EVM assets are unaffected.
+                  </p>
+                ) : (
+                  <p className="mt-2 text-[12px] leading-6 text-mute">
+                    Bitcoin is part of the email, Google or passkey EVM Wallet. An external wallet app keeps custody on
+                    its own chain; you can still buy BTC to a Bitcoin address from the trade page.
+                  </p>
+                )}
+              </section>
+            ) : null}
           </div>
         </section>
       ) : null}
 
-      {account && isEmbeddedWallet ? (
-        <section aria-label="Bitcoin wallet" className="mt-8 rounded-2xl border border-line bg-surface p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="flex items-center gap-2 text-[15px] font-semibold text-paper"><ChainIcon chain="bitcoin" size={20} /> Bitcoin wallet</p>
-            {bitcoinAddress ? (
-              <a href={BITCOIN_EXPLORER + "/address/" + bitcoinAddress} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1 text-[11px] text-mute underline underline-offset-4 hover:text-paper">
-                Explorer <ExternalLink size={12} aria-hidden="true" />
-              </a>
-            ) : null}
-          </div>
-          {bitcoinAddress ? (
+      {account ? (
+        <section aria-label="Receive" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+          <h2 className="text-[16px] font-semibold text-paper">Receive</h2>
+          <p className="mt-1.5 text-[12px] leading-6 text-mute">
+            Pick a network. Every EVM chain uses the same wallet address; Bitcoin uses the wallet&apos;s Bitcoin address.
+          </p>
+          <label className="mt-3 grid max-w-[480px] gap-1 text-[11px] text-mute">
+            Network
+            <select
+              value={String(receiveChain)}
+              onChange={(event) => { setReceiveChain(Number(event.target.value)); setReceiveCopied(false); }}
+              className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+            >
+              <option value={String(BITCOIN_CHAIN_ID)}>Bitcoin</option>
+              {EVM_CHAINS.map((chain) => (
+                <option key={chain.chainId} value={String(chain.chainId)}>{chain.name}</option>
+              ))}
+            </select>
+          </label>
+          {receiveIsBitcoin && !receiveAddress ? (
+            <p role="status" className="mt-3 text-[12px] leading-6 text-body">
+              {bitcoinUnavailable
+                ? "Bitcoin is unavailable right now: the sign-in project does not have Bitcoin extended-chain wallets enabled for this account. Your EVM assets are unaffected."
+                : isEmbeddedWallet
+                  ? "The wallet's Bitcoin address is still being created. Reload the page if it does not appear."
+                  : "Bitcoin is part of the email, Google or passkey EVM Wallet. An external wallet app keeps custody on its own chain."}
+            </p>
+          ) : receiveAddress ? (
             <>
-              <p className="mt-2 text-[12px] leading-6 text-mute">
-                Your account&apos;s own Bitcoin wallet, created with your account and restored on every login.
-                Receive BTC here, send BTC below, and buy or sell BTC for EVM tokens on the trade page.
+              <p className="num mt-3 break-all rounded-xl border border-line bg-ink p-4 text-[13px] text-paper">{receiveAddress}</p>
+              <p className="mt-2 text-[11px] leading-5 text-mute">
+                {receiveIsBitcoin
+                  ? "Send only Bitcoin to this address."
+                  : "Same address on every supported EVM chain — send only " + receiveLabel + " network assets to it."}
               </p>
-              <p className="num mt-3 break-all text-[12px] text-paper">{bitcoinAddress}</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" onClick={() => void copyText(bitcoinAddress, setBtcCopied)} className="btn-secondary">
-                  {btcCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                  {btcCopied ? "Copied" : "Copy BTC address"}
+                <button type="button" onClick={() => void copyText(receiveAddress, setReceiveCopied)} className="btn-secondary">
+                  {receiveCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  {receiveCopied ? "Copied" : receiveIsBitcoin ? "Copy BTC address" : "Copy address"}
                 </button>
-                <button type="button" onClick={() => setBtcShowQr((value) => !value)} aria-expanded={btcShowQr} className="btn-secondary">
-                  <QrCode size={13} aria-hidden="true" /> {btcShowQr ? "Hide QR" : "Show QR"}
+                <button type="button" onClick={() => setReceiveQr((value) => !value)} aria-expanded={receiveQr} className="btn-secondary">
+                  <QrCode size={13} aria-hidden="true" /> {receiveQr ? "Hide QR" : "Show QR"}
                 </button>
-                <button type="button" onClick={() => void loadBitcoin()} disabled={bitcoin.state === "loading"} className="btn-secondary disabled:opacity-60">
-                  <RefreshCw size={13} aria-hidden="true" className={bitcoin.state === "loading" ? "animate-spin" : undefined} /> Refresh BTC balance
-                </button>
+                <a
+                  className="btn-secondary"
+                  href={explorerAddressUrl(receiveChain, receiveAddress)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <ExternalLink size={13} aria-hidden="true" /> {receiveLabel} explorer
+                </a>
               </div>
-              {btcShowQr ? (
+              {receiveQr ? (
                 <div className="mt-4 border-t border-line pt-4">
-                  <AddressQr value={bitcoinAddress} label="Scan to send Bitcoin" />
+                  <AddressQr value={receiveAddress} label={receiveIsBitcoin ? "Scan to send Bitcoin" : "Scan to send on " + receiveLabel} />
                 </div>
               ) : null}
-              <p className="num mt-4 text-[22px] font-semibold text-paper">
-                {bitcoin.state === "ready" && bitcoin.stats
-                  ? formatBtc(bitcoin.stats.balanceSats) + " BTC"
-                  : bitcoin.state === "loading" ? "… BTC" : "— BTC"}
-              </p>
-              <p className="mt-1 text-[11px] leading-5 text-mute">
-                {bitcoin.state === "ready" && bitcoin.stats
-                  ? "Confirmed balance · " + bitcoin.stats.txCount + " transaction" + (bitcoin.stats.txCount === 1 ? "" : "s") + " · read from mempool.space"
-                  : bitcoin.state === "failed"
-                    ? (bitcoin.error || "Could not read the Bitcoin balance right now.")
-                    : "Reading confirmed balance from mempool.space…"}
-              </p>
-              <BitcoinSend
-                address={bitcoinAddress}
-                publicKey={bitcoinPublicKey}
-                signHash={signBitcoinHash}
-                unavailable={bitcoinUnavailable}
-                onSent={() => loadBitcoin()}
-              />
-              <p className="mt-3 text-[11px] leading-5 text-faint">
-                The recovery phrase and private key can be exported on the Connect page.
-              </p>
             </>
-          ) : bitcoinUnavailable ? (
-            <p role="status" className="mt-2 text-[12px] leading-6 text-body">
-              Bitcoin actions are unavailable right now: the sign-in project does not have Bitcoin
-              extended-chain wallets enabled for this account, so its Bitcoin wallet could not be loaded or
-              created. Your EVM wallet is unaffected. Reloading the page retries.
-            </p>
-          ) : (
-            <p className="mt-2 text-[12px] leading-6 text-mute">
-              Your Bitcoin wallet is created automatically with your account. If it does not appear after a
-              moment, reload the page — your EVM wallet is unaffected.
-            </p>
-          )}
+          ) : null}
         </section>
-      ) : account && !isEmbeddedWallet ? (
-        <section aria-label="Bitcoin wallet" className="mt-8 rounded-2xl border border-line bg-surface p-5">
-          <p className="flex items-center gap-2 text-[15px] font-semibold text-paper"><ChainIcon chain="bitcoin" size={20} /> Bitcoin wallet</p>
-          <p className="mt-2 text-[12px] leading-6 text-mute">
-            A Bitcoin wallet comes with the email, Google or passkey account wallet. An external wallet app
-            keeps custody on its own chain; you can still buy BTC to a Bitcoin address from the trade page.
+      ) : null}
+
+      {account ? (
+        <section aria-label="Send" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+          <h2 className="text-[16px] font-semibold text-paper">Send</h2>
+          <p className="mt-1.5 text-[12px] leading-6 text-mute">
+            Send any asset in your EVM Wallet — an EVM token on any supported chain or Bitcoin.
           </p>
+          <WalletSend assets={sendAssets} onSent={() => { void loadAll(); void loadBitcoin(); }} />
+        </section>
+      ) : null}
+
+      {account ? (
+        <section aria-label="Trade" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+          <h2 className="text-[16px] font-semibold text-paper">Trade</h2>
+          <p className="mt-1.5 text-[12px] leading-6 text-mute">
+            Swap and trade every token in your EVM Wallet across chains — BTC is just another token you can pay with or
+            receive into.
+          </p>
+          <Link href="/trade/" className="btn-secondary mt-3 inline-flex min-h-11 items-center">Open token market</Link>
+        </section>
+      ) : null}
+
+      {account && isEmbeddedWallet ? (
+        <section aria-label="EVM Wallet recovery" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+          <WalletRecovery />
         </section>
       ) : null}
 
