@@ -1,0 +1,31 @@
+"use client";
+
+/**
+ * Official chain mark (self-hosted SVG in public/chains, sourced from
+ * the LI.FI chain list which republishes each chain's own brand mark).
+ * Used wherever a chain is shown: portfolio, trading pair and badges.
+ */
+
+import { CHAIN_LOGOS, CHAIN_NAMES, type ChainKey } from "@/lib/chains";
+
+export function ChainIcon({
+  chain,
+  size = 16,
+  className = "",
+}: {
+  chain: ChainKey;
+  size?: number;
+  className?: string;
+}) {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={CHAIN_LOGOS[chain]}
+      alt={CHAIN_NAMES[chain]}
+      width={size}
+      height={size}
+      className={"shrink-0 rounded-full object-cover " + className}
+      style={{ width: size, height: size }}
+    />
+  );
+}
