@@ -54,9 +54,9 @@ test("gate wiring: config.json flag on, component reads it, no stale 0% claims",
   const config = JSON.parse(read("public/config.json"));
   assert.equal(config.lifiIntegratorFeeEnabled, true);
   const component = read("components/market/multi-chain-token-market.tsx");
-  assert.match(component, /applyLifiFeeParams\(params, lifiFeeEnabled\)/);
+  assert.match(component, /applyLifiFeeParams\(params, lifiFeeEnabled === true\)/);
   assert.match(component, /loadChainConfig\(\)/);
-  assert.match(component, /swapFeeDisclosure\(lifiFeeEnabled\)/);
+  assert.match(component, /swapFeeDisclosure\(lifiFeeEnabled === true\)/);
   assert.doesNotMatch(component, /PLUCO adds no swap fee;|PLUCO fee is 0%\. The LI\.FI/);
   for (const page of ["app/docs/page.tsx", "app/legal/page.tsx", "app/trade/page.tsx"]) {
     assert.doesNotMatch(read(page), /adds 0% swap fee/, page);

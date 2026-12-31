@@ -93,7 +93,7 @@ export default function AppExplore() {
         </ol>
       ) : null}
       {rows.length > visibleCount ? <button type="button" onClick={() => setVisibleCount((v) => v + 36)} className="btn-secondary mt-5 text-[12px]">Show {Math.min(36, rows.length - visibleCount)} more of {rows.length}</button> : null}
-      {!rows.length && loading ? (
+      {rows.length ? null : loading ? (
         <p className="mt-6 flex items-center gap-2 text-[13px] text-body" role="status">
           <Loader2 size={13} className="animate-spin" aria-hidden="true" /> Reading artwork…
         </p>

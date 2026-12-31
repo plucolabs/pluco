@@ -18,6 +18,9 @@ export function supabaseBrowser(): SupabaseClient {
     client = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL || FALLBACK_URL,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || FALLBACK_KEY,
+      // SIWE only: never parse/persist a session from URL fragments
+      // (session-fixation via crafted #access_token links).
+      { auth: { detectSessionInUrl: false, flowType: "pkce" } },
     );
   }
   return client;

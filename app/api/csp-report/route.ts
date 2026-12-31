@@ -14,8 +14,24 @@
 const MAX_BODY_BYTES = 16_384;
 const SAFE_TOKEN = /^[a-z][a-z0-9-]{0,63}$/;
 
+const DIRECTIVES = new Set([
+  "default-src","script-src","script-src-elem","script-src-attr","style-src","style-src-elem","style-src-attr",
+  "img-src","media-src","font-src","connect-src","frame-src","child-src","worker-src","object-src","base-uri",
+  "form-action","frame-ancestors","manifest-src","prefetch-src","navigate-to","report-to","report-uri","sandbox",
+  "upgrade-insecure-requests","block-all-mixed-content","require-trusted-types-for","trusted-types",
+]);
+const DISPOSITIONS = new Set(["enforce", "report"]);
+
 function safeToken(value: unknown): string | null {
   return typeof value === "string" && SAFE_TOKEN.test(value) ? value : null;
+}
+function safeDirective(value: unknown): string | null {
+  const token = safeToken(value);
+  return token && DIRECTIVES.has(token) ? token : null;
+}
+function safeDisposition(value: unknown): string {
+  const token = safeToken(value);
+  return token && DISPOSITIONS.has(token) ? token : "unknown";
 }
 
 /** Directive + disposition from either report format, nothing else. */
@@ -27,8 +43,8 @@ function summarize(payload: unknown): { directive: string; disposition: string }
       const body = (entry as Record<string, unknown>).body;
       if (!body || typeof body !== "object") continue;
       const row = body as Record<string, unknown>;
-      const directive = safeToken(row.effectiveDirective) ?? safeToken(row.violatedDirective);
-      if (directive) return { directive, disposition: safeToken(row.disposition) ?? "unknown" };
+      const directive = safeDirective(row.effectiveDirective) ?? safeDirective(row.violatedDirective);
+      if (directive) return { directive, disposition: safeDisposition(row.disposition) };
     }
     return null;
   }
@@ -38,8 +54,8 @@ function summarize(payload: unknown): { directive: string; disposition: string }
     if (report && typeof report === "object") {
       const row = report as Record<string, unknown>;
       const raw = row["effective-directive"] ?? row["violated-directive"];
-      const directive = safeToken(typeof raw === "string" ? raw.split(/\s+/)[0] : raw);
-      if (directive) return { directive, disposition: safeToken(row.disposition) ?? "unknown" };
+      const directive = safeDirective(typeof raw === "string" ? raw.split(/\s+/)[0] : raw);
+      if (directive) return { directive, disposition: safeDisposition(row.disposition) };
     }
   }
   return null;
@@ -63,6 +79,13 @@ function shouldLog(key: string, now: number): { log: boolean; suppressed: number
     if (logWindows.size > 64) {
       for (const [other, value] of logWindows) {
         if (now - value.windowStart >= LOG_WINDOW_MS) logWindows.delete(other);
+      }
+      // Hard cap: evict oldest-inserted beyond 64 so rotating keys
+      // cannot grow the map (or the log) without bound.
+      while (logWindows.size > 64) {
+        const oldest = logWindows.keys().next().value;
+        if (oldest === undefined) break;
+        logWindows.delete(oldest);
       }
     }
   }

@@ -27,6 +27,6 @@ test("flip works both ways including Bitcoin", () => {
 
 test("quote details show rate and PLUCO fee disclosure", () => {
   assert.match(src, />Rate</);
-  assert.match(src, /feeDisclosureRows\(quote\.estimate\.feeCosts, lifiFeeEnabled\)/);
-  assert.match(src, /applyLifiFeeParams\(params, lifiFeeEnabled\)/);
+  assert.match(src, /feeDisclosureRows\(quote\.estimate\.feeCosts, lifiFeeEnabled === true\)/);
+  assert.match(src, /applyLifiFeeParams\(params, lifiFeeEnabled === true\)/);
 });

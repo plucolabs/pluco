@@ -350,8 +350,16 @@ export default function AppWallet() {
         });
       }
     }
+    const curatedKeys = new Set<string>();
+    for (const chain of EVM_CHAINS) {
+      const loaded = holdings[chain.chainId];
+      if (loaded?.state === "ready") {
+        for (const { token } of loaded.data.tokens) curatedKeys.add(chain.chainId + ":" + token.address.toLowerCase());
+      }
+    }
     for (const token of customTokens) {
       const key = token.chainId + ":" + token.address.toLowerCase();
+      if (curatedKeys.has(key)) continue; // already counted as curated
       const read = key in customBalances;
       totalRows.push({
         raw: read ? customBalances[key] : null,
@@ -665,7 +673,9 @@ export default function AppWallet() {
                         </ul>
                       ) : (
                         <p className="mt-3 text-[12px] text-mute">
-                          No tracked {chain.short} tokens held. <Link href="/trade/" className="text-paper underline underline-offset-4">Trade on {chain.short}</Link>
+                          {(ready?.tokens ?? []).some((row) => row.raw === null)
+                            ? "Some " + chain.short + " token balances could not be read — unknown, not zero."
+                            : <>No tracked {chain.short} tokens held. <Link href="/trade/" className="text-paper underline underline-offset-4">Trade on {chain.short}</Link></>}
                         </p>
                       )}
                       {customTokens.filter((token) => token.chainId === chain.chainId).length ? (

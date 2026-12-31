@@ -61,3 +61,17 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Cache-Control: no-store
+
+/brand/*.svg
+  Content-Security-Policy: default-src 'none'; sandbox
+  X-Frame-Options: SAMEORIGIN
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=()
+
+/chains/*.svg
+  Content-Security-Policy: default-src 'none'; sandbox
+  X-Frame-Options: SAMEORIGIN
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=()
+
+/tokens/*.svg
+  Content-Security-Policy: default-src 'none'; sandbox
+  X-Frame-Options: SAMEORIGIN

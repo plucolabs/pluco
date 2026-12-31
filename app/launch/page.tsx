@@ -629,7 +629,7 @@ export default function LaunchPage() {
     if (!/^\d+$/.test(perWallet) || !Number.isInteger(perWalletNum) || perWalletNum < 0 || perWalletNum > supplyNum) return setStatus("Per-wallet limit must be a whole number between 0 and the supply (0 = no per-wallet limit).");
     if (!isAddress(royaltyAddress) || royaltyAddress.toLowerCase() === ZERO_ADDRESS) return setStatus("Royalty receiver must be a valid non-zero address — the zero address would burn every royalty.");
     if (!isAddress(treasury) || treasury.toLowerCase() === ZERO_ADDRESS) return setStatus("Treasury must be a valid non-zero address — mint fees sent to the zero address are burned.");
-    if (!/^\d+$/.test(feeBps) || !Number.isInteger(fee) || fee < 0 || fee > 1000) return setStatus("Mint fee must be 0–1000 basis points (0–10%).");
+    if (fee !== 250 || treasury.toLowerCase() !== TREASURY_DEFAULT.toLowerCase()) return setStatus("PLUCO mint fee is fixed at 2.5% to the PLUCO treasury.");
     let priceWei: bigint;
     try {
       priceWei = parseEth(price);
@@ -962,10 +962,11 @@ export default function LaunchPage() {
                 />
               </label>
               <label className="block">
-                <span className="text-xs text-body">Mint fee (bps){/^\d+$/.test(feeBps) ? " · " + (Number(feeBps) / 100) + "%" : ""}</span>
+                <span className="text-xs text-body">PLUCO mint fee · 2.5% (fixed)</span>
                 <input
-                  value={feeBps}
-                  onChange={(e) => setFeeBps(e.target.value)}
+                  value="250"
+                  readOnly
+                  aria-readonly="true"
                   inputMode="numeric"
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper min-h-11"
                 />
@@ -981,10 +982,11 @@ export default function LaunchPage() {
                 />
               </label>
               <label className="block sm:col-span-2">
-                <span className="text-xs text-body">Treasury (mint fees go here)</span>
+                <span className="text-xs text-body">Treasury (PLUCO mint fees go here, fixed)</span>
                 <input
-                  value={treasury}
-                  onChange={(e) => setTreasury(e.target.value)}
+                  value={TREASURY_DEFAULT}
+                  readOnly
+                  aria-readonly="true"
                   spellCheck={false}
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper min-h-11"
                 />

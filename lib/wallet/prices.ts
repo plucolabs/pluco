@@ -128,6 +128,11 @@ export type PriceRequestAsset = {
   chainId: number;
   address: string;
   symbol: string;
+  /** True only for curated chainId+address pairs. Symbol-keyed CoinGecko
+   * pricing must never apply to imported/custom tokens: a worthless
+   * token named USDC would inherit the real price. Custom tokens are
+   * priced by exact contract address (DexScreener) or left unpriced. */
+  symbolTrusted?: boolean;
 };
 
 function positive(value: unknown): number | null {
@@ -215,10 +220,10 @@ export function curatedPriceAssets(extra: PriceRequestAsset[] = []): PriceReques
     seen.add(key);
     assets.push(asset);
   };
-  push({ chainId: BITCOIN_CHAIN_ID, address: BITCOIN_TOKEN_ADDRESS, symbol: "BTC" });
+  push({ chainId: BITCOIN_CHAIN_ID, address: BITCOIN_TOKEN_ADDRESS, symbol: "BTC", symbolTrusted: true });
   for (const chainId of Object.keys(DEXSCREENER_CHAIN_SLUGS).map(Number)) {
     for (const token of chainTokens(chainId)) {
-      push({ chainId, address: token.address, symbol: token.symbol });
+      push({ chainId, address: token.address, symbol: token.symbol, symbolTrusted: true });
     }
   }
   for (const asset of extra) push(asset);
@@ -247,7 +252,7 @@ export async function fetchPortfolioPrices(
     const prices: Record<string, PortfolioPrice> = {};
 
     const ids = [...new Set(
-      assets.map((asset) => COINGECKO_ID_BY_SYMBOL[asset.symbol.toUpperCase()]).filter(Boolean),
+      assets.filter((a) => a.symbolTrusted).map((asset) => COINGECKO_ID_BY_SYMBOL[asset.symbol.toUpperCase()]).filter(Boolean),
     )];
     const dexByChain = new Map<number, Map<string, string[]>>();
     for (const asset of assets) {
@@ -268,6 +273,7 @@ export async function fetchPortfolioPrices(
         );
         const byId = parseCoinGeckoSimplePrices(json);
         for (const asset of assets) {
+          if (!asset.symbolTrusted) continue;
           const id = COINGECKO_ID_BY_SYMBOL[asset.symbol.toUpperCase()];
           const price = id ? byId[id] : undefined;
           if (price) prices[priceKey(asset.chainId, asset.address)] = { priceUsd: price, source: "coingecko" };

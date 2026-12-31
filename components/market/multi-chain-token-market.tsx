@@ -268,7 +268,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   const [showConnect, setShowConnect] = useState(false);
   // LI.FI integrator fee gate (config.json). False until the portal
   // integration fee wallet is active; see lib/wallet/lifi-fee.ts.
-  const [lifiFeeEnabled, setLifiFeeEnabled] = useState(false);
+  const [lifiFeeEnabled, setLifiFeeEnabled] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
     void loadChainConfig()
@@ -527,6 +527,10 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   }, [customAddress, pickerChainId, pickerTokens, selectToken]);
 
   const getQuote = useCallback(async (silent = false) => {
+    if (lifiFeeEnabled === null) {
+      if (!silent) setFailure("Loading swap configuration — try again in a moment.");
+      return;
+    }
     if (unverified && !acknowledgeUnverified) {
       setFailure("Acknowledge the unverified-token risk before requesting a quote.");
       return;
@@ -628,7 +632,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       });
       // integrator=pluco always (analytics); fee=0.005 only when the
       // config gate is on (portal fee wallet active), else quotes 1011.
-      applyLifiFeeParams(params, lifiFeeEnabled);
+      applyLifiFeeParams(params, lifiFeeEnabled === true);
       // Destination is always this wallet: the Bitcoin address when
       // receiving BTC, otherwise the connected EVM account (EVM -> EVM
       // and BTC -> EVM alike). Without a connected account this is an
@@ -1179,7 +1183,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           <div className="flex items-center justify-between text-[11px] text-mute"><label htmlFor="swap-amount" className="inline-flex items-center gap-1.5">You pay</label><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />Balance: {fromBalance} {from.symbol}</span></div>
           <div className="mt-3 flex items-center gap-3">
             <input id="swap-amount" inputMode="decimal" value={amount} onChange={(event) => { setAmount(event.target.value); invalidateQuote(); }} placeholder="0.0" className="min-w-0 flex-1 bg-transparent text-[26px] font-medium tracking-tight text-paper outline-none placeholder:text-mute" />
-            <button type="button" onClick={() => { setPicker("from"); setPickerChainId(from.chainId); setQuery(""); }} className="inline-flex shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
+            <button type="button" onClick={() => { setPicker("from"); setPickerChainId(from.chainId); setQuery(""); }} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
               <TokenIcon symbol={from.symbol} address={from.address} size={24} logoUrl={isExplicitlyVerified(from.verificationStatus) ? from.logoURI : undefined} unverified={!isExplicitlyVerified(from.verificationStatus)} chain={chainKeyForId(from.chainId) ?? undefined} />{from.symbol}<ChevronDown size={14} aria-hidden="true" />
             </button>
           </div>
@@ -1191,7 +1195,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         </div>
 
         <div className="relative z-10 -my-3 flex justify-center">
-          <button type="button" aria-label="Reverse swap tokens" onClick={() => { if (to) { setFrom(to); setTo(from); invalidateQuote(); setAcknowledgeUnverified(false); } }} className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper">
+          <button type="button" aria-label="Reverse swap tokens" onClick={() => { if (to) { setFrom(to); setTo(from); setAmount(""); invalidateQuote(); setAcknowledgeUnverified(false); } }} className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper">
             <ArrowDownUp size={16} aria-hidden="true" />
           </button>
         </div>
@@ -1200,7 +1204,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           <div className="flex items-center justify-between text-[11px] text-mute"><span className="inline-flex items-center gap-1.5">You receive</span><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />Balance: {toBalance} {to?.symbol || ""}</span></div>
           <div className="mt-3 flex items-center gap-3">
             <div title={quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : undefined} className="num min-w-0 flex-1 truncate text-[26px] font-medium tracking-tight text-paper">{quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : "—"}</div>
-            <button type="button" onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? BASE); setQuery(""); }} className="inline-flex shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
+            <button type="button" onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? BASE); setQuery(""); }} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
               {to ? <TokenIcon symbol={to.symbol} address={to.address} size={24} logoUrl={isExplicitlyVerified(to.verificationStatus) ? to.logoURI : undefined} unverified={!isExplicitlyVerified(to.verificationStatus)} chain={chainKeyForId(to.chainId) ?? undefined} /> : null}{to?.symbol || "Choose"}<ChevronDown size={14} aria-hidden="true" />
             </button>
           </div>
@@ -1266,7 +1270,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       <aside className="space-y-5">
         <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
           <h3 className="flex items-center gap-2 text-[15px] font-semibold">Quote details</h3>
-          {!quote ? <p className="mt-4 text-[12px] leading-6 text-mute">Your estimated output, minimum received amount, and route fees will appear here after a live quote is returned. {swapFeeDisclosure(lifiFeeEnabled)}</p> : (
+          {!quote ? <p className="mt-4 text-[12px] leading-6 text-mute">Your estimated output, minimum received amount, and route fees will appear here after a live quote is returned. {swapFeeDisclosure(lifiFeeEnabled === true)}</p> : (
             <div className="mt-4 space-y-3 text-[12px]">
               <div className="flex justify-between gap-4"><span className="text-mute">Route</span><span>{from.symbol} on {fromChainName} → {to?.symbol} on {toChainName}</span></div>
               <div className="flex justify-between gap-4"><span className="text-mute">Rate</span><span className="num text-right">1 {from.symbol} ≈ {(() => { const inn = Number(formatUnits(BigInt(quote.action.fromAmount), from.decimals)); const out = Number(formatUnits(BigInt(quote.estimate.toAmount), to?.decimals || 18)); return inn > 0 && Number.isFinite(out / inn) ? (out / inn).toLocaleString("en-US", { maximumFractionDigits: 6 }) : "—"; })()} {to?.symbol}</span></div>
@@ -1306,10 +1310,10 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
                 </div>
               ) : null}
               <div className="flex justify-between gap-4"><span className="text-mute">Routing</span><span>{quote.toolDetails?.name || "LI.FI route"}</span></div>
-              {feeDisclosureRows(quote.estimate.feeCosts, lifiFeeEnabled).map((fee, index) => <div key={index} className="flex justify-between gap-4"><span className="text-mute">{fee.label}</span><span>{fee.amountUSD ? money(fee.amountUSD) : fee.amount && fee.symbol && fee.decimals !== undefined ? displayAmount(fee.amount, fee.decimals) + " " + fee.symbol : "Included in quote"}</span></div>)}
-              {!hasPlucoFeeRow(quote.estimate.feeCosts, lifiFeeEnabled) ? <div className="flex justify-between gap-4"><span className="text-mute">PLUCO fee</span><span>{plucoFeeLabel(lifiFeeEnabled)}{lifiFeeEnabled ? " (included in quote)" : ""}</span></div> : null}
+              {feeDisclosureRows(quote.estimate.feeCosts, lifiFeeEnabled === true).map((fee, index) => <div key={index} className="flex justify-between gap-4"><span className="text-mute">{fee.label}</span><span>{fee.amountUSD ? money(fee.amountUSD) : fee.amount && fee.symbol && fee.decimals !== undefined ? displayAmount(fee.amount, fee.decimals) + " " + fee.symbol : "Included in quote"}</span></div>)}
+              {!hasPlucoFeeRow(quote.estimate.feeCosts, lifiFeeEnabled === true) ? <div className="flex justify-between gap-4"><span className="text-mute">PLUCO fee</span><span>{plucoFeeLabel(lifiFeeEnabled === true)}{lifiFeeEnabled ? " (included in quote)" : ""}</span></div> : null}
               {(quote.estimate.gasCosts || []).map((gas, index) => <div key={"gas-" + index} className="flex justify-between gap-4"><span className="text-mute">Estimated gas</span><span>{gas.amountUSD ? money(gas.amountUSD) : gas.estimate && gas.token ? displayAmount(gas.estimate, gas.token.decimals) + " " + gas.token.symbol : "Wallet estimate"}</span></div>)}
-              <p className="pt-2 text-[10px] leading-5 text-faint">{swapFeeDisclosure(lifiFeeEnabled)} Market prices are indicative. Venue and network fees may apply.</p>
+              <p className="pt-2 text-[10px] leading-5 text-faint">{swapFeeDisclosure(lifiFeeEnabled === true)} Market prices are indicative. Venue and network fees may apply.</p>
             </div>
           )}
         </section>
