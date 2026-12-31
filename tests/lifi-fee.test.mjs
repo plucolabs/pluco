@@ -50,9 +50,9 @@ test("fee disclosure rows label integrator fee as PLUCO, keep LI.FI rows", async
   assert.deepEqual(feeDisclosureRows(undefined, true), []);
 });
 
-test("gate wiring: config.json flag off, component reads it, no stale 0% claims", () => {
+test("gate wiring: config.json flag on, component reads it, no stale 0% claims", () => {
   const config = JSON.parse(read("public/config.json"));
-  assert.equal(config.lifiIntegratorFeeEnabled, false);
+  assert.equal(config.lifiIntegratorFeeEnabled, true);
   const component = read("components/market/multi-chain-token-market.tsx");
   assert.match(component, /applyLifiFeeParams\(params, lifiFeeEnabled\)/);
   assert.match(component, /loadChainConfig\(\)/);
