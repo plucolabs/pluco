@@ -56,9 +56,9 @@ test("catalog cover falls back to collection then token metadata", () => {
 
 test("background circuitry is visibly present and view is centered", () => {
   const css = read("app/globals.css");
-  assert.match(css, /filter: brightness\(2\.6\) contrast\(1\.12\);/);
-  assert.match(css, /\.circuitry-hero \{\n  opacity: 1;/);
-  assert.match(css, /\.circuitry-hero \{ opacity: \.9;/);
+  assert.match(css, /filter: brightness\(1\.5\) contrast\(1\.05\);/); assert.doesNotMatch(css, /brightness\(4\)/); assert.match(css, /\.circuitry-veil \{/);
+  assert.match(css, /\.circuitry-hero \{\n  opacity: \.9;/);
+  assert.match(css, /\.circuitry-hero \{ opacity: \.85;/); assert.match(read("components/marketing/market-home.tsx"), /circuitry-veil/);
   assert.match(css, /main \{\n    display: block;\n    width: 100%;\n    margin-inline: auto;/);
   assert.match(css, /\.wrap \{ width: 100%; max-width: 1440px; margin-inline: auto;/);
   const home = read("components/marketing/market-home.tsx");

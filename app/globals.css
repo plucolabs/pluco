@@ -267,7 +267,7 @@
   z-index: 0;
   /* The source traces are near-black (mean luminance ~17/255): without a
      decisive brightness lift they read as plain black at any opacity. */
-  filter: brightness(2.6) contrast(1.12);
+  filter: brightness(1.5) contrast(1.05);
   background-repeat: no-repeat;
   background-size: cover;
   background-position: center right;
@@ -470,32 +470,41 @@
 table th { letter-spacing: .01em; }
 }
 
-/* Circuitry visibility guarantee — deliberately UNLAYERED and last.
-   The layered rules above lost in the live hero (plain black viewport):
-   layer order + mask floors + near-black source traces compounded.
-   Unlayered rules beat every layered rule, the background image is in
+/* Circuitry balance — deliberately UNLAYERED and last.
+   Unlayered rules beat every layered rule and the background image is in
    CSS itself (not only the inline style, so a blocked/stripped inline
-   style cannot blank it), brightness is decisive, and hero mask floors
-   stay >= .9 so traces read on desktop and mobile alike. */
+   style cannot blank it). Brightness 1.5 is ~38% of the previous
+   4x blowout (Ganiyu screenshot 2026-12-31: traces drowned
+   the hero text): identity stays clearly visible, text reads clean,
+   and .circuitry-veil adds a soft dark radial behind hero copy only. */
 .circuitry {
   background-image: url("/brand/alien-glyph-circuitry-v2.webp");
   background-repeat: no-repeat;
   background-size: cover;
   background-position: center;
-  filter: brightness(4) contrast(1.15);
+  filter: brightness(1.5) contrast(1.05);
 }
 .circuitry-hero {
-  opacity: 1;
+  opacity: .9;
   -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 82%, rgba(0,0,0,.55) 100%);
   mask-image: linear-gradient(180deg, #000 0%, #000 82%, rgba(0,0,0,.55) 100%);
 }
-.circuitry-soft { opacity: 1; }
-.circuitry-gate { opacity: 1; }
-.circuitry-footer { opacity: .8; }
+.circuitry-soft { opacity: .85; }
+.circuitry-gate { opacity: .85; }
+.circuitry-footer { opacity: .65; }
+/* Soft dark radial veil behind hero text: traces stay visible at the
+   edges, copy sits on near-black. Pointer-transparent, below content. */
+.circuitry-veil {
+  z-index: 1;
+  background: radial-gradient(ellipse 74% 56% at 50% 36%, rgba(0,0,0,.82) 0%, rgba(0,0,0,.58) 55%, rgba(0,0,0,0) 80%);
+}
 @media (max-width: 640px) {
-  .circuitry-hero { opacity: 1; background-position: center; }
-  .circuitry-soft { opacity: 1; }
-  .circuitry-gate { opacity: 1; }
+  .circuitry-hero { opacity: .85; background-position: center; }
+  .circuitry-soft { opacity: .8; }
+  .circuitry-gate { opacity: .8; }
+  .circuitry-veil {
+    background: radial-gradient(ellipse 96% 52% at 50% 34%, rgba(0,0,0,.86) 0%, rgba(0,0,0,.62) 58%, rgba(0,0,0,0) 82%);
+  }
 }
 
 /* Focus guarantee — unlayered so it beats Tailwind outline-none utilities. */

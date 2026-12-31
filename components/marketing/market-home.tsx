@@ -92,6 +92,7 @@ export function FeaturedHero() {
   return (
     <section className="relative overflow-hidden border-b border-line">
       <Circuitry variant="hero" />
+      <div className="circuitry-veil pointer-events-none absolute inset-0" aria-hidden="true" />
       <div className="wrap relative z-10 py-10 sm:py-14">
         <div className="mx-auto max-w-[720px] text-center">
           <p className="rise glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium text-body">
