@@ -457,3 +457,31 @@
 .skip-link:focus-visible { top: 14px; }
 table th { letter-spacing: .01em; }
 }
+
+/* Circuitry visibility guarantee — deliberately UNLAYERED and last.
+   The layered rules above lost in the live hero (plain black viewport):
+   layer order + mask floors + near-black source traces compounded.
+   Unlayered rules beat every layered rule, the background image is in
+   CSS itself (not only the inline style, so a blocked/stripped inline
+   style cannot blank it), brightness is decisive, and hero mask floors
+   stay >= .9 so traces read on desktop and mobile alike. */
+.circuitry {
+  background-image: url("/brand/alien-glyph-circuitry-v2.webp");
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: center;
+  filter: brightness(4) contrast(1.15);
+}
+.circuitry-hero {
+  opacity: 1;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 82%, rgba(0,0,0,.55) 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 82%, rgba(0,0,0,.55) 100%);
+}
+.circuitry-soft { opacity: 1; }
+.circuitry-gate { opacity: 1; }
+.circuitry-footer { opacity: .8; }
+@media (max-width: 640px) {
+  .circuitry-hero { opacity: 1; background-position: center; }
+  .circuitry-soft { opacity: 1; }
+  .circuitry-gate { opacity: 1; }
+}

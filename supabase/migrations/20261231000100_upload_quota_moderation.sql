@@ -1,6 +1,6 @@
 -- PLUCO upload quota + moderation queue (server-side enforcement).
 --
--- STATUS: NOT APPLIED. Apply manually in the Supabase SQL Editor (as the
+-- STATUS: NOT APPLIED (corrected + idempotent; re-run whole file). Apply manually in the Supabase SQL Editor (as the
 -- project owner) or via the Supabase CLI migration flow, then verify:
 --   1. a normal artwork upload from the app still succeeds;
 --   2. public metadata/image URLs still resolve;
@@ -21,6 +21,53 @@
 -- Byte-level content scanning cannot run in SQL; the queue is where a
 -- scanner (Edge Function / external job with the service role) records
 -- its verdict. Nothing here deletes existing uploads.
+
+-- Self-contained + idempotent: safe to re-run, and safe on a project
+-- where earlier migrations were applied by hand in the SQL Editor.
+-- Live failure fixed here: "relation public.profiles does not exist" --
+-- the project has a signup trigger/template expecting public.profiles,
+-- but no migration ever created it. Create it first (standard Supabase
+-- profile shape), then every object this migration depends on.
+create table if not exists public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  username text unique,
+  avatar_url text,
+  updated_at timestamptz not null default now()
+);
+alter table public.profiles add column if not exists username text;
+alter table public.profiles add column if not exists avatar_url text;
+alter table public.profiles add column if not exists updated_at timestamptz not null default now();
+alter table public.profiles enable row level security;
+drop policy if exists "PLUCO profiles are public to read" on public.profiles;
+create policy "PLUCO profiles are public to read"
+on public.profiles for select to public using (true);
+drop policy if exists "PLUCO users update their own profile" on public.profiles;
+create policy "PLUCO users update their own profile"
+on public.profiles for update to authenticated
+using (id = (select auth.uid())) with check (id = (select auth.uid()));
+drop policy if exists "PLUCO users insert their own profile" on public.profiles;
+create policy "PLUCO users insert their own profile"
+on public.profiles for insert to authenticated
+with check (id = (select auth.uid()));
+
+-- Bucket + wallet-account helper this migration's policies call: create
+-- them here too so this file never depends on apply order.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('pluco-artwork', 'pluco-artwork', true, 10485760,
+  array['image/jpeg','image/png','image/webp','image/gif','application/json'])
+on conflict (id) do update
+set public = excluded.public,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+create or replace function public.pluco_is_wallet_account()
+returns boolean language sql stable security definer set search_path = ''
+as $$
+  select exists (select 1 from auth.identities i
+    where i.user_id = auth.uid() and i.provider = 'web3');
+$$;
+revoke all on function public.pluco_is_wallet_account() from public;
+grant execute on function public.pluco_is_wallet_account() to authenticated;
 
 create table if not exists public.pluco_upload_moderation (
   object_name text primary key,
