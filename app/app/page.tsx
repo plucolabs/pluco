@@ -13,9 +13,9 @@ export default function AppHome() {
   return (
     <main>
       <p className="text-[11px] uppercase tracking-[.28em] text-faint">Home</p>
-      <h1 className="mt-4 text-3xl font-semibold sm:text-4xl">Welcome to PLUCO</h1>
+      <h1 className="mt-4 text-[22px] font-semibold sm:text-[26px]">Welcome to PLUCO</h1>
 
-      <div className="mt-6 flex gap-2">
+      <div className="mt-6 flex flex-wrap gap-2">
         <Link href="/app/explore" className="glass flex min-h-11 items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-paper">
           <Compass size={16} strokeWidth={1.6} aria-hidden="true" /> Explore
         </Link>

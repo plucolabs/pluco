@@ -35,26 +35,30 @@ function storageKey(address: string): string | null {
 
 export function parseUtxoLocks(json: unknown, now = Date.now()): UtxoLock[] {
   if (!Array.isArray(json)) return [];
-  const out: UtxoLock[] = [];
-  const seen = new Set<string>();
+  const byOutpoint = new Map<string, UtxoLock>();
   for (const raw of json) {
     if (!raw || typeof raw !== "object") continue;
     const row = raw as Record<string, unknown>;
     if (typeof row.outpoint !== "string" || !/^[0-9a-f]{64}:\d+$/.test(row.outpoint)) continue;
     if (typeof row.lockedAt !== "number" || !Number.isFinite(row.lockedAt) || row.lockedAt <= 0) continue;
     if (now - row.lockedAt > UTXO_LOCK_TTL_MS) continue;
-    if (seen.has(row.outpoint)) continue;
-    seen.add(row.outpoint);
-    out.push({
+    // A lock timestamped far in the future would outlive its TTL.
+    if (row.lockedAt > now + 5 * 60_000) continue;
+    const lock: UtxoLock = {
       outpoint: row.outpoint,
       spentBy: typeof row.spentBy === "string" && /^[0-9a-fA-F]{64}$/.test(row.spentBy)
         ? row.spentBy.toLowerCase()
         : null,
       lockedAt: row.lockedAt,
-    });
-    if (out.length >= MAX_UTXO_LOCKS) break;
+    };
+    const existing = byOutpoint.get(lock.outpoint);
+    if (!existing || lock.lockedAt > existing.lockedAt) byOutpoint.set(lock.outpoint, lock);
   }
-  return out;
+  // Cap keeps the NEWEST locks: the most recent broadcasts are the ones
+  // still pending, so dropping them first would reopen a double-spend.
+  return [...byOutpoint.values()]
+    .sort((a, b) => b.lockedAt - a.lockedAt)
+    .slice(0, MAX_UTXO_LOCKS);
 }
 
 export function loadUtxoLocks(address: string, now = Date.now()): UtxoLock[] {
@@ -118,4 +122,59 @@ export function conflictingLock(
 ): UtxoLock | null {
   const keys = new Set(outpoints.map((row) => outpointKey(row.txid, row.vout)));
   return locks.find((lock) => keys.has(lock.outpoint)) ?? null;
+}
+
+/**
+ * Re-check locks and lock optimistically in one synchronous step,
+ * immediately before signing: no await between the check and the write,
+ * so a second tab/flow that locked these coins after review is caught
+ * here instead of double-spending. A lock already held by this same
+ * transaction (same spentBy txid) is not a conflict. On conflict
+ * nothing is written and the caller must not sign.
+ */
+export function tryLockUtxos(
+  address: string,
+  outpoints: readonly { txid: string; vout: number }[],
+  spentBy: string,
+  now = Date.now(),
+): { locked: boolean; conflict: UtxoLock | null } {
+  const existing = loadUtxoLocks(address, now);
+  const keys = new Set(outpoints.map((row) => outpointKey(row.txid, row.vout)));
+  const conflict = existing.find(
+    (lock) => keys.has(lock.outpoint) && lock.spentBy !== spentBy.toLowerCase(),
+  ) ?? null;
+  if (conflict) return { locked: false, conflict };
+  lockUtxos(address, outpoints, spentBy, now);
+  return { locked: true, conflict: null };
+}
+
+/**
+ * Release optimistic locks after a DEFINITE rejection (user cancelled
+ * signing, or the node rejected the broadcast with a 4xx). Only locks
+ * held by this exact transaction are removed — another flow's lock on
+ * the same coin is never cleared here.
+ */
+export function unlockUtxos(
+  address: string,
+  outpoints: readonly { txid: string; vout: number }[],
+  spentBy: string,
+  now = Date.now(),
+): UtxoLock[] {
+  const keys = new Set(outpoints.map((row) => outpointKey(row.txid, row.vout)));
+  const remaining = loadUtxoLocks(address, now).filter(
+    (lock) => !(keys.has(lock.outpoint) && lock.spentBy === spentBy.toLowerCase()),
+  );
+  return saveUtxoLocks(address, remaining);
+}
+
+/**
+ * True only for a definite signing rejection (the user cancelled in
+ * the wallet): proof no signature was produced, so optimistic locks
+ * may be released. Network/unknown signing errors keep the locks.
+ */
+export function isDefiniteSigningRejection(cause: unknown): boolean {
+  const record = cause && typeof cause === "object" ? (cause as { code?: unknown }) : null;
+  if (record?.code === 4001 || record?.code === "4001" || record?.code === "ACTION_REJECTED") return true;
+  const message = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+  return /user (rejected|denied|cancelled|canceled)|rejected the request|request rejected|exited_auth_flow|signing (was )?cancelled/i.test(message);
 }

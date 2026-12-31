@@ -20,7 +20,7 @@ import {
   paymentTokenInfo,
 } from "@/lib/contracts";
 import { getBaseProvider } from "@/lib/rpc";
-import { loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE } from "@/components/creator/batch-c-core";
+import { loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE, repriceBlockReason, unknownPaymentTokenReason } from "@/components/creator/batch-c-core";
 
 // ABI shape depends on which marketplace owns the listing (legacy 5-field
 // vs unified 6-field tuple); resolved from config via lib/contracts.
@@ -152,6 +152,8 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
     try {
       let nextPrice = BigInt(0);
       if (action === "price") {
+        const unknownToken = unknownPaymentTokenReason(tokenInfo.symbol, paymentToken);
+        if (unknownToken) throw new Error(unknownToken);
         try {
           nextPrice = parsePaymentAmount(price.trim(), paymentToken);
         } catch {
@@ -172,6 +174,41 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
       if (fresh.paymentToken.toLowerCase() !== (paymentToken ?? ZERO).toLowerCase()) throw new Error("This listing's payment token changed since the page loaded. Refresh before acting.");
       setFreshPriceWei(fresh.price.toString());
       if (action === "price") {
+        // Fresh fee/royalty at signing time: the preview breakdown may
+        // be stale or unknown (null), and neither may authorise a
+        // reprice into a sale that would revert. Unknown blocks too.
+        const freshUnknownToken = unknownPaymentTokenReason(
+          paymentTokenInfo(fresh.paymentToken).symbol, fresh.paymentToken);
+        if (freshUnknownToken) throw new Error(freshUnknownToken);
+        const nftRead = new Contract(fresh.collection, NFT_ABI, getBaseProvider());
+        const [feeNow, supportsRoyaltyNow] = await Promise.all([
+          market.feeBps().then((v: bigint) => BigInt(v)).catch(() => null),
+          nftRead.supportsInterface("0x2a55205a").then(Boolean).catch(() => null),
+        ]);
+        let freshMath = null;
+        if (feeNow !== null && supportsRoyaltyNow !== null) {
+          let royaltyWei = BigInt(0);
+          let royaltyKnown = true;
+          if (supportsRoyaltyNow) {
+            const royalty = await nftRead.royaltyInfo(fresh.tokenId, nextPrice).catch(() => null);
+            if (!royalty) royaltyKnown = false;
+            else royaltyWei = String(royalty[0]).toLowerCase() === ZERO ? BigInt(0) : BigInt(royalty[1]);
+          }
+          if (royaltyKnown) {
+            freshMath = saleBreakdown(
+              marketplaceVersionFor(marketplaceAddress, config), nextPrice, feeNow, royaltyWei);
+          }
+        }
+        const repriceBlock = repriceBlockReason(freshMath);
+        if (repriceBlock) {
+          if (freshMath) {
+            setBreakdown({ key: nextPrice.toString(), feeWei: freshMath.feeWei, royaltyWei: freshMath.royaltyWei, netWei: freshMath.sellerWei, wouldRevert: freshMath.wouldRevert });
+          }
+          throw new Error(repriceBlock);
+        }
+        if (freshMath) {
+          setBreakdown({ key: nextPrice.toString(), feeWei: freshMath.feeWei, royaltyWei: freshMath.royaltyWei, netWei: freshMath.sellerWei, wouldRevert: freshMath.wouldRevert });
+        }
         requireGasBalance(await getBaseProvider().getBalance(seller), null, (wei) => formatEther(wei), "update this listing price");
         await staticCallOrThrow("Price update", () => market.updatePrice.staticCall(listingId, nextPrice));
         await assertNow();
@@ -205,7 +242,7 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
       if (classified.kind === "receipt-timeout") {
         const hash = classified.txHash ?? sentHash;
         setUnknownOutcome(hash);
-        if (hash) storeUnknownLock({ hash, action, scope: lockScope, createdAt: Date.now() });
+        if (hash) storeUnknownLock({ hash, action, scope: lockScope });
       }
       setNotice(classified.message);
     } finally {
@@ -289,7 +326,7 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
       if (classified.kind === "receipt-timeout") {
         const hash = classified.txHash ?? sentHash;
         setUnknownOutcome(hash);
-        if (hash) storeUnknownLock({ hash, action: "revoke", scope: lockScope, createdAt: Date.now() });
+        if (hash) storeUnknownLock({ hash, action: "revoke", scope: lockScope });
       }
       setNotice(classified.message);
     } finally {

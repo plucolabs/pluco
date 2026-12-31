@@ -15,7 +15,7 @@ import { EthIcon } from "@/components/ui/eth-icon";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { cn } from "@/lib/cn";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
-import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE, distinctSellers, listedPercent } from "@/lib/market/collection-stats";
+import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE, listedPercent } from "@/lib/market/collection-stats";
 import { GatewayImg } from "@/components/ui/gateway-img";
 import { scanCountLabel } from "@/lib/market/structure-core";
 
@@ -51,6 +51,16 @@ export function CollectionsView() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [sort, setSort] = useState<Sort>("listed");
+  const [visibleCount, setVisibleCount] = useState(36);
+  const itemMaps = useMemo(() => {
+    const coverByKey = new Map<string, string>();
+    const sellersByKey = new Map<string, Set<string>>();
+    for (const i of catalog?.items ?? []) {
+      if (i.image && !coverByKey.has(i.collectionKey)) coverByKey.set(i.collectionKey, i.image);
+      if (i.priceEth !== null && i.seller) { const s = sellersByKey.get(i.collectionKey) ?? new Set<string>(); s.add(i.seller.toLowerCase()); sellersByKey.set(i.collectionKey, s); }
+    }
+    return { coverByKey, sellersByKey };
+  }, [catalog]);
 
   const collections = useMemo(() => catalog?.collections ?? [], [catalog]);
   const duplicates = useMemo(() => duplicateNameKeys(collections), [collections]);
@@ -185,8 +195,8 @@ export function CollectionsView() {
         </EmptyState>
       ) : (
         <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {rows.map((row) => {
-            const cover = row.coverImage ?? (catalog?.items ?? []).find((i) => i.collectionKey === row.key && i.image)?.image ?? null;
+          {rows.slice(0, visibleCount).map((row) => {
+            const cover = row.coverImage ?? itemMaps.coverByKey.get(row.key) ?? null;
             const href = row.address ? "/collections/" + row.address + "/" : "/explore/?q=" + encodeURIComponent(row.name);
             const stats = statsFor(activityStats, row.key);
             const lifetimeRow = lifetime.complete ? lifetimeStats.get(row.key) : undefined;
@@ -237,7 +247,7 @@ export function CollectionsView() {
                     </div>
                     <div>
                       <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.owners size={12} aria-hidden="true" />Sellers*</dt>
-                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{compact(distinctSellers((catalog?.items ?? []).filter((i) => i.collectionKey === row.key)))}</dd>
+                      <dd className="num mt-1 text-[12.5px] font-semibold text-paper">{compact(itemMaps.sellersByKey.get(row.key)?.size ?? 0)}</dd>
                     </div>
                     <div>
                       <dt className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-[.1em] text-faint"><STAT_ICONS.volume size={12} aria-hidden="true" />Volume</dt>
@@ -261,6 +271,9 @@ export function CollectionsView() {
           })}
         </div>
       )}
+      {rows.length > visibleCount ? (
+        <div className="mt-6 text-center"><button type="button" onClick={() => setVisibleCount((c) => c + 36)} className="btn-secondary px-5 text-[12.5px]">Show more collections ({rows.length - visibleCount} more)</button></div>
+      ) : null}
     </div>
   );
 }

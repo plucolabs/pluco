@@ -11,8 +11,8 @@
  */
 
 import { Contract, formatUnits, getAddress, type HDNodeWallet, type JsonRpcProvider } from "ethers";
-import { assertSignerOnBase, minOutForSlippage, quoteExpired } from "../tx-errors.ts";
-import { approveExactAmount, assertGasAffordable, awaitReceipt, baseProvider, checkedContract } from "./assets.ts";
+import { assertSignerOnBase, guardBroadcast, minOutForSlippage, quoteExpired } from "../tx-errors.ts";
+import { approveExactAmount, assertGasAffordable, baseProvider, checkedContract } from "./assets.ts";
 
 export const WETH_BASE = "0x4200000000000000000000000000000000000006";
 export const SWAP_ROUTER_02_BASE = "0x2626664c2603336E57B271c5C0b26F421741e481";
@@ -190,8 +190,7 @@ export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = LEG
       throw new Error("The quote expired before signing. Get a fresh quote — nothing was sent.");
     }
     await assertSignerOnBase(signer, owner);
-    const tx = await router.exactInputSingle(params, { value: quote.amountIn });
-    return awaitReceipt(tx, "Swap");
+    return guardBroadcast(() => router.exactInputSingle(params, { value: quote.amountIn }), "Swap");
   }
 
   const token = new Contract(getAddress(quote.tokenIn), ERC20_SPEND_ABI, signer);
@@ -224,6 +223,5 @@ export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = LEG
     throw new Error("The quote expired before signing. Get a fresh quote — nothing was sent.");
   }
   await assertSignerOnBase(signer, owner);
-  const tx = await router.exactInputSingle(params);
-  return awaitReceipt(tx, "Swap");
+  return guardBroadcast(() => router.exactInputSingle(params), "Swap");
 }

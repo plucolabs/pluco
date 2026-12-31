@@ -109,18 +109,34 @@ const FALLBACK: AppChainConfig = finalize({
   marketplace: FALLBACK_RAW.marketplace ?? LEGACY_V1.marketplace,
 });
 
-let cached: Promise<AppChainConfig> | null = null;
+let cachedSuccess: AppChainConfig | null = null;
+let inFlight: Promise<AppChainConfig> | null = null;
+let lastFailureAt = 0;
+/** Normal callers reuse the fallback briefly; intent/connect retries force. */
+export const CHAIN_CONFIG_FAILURE_COOLDOWN_MS = 30_000;
 
-export function loadChainConfig(): Promise<AppChainConfig> {
-  if (cached) return cached;
+/**
+ * Load public/config.json. A successful load is cached for the page
+ * session; a FAILURE is never cached forever — it returns the fallback
+ * for now and the next call after a short cooldown (or any call with
+ * `{ retry: true }`, used on sign-in intent/connect) fetches again, so
+ * a transient config outage cannot permanently hide the Privy app id
+ * or WalletConnect project id until reload.
+ */
+export function loadChainConfig(options: { retry?: boolean } = {}): Promise<AppChainConfig> {
+  if (cachedSuccess) return Promise.resolve(cachedSuccess);
+  if (inFlight) return inFlight;
+  if (!options.retry && lastFailureAt && Date.now() - lastFailureAt < CHAIN_CONFIG_FAILURE_COOLDOWN_MS) {
+    return Promise.resolve(FALLBACK);
+  }
 
-  cached = (async () => {
+  inFlight = (async () => {
     const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
     try {
       const res = await fetch(basePath + "/config.json", { cache: "no-store", signal: AbortSignal.timeout(5_000) });
-      if (!res.ok) return FALLBACK;
+      if (!res.ok) throw new Error("config.json responded " + res.status);
       const file = (await res.json()) as Partial<ChainConfig> & RawContractsConfig & Record<string, unknown>;
-      return finalize({
+      const config = finalize({
         ...FALLBACK_RAW,
         ...file,
         // Env unified addresses apply only when the file leaves them unset.
@@ -138,12 +154,18 @@ export function loadChainConfig(): Promise<AppChainConfig> {
             ? file.privyAppId
             : FALLBACK_RAW.privyAppId,
       });
+      cachedSuccess = config;
+      lastFailureAt = 0;
+      return config;
     } catch {
+      lastFailureAt = Date.now();
       return FALLBACK;
+    } finally {
+      inFlight = null;
     }
   })();
 
-  return cached;
+  return inFlight;
 }
 
 export function isAddress(value: string | undefined | null): boolean {

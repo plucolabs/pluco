@@ -8,7 +8,7 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { trackWalletActivity } from "@/lib/wallet/activity";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
-import { offerPageOffsets, expiryCountdown, loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE } from "@/components/creator/batch-c-core";
+import { offerPageOffsets, expiryCountdown, loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE, saleMathMatches, unknownPaymentTokenReason } from "@/components/creator/batch-c-core";
 import { marketplaceVersionFor, saleBreakdown } from "@/lib/market/sale-math";
 import { OFFERS_DISABLED_MESSAGE } from "@/lib/market/display-core";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace, isZeroAddress } from "@/lib/tx-errors";
@@ -22,6 +22,7 @@ import {
   formatPaymentAmount,
   isEthPayment,
   parsePaymentAmount,
+  paymentTokenInfo,
 } from "@/lib/contracts";
 
 const ABI = UNIFIED_MARKETPLACE_ABI;
@@ -224,6 +225,9 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       if (isZeroAddress(bidder) || amountWei <= 0n) throw new Error("This offer has an invalid bidder or amount. Nothing was sent.");
       if (!account || currentOwner.toLowerCase() !== account.toLowerCase()) throw new Error("Only the current NFT owner can accept this offer.");
       if (bidder.toLowerCase() === account.toLowerCase()) throw new Error("You cannot accept your own offer.");
+      const unknownToken = unknownPaymentTokenReason(
+        paymentTokenInfo(decoded.paymentToken).symbol, decoded.paymentToken);
+      if (unknownToken) throw new Error(unknownToken);
       if (feeNow === null) throw new Error("The marketplace fee could not be read from Base, so the exact net cannot be shown. Accept blocked — retry in a moment.");
       if (supportsRoyalty === null) throw new Error("Whether this collection supports EIP-2981 royalties could not be read, so the exact net cannot be shown. Accept blocked — retry in a moment.");
       let royaltyWei = 0n;
@@ -461,7 +465,13 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         if (math.wouldRevert || math.sellerWei === null) {
           throw new Error("Accepting would revert: the creator royalty on this offer exceeds the amount minus the marketplace fee. Lower the royalty or decline this offer.");
         }
-        if (math.feeWei !== pendingAccept.feeWei || math.royaltyWei !== pendingAccept.royaltyWei || math.sellerWei !== pendingAccept.netWei) {
+        const unknownToken = unknownPaymentTokenReason(
+          paymentTokenInfo(decoded.paymentToken).symbol, decoded.paymentToken);
+        if (unknownToken) throw new Error(unknownToken);
+        if (!saleMathMatches(math, {
+          feeWei: pendingAccept.feeWei, royaltyWei: pendingAccept.royaltyWei,
+          sellerWei: pendingAccept.netWei, wouldRevert: false,
+        })) {
           setPendingAccept(null);
           throw new Error("The fee/royalty/net changed since you reviewed it. Nothing was sent — review the fresh breakdown and confirm again.");
         }
@@ -482,11 +492,49 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
             setStatus("NFT approval submitted. Waiting for confirmation…");
           },
         });
-        if (approval.approvedNow) {
-          // Offer may have been cancelled/expired while approval confirmed.
-          const after = decodeOfferTuple(await readMarket.offers(offerId));
+        {
+          // After approval (which can take minutes to confirm), re-read
+          // EVERYTHING the confirm step promised: offer fields AND
+          // fee/royalty/net. A fee or royalty change during approval
+          // must abort, not settle at a net the seller never reviewed.
+          const [afterRow, feeAfter, supportsAfter] = await Promise.all([
+            readMarket.offers(offerId),
+            readMarket.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
+            nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
+          ]);
+          const after = decodeOfferTuple(afterRow);
+          const approvalNote = approval.approvedNow
+            ? " The marketplace approval for this token remains until the token transfers or you revoke it from the item page."
+            : "";
           if (!after || !after.active || after.expiresAt <= BigInt(Math.floor(Date.now() / 1000))) {
-            throw new Error("The offer is no longer active after approval. The marketplace approval for this token remains until the token transfers or you revoke it from the item page.");
+            throw new Error("The offer is no longer active after approval." + approvalNote);
+          }
+          if (after.bidder.toLowerCase() !== pendingAccept.bidder.toLowerCase() ||
+              after.amount !== pendingAccept.amount ||
+              after.expiresAt !== pendingAccept.expiresAt ||
+              after.paymentToken.toLowerCase() !== pendingAccept.paymentToken.toLowerCase() ||
+              after.collection.toLowerCase() !== collection.toLowerCase() ||
+              after.tokenId !== BigInt(tokenId)) {
+            setPendingAccept(null);
+            throw new Error("The offer changed after approval (bidder, amount, expiry or payment token). Accept aborted — review the fresh offer and confirm again." + approvalNote);
+          }
+          if (feeAfter === null || supportsAfter === null) {
+            throw new Error("Fee or royalty support could not be re-read after approval, so the exact net cannot be verified. Accept blocked — retry in a moment." + approvalNote);
+          }
+          let royaltyAfter = 0n;
+          if (supportsAfter) {
+            const royalty = await nft.royaltyInfo(BigInt(tokenId), after.amount).catch(() => null);
+            if (!royalty) throw new Error("The creator royalty could not be re-read after approval. Accept blocked — retry in a moment." + approvalNote);
+            royaltyAfter = isZeroAddress(String(royalty[0])) ? 0n : BigInt(royalty[1]);
+          }
+          const mathAfter = saleBreakdown(
+            marketplaceVersionFor(config.marketplace, config), after.amount, feeAfter, royaltyAfter);
+          if (!saleMathMatches(mathAfter, {
+            feeWei: pendingAccept.feeWei, royaltyWei: pendingAccept.royaltyWei,
+            sellerWei: pendingAccept.netWei, wouldRevert: false,
+          })) {
+            setPendingAccept(null);
+            throw new Error("The fee/royalty/net changed after approval. Accept aborted — review the fresh breakdown and confirm again." + approvalNote);
           }
         }
         await staticCallOrThrow("Accept offer", () => market.acceptOffer.staticCall(offerId));
@@ -513,7 +561,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       if (classified.kind === "receipt-timeout") {
         const hash = classified.txHash ?? sentHash;
         setUnknownOutcome(hash);
-        if (hash) storeUnknownLock({ hash, action, scope: lockScope, createdAt: Date.now() });
+        if (hash) storeUnknownLock({ hash, action, scope: lockScope });
       }
       setStatus(classified.message);
     } finally { inFlight.current = false; setBusy(false); }
@@ -716,7 +764,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
                 : mine
                   ? <button type="button" onClick={() => void act("cancel", row.id)} disabled={busy} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><X size={14} aria-hidden="true" />Cancel</button>
                   : isOwner
-                    ? <button type="button" onClick={() => void prepareAccept(row.id)} disabled={busy || unknownOutcome !== null} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><Check size={14} aria-hidden="true" />Accept</button>
+                    ? <button type="button" onClick={() => void prepareAccept(row.id)} disabled={busy || unknownOutcome !== null || paymentTokenInfo(row.paymentToken).symbol === null} title={unknownPaymentTokenReason(paymentTokenInfo(row.paymentToken).symbol, row.paymentToken) ?? undefined} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[11px] text-paper disabled:opacity-50"><Check size={14} aria-hidden="true" />{paymentTokenInfo(row.paymentToken).symbol === null ? "Unknown token — blocked" : "Accept"}</button>
                     : account
                       ? <span className="text-[10.5px] text-faint">Only the owner can accept</span>
                       : null}

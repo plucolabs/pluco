@@ -40,7 +40,7 @@ export default function AppExplore() {
 
   return (
     <main>
-      <h1 className="text-3xl font-semibold sm:text-4xl">Explore</h1>
+      <h1 className="text-[22px] font-semibold sm:text-[26px]">Explore</h1>
 
       <div className="mt-5 flex h-11 max-w-[420px] items-center gap-2 rounded-full border border-line px-3 py-1">
         <Search size={15} className="shrink-0 text-mute" aria-hidden="true" />
@@ -63,7 +63,7 @@ export default function AppExplore() {
 
       {stale && rows.length ? <p role="status" className="mt-4 text-[12px] text-gold">Showing the last read catalog — refresh in progress.</p> : null}
       {rows.length ? (
-        <ol className="mt-5 max-w-[860px] divide-y divide-line border-y border-line">
+        <ol className="mt-5 mx-auto max-w-[860px] divide-y divide-line border-y border-line">
           {rows.slice(0, visibleCount).map((item, index) => {
             return (
               <li key={item.id}>

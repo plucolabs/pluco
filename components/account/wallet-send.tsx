@@ -25,7 +25,7 @@ import {
 } from "@/lib/chains";
 import { assertGasAffordable, checkedRecipient } from "@/lib/wallet/assets";
 import { getChainProvider } from "@/lib/rpc";
-import { assertChainAndAccount, classifyTxError, receiptTimeoutError } from "@/lib/tx-errors";
+import { assertChainAndAccount, classifyTxError, guardBroadcast } from "@/lib/tx-errors";
 import { recipientWarning, truncateDecimal, type RecipientWarning } from "@/lib/wallet/trader-safety";
 import {
   isEnsName,
@@ -109,19 +109,14 @@ async function sendWalletAsset(options: WalletAssetTransfer): Promise<{ txHash: 
       );
     }
     await options.assertBeforeSign?.();
-    const tx = await signer.sendTransaction({ to: recipient, value });
-    options.onSubmitted?.(tx.hash);
-    try {
-      const receipt = await tx.wait(1, 180_000);
-      if (!receipt || receipt.status !== 1) {
-        throw new Error(symbol + " transfer did not confirm successfully on " + chainName + ". Check the explorer before retrying.");
-      }
-    } catch (cause) {
-      if (/timeout/i.test(cause instanceof Error ? cause.message : String(cause))) {
-        throw receiptTimeoutError(symbol + " transfer", tx.hash, chainName);
-      }
-      throw cause;
-    }
+    // Any error after the send is attempted (except a wallet rejection
+    // or a definite receipt failure) is outcome-unknown and locks.
+    const tx = await guardBroadcast(
+      () => signer.sendTransaction({ to: recipient, value }),
+      symbol + " transfer",
+      chainName,
+      options.onSubmitted,
+    );
     return { txHash: tx.hash };
   }
   const checkedToken = getAddress(options.tokenAddress.trim());
@@ -151,19 +146,12 @@ async function sendWalletAsset(options: WalletAssetTransfer): Promise<{ txHash: 
     { nativeSymbol: options.nativeSymbol, chainName }
   );
   await options.assertBeforeSign?.();
-  const tx = await token.transfer(recipient, value);
-  options.onSubmitted?.(tx.hash);
-  try {
-    const receipt = await tx.wait(1, 180_000);
-    if (!receipt || receipt.status !== 1) {
-      throw new Error("Token transfer did not confirm successfully on " + chainName + " (receipt status " + String(receipt?.status ?? "none") + "). Check the explorer before retrying.");
-    }
-  } catch (cause) {
-    if (/timeout/i.test(cause instanceof Error ? cause.message : String(cause))) {
-      throw receiptTimeoutError("Token transfer", tx.hash, chainName);
-    }
-    throw cause;
-  }
+  const tx = await guardBroadcast(
+    () => token.transfer(recipient, value),
+    "Token transfer",
+    chainName,
+    options.onSubmitted,
+  );
   return { txHash: tx.hash };
 }
 
@@ -240,6 +228,9 @@ function EvmAssetSend({
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
+  // Outcome-unknown lock: a send was attempted and may still confirm.
+  // Signing stays locked until the user confirms they checked.
+  const [unknownOutcome, setUnknownOutcome] = useState<{ hash: string | null } | null>(null);
   const inFlight = useRef(false);
   const formId = useId();
   const recipientId = formId + "-recipient";
@@ -332,6 +323,10 @@ function EvmAssetSend({
   }
 
   async function sendReviewed() {
+    if (unknownOutcome) {
+      setFailure("A previous transfer was submitted, outcome unknown — check the explorer and unlock below before sending again.");
+      return;
+    }
     if (!review || !confirmed) {
       setFailure("Review the transfer and confirm it before sending.");
       return;
@@ -391,6 +386,11 @@ function EvmAssetSend({
       await onSent();
     } catch (cause) {
       const classified = classifyTxError(cause, "The transfer did not go through.");
+      if (classified.kind === "receipt-timeout") {
+        // Outcome unknown (hash may be unknown too): lock signing.
+        setUnknownOutcome({ hash: classified.txHash });
+        if (classified.txHash) setTxHash(classified.txHash);
+      }
       if (classified.txHash) {
         setTxHash(classified.txHash);
         updateWalletActivity(account, review.chainId, classified.txHash, {
@@ -586,7 +586,7 @@ function EvmAssetSend({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={busy || !confirmed}
+              disabled={busy || !confirmed || Boolean(unknownOutcome)}
               onClick={() => void sendReviewed()}
               className="btn inline-flex min-h-11 items-center gap-1.5 text-[12px] disabled:opacity-50"
             >
@@ -613,6 +613,12 @@ function EvmAssetSend({
         Only the selected asset on {chainName} is sent. Nothing is signed until you confirm above and approve the exact
         transaction in your wallet.
       </p>
+      {unknownOutcome ? (
+        <div role="alert" className="max-w-[520px] rounded-lg border border-red-400/25 bg-red-400/[.06] p-3 text-[12px] leading-5 text-red-200">
+          <span className="break-all">Transfer submitted, outcome unknown — check the {chainName} explorer before retrying. Sending stays locked until you confirm you checked.{unknownOutcome.hash ? " Tx: " + unknownOutcome.hash : ""}</span>
+          <button type="button" onClick={() => setUnknownOutcome(null)} className="mt-2 flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked the explorer — unlock</button>
+        </div>
+      ) : null}
       {failure ? <p id={failureId} role="alert" className="max-w-[520px] break-words text-[12px] leading-5 text-gold">{failure}</p> : null}
       {notice ? (
         <p role="status" className="max-w-[520px] break-words text-[12px] leading-5 text-body">

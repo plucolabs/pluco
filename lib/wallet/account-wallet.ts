@@ -207,6 +207,55 @@ export function isEmbeddedWalletAlreadyExistsError(error: unknown): boolean {
   );
 }
 
+/**
+ * Bitcoin wallet creation failure classes. "config" means the Privy app
+ * is not set up for extended-chain Bitcoin wallets (retrying will not
+ * help until the operator enables it); "transient" is network/timeout/
+ * rate-limit/unknown and must stay retryable instead of marking Bitcoin
+ * unavailable for the whole session.
+ */
+export type BitcoinWalletCreationFailure = "already-exists" | "config" | "transient";
+
+export function classifyBitcoinWalletCreationError(error: unknown): BitcoinWalletCreationFailure {
+  if (isEmbeddedWalletAlreadyExistsError(error)) return "already-exists";
+  const record = asRecord(error);
+  const code = String(record?.code ?? record?.errorCode ?? record?.status ?? "").toLowerCase();
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : String(record?.message ?? "");
+  const haystack = code + " " + message.toLowerCase();
+  if (
+    /extended.?chain|bitcoin.*(not enabled|disabled|not allowed|not configured|unsupported)|not enabled.*bitcoin|invalid_chain_type|chain_type.*(invalid|unsupported|not allowed)|wallet.*creation.*(disabled|not allowed)|feature.*(disabled|not enabled)/.test(haystack)
+  ) {
+    return "config";
+  }
+  return "transient";
+}
+
+/** How long a started Privy login may auto-attach the embedded wallet. */
+export const PRIVY_LOGIN_INTENT_TTL_MS = 30 * 60_000;
+
+/** Persisted login intent is its start timestamp (ms), nothing else. */
+export function serializePrivyLoginIntent(startedAtMs: number): string {
+  return String(Math.floor(startedAtMs));
+}
+
+/**
+ * Parse a persisted login intent: active only with a real timestamp
+ * inside the TTL. Legacy "1" flags (no timestamp, unknown age) and
+ * future/stale values are expired, never a permanent auto-attach grant.
+ */
+export function privyLoginIntentActive(value: string | null | undefined, nowMs: number): boolean {
+  if (!value || !/^\d{10,}$/.test(value.trim())) return false;
+  const startedAt = Number(value.trim());
+  if (!Number.isFinite(startedAt) || startedAt <= 0) return false;
+  if (startedAt > nowMs + 60_000) return false;
+  return nowMs - startedAt <= PRIVY_LOGIN_INTENT_TTL_MS;
+}
+
 export type AttachEmbeddedSessionInput = {
   /** Address Privy reports for the authenticated account's embedded wallet. */
   embeddedAddress: string | null;

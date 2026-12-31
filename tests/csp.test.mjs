@@ -98,7 +98,7 @@ test("proxy stamps the nonce on request and response; config sets no duplicate C
   assert.match(proxy, /generateNonce\(\)/);
   assert.match(proxy, /requestHeaders\.set\("x-nonce", nonce\)/);
   assert.match(proxy, /requestHeaders\.set\("Content-Security-Policy", policy\)/);
-  assert.match(proxy, /response\.headers\.set\(cspHeaderName\(\), policy\)/);
+  assert.match(proxy, /cspResponseHeaders\(policy\)/);
   assert.match(proxy, /Reporting-Endpoints/);
   assert.match(proxy, /_next\/static/);
   assert.match(proxy, /api\|/);
@@ -138,10 +138,16 @@ test("clientKey prefers the edge IP and rejects hostile header shapes", () => {
     "x-forwarded-for": "198.51.100.1, 10.0.0.1",
   });
   assert.equal(clientKey(headers), "203.0.113.7");
-  assert.equal(clientKey(new Headers({ "x-forwarded-for": "198.51.100.1, 10.0.0.1" })), "198.51.100.1");
-  assert.equal(clientKey(new Headers({ "x-forwarded-for": "x".repeat(200) })), "unknown");
-  assert.equal(clientKey(new Headers({ "cf-connecting-ip": "a b;c" })), "unknown");
-  assert.equal(clientKey(new Headers()), "unknown");
+  // Bare x-forwarded-for is client-spoofable: shared bucket, not a
+  // fresh per-request key (see batch-b regression for trust rules).
+  assert.equal(clientKey(new Headers({ "x-forwarded-for": "198.51.100.1, 10.0.0.1" })), "shared");
+  assert.equal(
+    clientKey(new Headers({ "x-forwarded-for": "198.51.100.1, 10.0.0.1" }), { trustForwardedFor: true }),
+    "198.51.100.1"
+  );
+  assert.equal(clientKey(new Headers({ "x-forwarded-for": "x".repeat(200) })), "shared");
+  assert.equal(clientKey(new Headers({ "cf-connecting-ip": "a b;c" })), "shared");
+  assert.equal(clientKey(new Headers()), "shared");
 });
 
 test("withAbortTimeout actually aborts cooperative work at the deadline", async () => {

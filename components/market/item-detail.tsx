@@ -30,7 +30,9 @@ import {
   isEthPayment,
   marketplaceAbi,
   marketplaceKindFor,
+  paymentTokenInfo,
 } from "@/lib/contracts";
+import { unknownPaymentTokenReason } from "@/components/creator/batch-c-core";
 import { metadataMutabilityWarning } from "@/lib/market/uri";
 import { GatewayImg } from "@/components/ui/gateway-img";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace } from "@/lib/tx-errors";
@@ -238,6 +240,9 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   const listingVersion = marketplaceVersionFor(item?.listingMarketplace, marketConfig ?? {});
   const priceAmount = item?.priceAmount ?? item?.priceWei ?? null;
   const isListed = Boolean(item && item.listingId !== null && priceAmount);
+  const unknownPaymentToken = isListed
+    ? unknownPaymentTokenReason(item?.paymentSymbol ?? paymentTokenInfo(item?.paymentToken).symbol, item?.paymentToken)
+    : null;
   const saleWouldRevert = Boolean(
     priceAmount && breakdown && item && breakdown.forId === item.id &&
     breakdown.feeBps !== null && breakdown.royaltyWei !== null &&
@@ -250,6 +255,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
     if (!item || item.listingId === null || !priceAmount) return;
     if (isOwnListing) { setNotice("You listed this item, so you cannot buy it from yourself."); return; }
     if (saleWouldRevert) { setNotice("This listing cannot settle: the royalty exceeds the price minus the marketplace fee, so a purchase would revert onchain."); return; }
+    if (unknownPaymentToken) { setNotice(unknownPaymentToken); return; }
     if (!provider || !account) { setNotice("Connect a wallet to buy this piece."); return; }
     buyInFlight.current = true;
     let sentHash = "";
@@ -306,6 +312,9 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         throw new Error("The listing seller changed since this page loaded. Purchase aborted — refresh before buying.");
       }
       if (freshSeller.toLowerCase() === account.toLowerCase()) throw new Error("You listed this item, so you cannot buy it from yourself.");
+      const freshUnknownToken = unknownPaymentTokenReason(
+        paymentTokenInfo(freshDecoded.paymentToken).symbol, freshDecoded.paymentToken);
+      if (freshUnknownToken) throw new Error(freshUnknownToken);
       if (freshCollection.toLowerCase() !== item.collectionKey.toLowerCase() || freshTokenId !== BigInt(item.tokenId)) {
         throw new Error("This listing no longer matches the item shown. Purchase aborted.");
       }
@@ -590,9 +599,12 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   <WalletButton />
                 </div>
               ) : (
-                <button type="button" onClick={() => void buy()} disabled={busy || purchaseComplete || isOwnListing || saleWouldRevert || buyUnknown !== null} className="btn justify-center text-[12.5px] disabled:opacity-50">
-                  {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : isOwnListing ? <><Wallet size={14} aria-hidden="true" />You listed this item</> : saleWouldRevert ? <><TriangleAlert size={14} aria-hidden="true" />Sale would revert — see breakdown</> : buyUnknown !== null ? <><TriangleAlert size={14} aria-hidden="true" />Outcome unknown — check BaseScan</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now{priceAmount ? " for exactly " + formatPaymentAmount(BigInt(priceAmount), item.paymentToken) : ""}</>}
+                <>
+                <button type="button" onClick={() => void buy()} disabled={busy || purchaseComplete || isOwnListing || saleWouldRevert || buyUnknown !== null || Boolean(unknownPaymentToken)} className="btn justify-center text-[12.5px] disabled:opacity-50">
+                  {busy ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : purchaseComplete ? <><CheckCheck size={14} aria-hidden="true" />Purchased</> : isOwnListing ? <><Wallet size={14} aria-hidden="true" />You listed this item</> : unknownPaymentToken ? <><TriangleAlert size={14} aria-hidden="true" />Unknown payment token — buying blocked</> : saleWouldRevert ? <><TriangleAlert size={14} aria-hidden="true" />Sale would revert — see breakdown</> : buyUnknown !== null ? <><TriangleAlert size={14} aria-hidden="true" />Outcome unknown — check BaseScan</> : <><ShoppingBag size={14} aria-hidden="true" />Buy now{priceAmount ? " for exactly " + formatPaymentAmount(BigInt(priceAmount), item.paymentToken) : ""}</>}
                 </button>
+                {unknownPaymentToken ? <p role="alert" className="text-[12px] leading-5 text-gold">{unknownPaymentToken}</p> : null}
+                </>
               )}
               {isListed && offersEnabled === true ? (
                 <a href="#make-offer" className="btn-secondary flex min-h-11 items-center justify-center gap-1.5 text-[12.5px]">

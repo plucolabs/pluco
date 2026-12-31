@@ -16,7 +16,7 @@
  */
 
 import { Contract, JsonRpcProvider, ZeroAddress, formatUnits, getAddress, parseUnits, type HDNodeWallet, type Signer } from "ethers";
-import { assertSignerOnBase, receiptTimeoutError } from "../tx-errors.ts";
+import { assertSignerOnBase, awaitBroadcastReceipt, guardBroadcast, outcomeUnknownError } from "../tx-errors.ts";
 import {
   MAX_TOKEN_NAME_LENGTH,
   MAX_TOKEN_SYMBOL_LENGTH,
@@ -182,21 +182,14 @@ async function assertWallet(wallet: HDNodeWallet): Promise<HDNodeWallet> {
 
 type SentTx = { hash: string; wait: (confirms?: number, timeout?: number) => Promise<{ status: number | null } | null> };
 
-/** Await the receipt; timeout = outcome unknown (locked), never "failed". */
+/**
+ * Await the receipt under outcome-unknown rules: status 1 confirms,
+ * status 0 / replaced-with-receipt is a definite failure, and ANY
+ * other wait error (timeout, network, missing receipt) is outcome
+ * unknown carrying the hash — never "failed", callers stay locked.
+ */
 export async function awaitReceipt<T extends SentTx>(tx: T, label: string, chainName = "Base"): Promise<T> {
-  let receipt: { status: number | null } | null;
-  try {
-    receipt = await tx.wait(1, RECEIPT_TIMEOUT_MS);
-  } catch (cause) {
-    if (/timeout/i.test(cause instanceof Error ? cause.message : String(cause))) {
-      throw receiptTimeoutError(label, tx.hash, chainName);
-    }
-    throw cause;
-  }
-  if (!receipt || receipt.status !== 1) {
-    throw new Error(label + " did not confirm successfully on " + chainName + " (receipt status " + String(receipt?.status ?? "none") + "). Check the explorer before retrying.");
-  }
-  return tx;
+  return awaitBroadcastReceipt(tx, label, chainName, RECEIPT_TIMEOUT_MS);
 }
 
 /**
@@ -264,10 +257,35 @@ async function sendApproval(
     { nativeSymbol: options.nativeSymbol, chainName: options.chainName }
   );
   await options.assertBeforeSign?.();
-  const tx = await token.approve(options.spender, amount);
-  options.onSubmitted?.(tx.hash);
-  await awaitReceipt(tx, label === "revoke" ? "Allowance revoke" : "Token approval", options.chainName);
+  const tx = await guardBroadcast(
+    () => token.approve(options.spender, amount),
+    label === "revoke" ? "Allowance revoke" : "Token approval",
+    options.chainName,
+    options.onSubmitted,
+    RECEIPT_TIMEOUT_MS,
+  );
   return tx.hash;
+}
+
+
+/**
+ * Re-read an allowance after a confirmed approval/revoke. Any failure
+ * here is post-broadcast: the approval transaction exists, so the
+ * error carries its hash as outcome-unknown and callers stay locked
+ * until the user checks the explorer, instead of blindly re-approving.
+ */
+async function rereadAllowanceAfterBroadcast(
+  token: Contract,
+  options: ApprovalOptions,
+  spender: string,
+  txHash: string,
+  label: string,
+): Promise<bigint> {
+  try {
+    return BigInt(await token.allowance(options.account, spender));
+  } catch (cause) {
+    throw outcomeUnknownError(label, txHash, options.chainName, cause);
+  }
 }
 
 /**
@@ -288,15 +306,17 @@ export async function approveExactAmount(
   let txHash: string | null = null;
   if (approvalNeedsZeroFirst(options.tokenAddress, current, options.amount, options.chainId)) {
     txHash = await sendApproval(token, opts, 0n, "approval reset");
-    current = BigInt(await token.allowance(options.account, spender));
+    current = await rereadAllowanceAfterBroadcast(token, opts, spender, txHash, "Token approval reset");
     if (current !== 0n) {
-      throw new Error("USDT allowance reset did not take effect (allowance is still non-zero). The swap was not sent.");
+      throw outcomeUnknownError("Token approval reset", txHash, options.chainName,
+        new Error("USDT allowance reset did not take effect (allowance is still non-zero). The swap was not sent."));
     }
   }
   txHash = await sendApproval(token, opts, options.amount, "approval");
-  const allowance = BigInt(await token.allowance(options.account, spender));
+  const allowance = await rereadAllowanceAfterBroadcast(token, opts, spender, txHash, "Token approval");
   if (allowance < options.amount) {
-    throw new Error("Approval confirmed but the re-read allowance is below the approved amount. The swap was not sent — check the explorer before retrying.");
+    throw outcomeUnknownError("Token approval", txHash, options.chainName,
+      new Error("Approval confirmed but the re-read allowance is below the approved amount. The swap was not sent."));
   }
   return { allowance, txHash };
 }
@@ -313,9 +333,10 @@ export async function revokeAllowance(
   const current = BigInt(await token.allowance(options.account, spender));
   if (current === 0n) return { allowance: 0n, txHash: null };
   const txHash = await sendApproval(token, { ...options, spender }, 0n, "revoke");
-  const allowance = BigInt(await token.allowance(options.account, spender));
+  const allowance = await rereadAllowanceAfterBroadcast(token, options, spender, txHash, "Allowance revoke");
   if (allowance !== 0n) {
-    throw new Error("Revoke confirmed but the re-read allowance is still non-zero. Check the explorer before retrying.");
+    throw outcomeUnknownError("Allowance revoke", txHash, options.chainName,
+      new Error("Revoke confirmed but the re-read allowance is still non-zero."));
   }
   return { allowance, txHash };
 }
@@ -349,8 +370,7 @@ export async function sendToken(wallet: HDNodeWallet, tokenAddress: string, to: 
   }
   await assertGasAffordable(signer, owner, () => token.transfer.estimateGas(recipient, value) as Promise<bigint>, "token transfer");
   await assertSignerOnBase(signer, owner);
-  const tx = await token.transfer(recipient, value);
-  return awaitReceipt(tx, "Token transfer");
+  return guardBroadcast(() => token.transfer(recipient, value), "Token transfer", "Base", undefined, RECEIPT_TIMEOUT_MS);
 }
 
 /** Send ETH. Awaits the confirmed receipt. */
@@ -373,8 +393,7 @@ export async function sendEth(wallet: HDNodeWallet, to: string, amount: string) 
       "Amount plus Base gas exceeds your ETH balance (" + formatUnits(balance, 18) + " ETH). Nothing was sent."
     );
   }
-  const tx = await signer.sendTransaction({ to: recipient, value });
-  return awaitReceipt(tx, "ETH transfer");
+  return guardBroadcast(() => signer.sendTransaction({ to: recipient, value }), "ETH transfer", "Base", undefined, RECEIPT_TIMEOUT_MS);
 }
 
 /** Send an ERC-721 token the wallet owns. Token id is a decimal string. Awaits the receipt. */
@@ -393,6 +412,5 @@ export async function sendNft(wallet: HDNodeWallet, collection: string, to: stri
   await nft.safeTransferFrom.staticCall(owner, recipient, id);
   await assertGasAffordable(signer, owner, () => nft.safeTransferFrom.estimateGas(owner, recipient, id) as Promise<bigint>, "NFT transfer");
   await assertSignerOnBase(signer, owner);
-  const tx = await nft.safeTransferFrom(owner, recipient, id);
-  return awaitReceipt(tx, "NFT transfer");
+  return guardBroadcast(() => nft.safeTransferFrom(owner, recipient, id), "NFT transfer", "Base", undefined, RECEIPT_TIMEOUT_MS);
 }

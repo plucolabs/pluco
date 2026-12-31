@@ -12,7 +12,6 @@ import {
   CircleUser,
   Compass,
   Copy,
-  Users,
   Heart,
   LayoutGrid,
   LogIn,
@@ -89,7 +88,6 @@ const menuSections = [
       { label: "Verification", href: "/verification" },
       { label: "Contact", href: "/contact" },
       { label: "Legal", href: "/legal" },
-      { label: "Community", href: "/community" },
     ],
   },
 ] as const;
@@ -101,7 +99,6 @@ const accountLinks = [
   { label: "Creator Studio", href: "/studio", icon: Brush },
   { label: "Portfolio", href: "/app/wallet", icon: Wallet },
   { label: "Watchlist", href: "/watchlist", icon: Heart },
-  { label: "Community", href: "/community", icon: Users },
   { label: "Account settings", href: "/connect#account-settings", icon: Settings },
 ];
 
@@ -224,7 +221,7 @@ export function Navbar() {
           <header className="fixed inset-x-0 top-0 z-[90] border-b border-line bg-ink/95 backdrop-blur-xl">
         <div className="wrap relative flex h-[56px] items-center gap-2 px-[12px] min-[400px]:px-[18px] sm:gap-5 sm:px-6">
           <div className="flex min-w-0 items-center">
-            <Logo small />
+            <Logo small priority />
           </div>
 
           <form
@@ -296,15 +293,11 @@ export function Navbar() {
                   aria-controls="navbar-mobile-menu"
                   aria-expanded={menuOpen}
                   onClick={() => { setOpen(false); setMenuOpen((value) => !value); }}
-                  className="touch-target glass focus-ring inline-flex h-9 w-9 items-center justify-center rounded-full text-paper xl:hidden"
+                  className="glass focus-ring inline-flex h-11 w-11 items-center justify-center rounded-full text-paper xl:hidden"
                 >
                   {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
                 </button>
-            {alertsWanted ? (
-              <AlertsButton account={address} />
-            ) : (
-              <span aria-hidden="true" className="inline-flex h-11 w-11" />
-            )}
+            {alertsWanted ? <AlertsButton account={address} /> : null}
             {address ? (
               <button
                 type="button"
@@ -517,3 +510,4 @@ export function Navbar() {
     </>
   );
 }
+

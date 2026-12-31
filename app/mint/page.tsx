@@ -17,7 +17,7 @@ import { Contract } from "ethers";
 import { getBaseProvider } from "@/lib/rpc";
 import { formatEthExact } from "@/lib/market/format";
 import { classifyTxError } from "@/lib/tx-errors";
-import { classifyCollection, uriAlreadyMinted, type CollectionCapabilities } from "@/components/creator/batch-c-core";
+import { classifyCollection, mintFeeBlockReason, uriAlreadyMinted, verifySha256Pin, type CollectionCapabilities } from "@/components/creator/batch-c-core";
 import { COLLECTION_ARTIFACT } from "@/lib/contracts";
 import { probeCall } from "@/lib/market/probe-core";
 import { staticCallOrThrow } from "@/lib/market/trade-preflight";
@@ -180,14 +180,15 @@ export default function MintPage() {
   const [manualContract, setManualContract] = useState("");
   const [pendingMints, setPendingMints] = useState<PendingMint[]>([]);
 
-  function upsertPendingMint(record: PendingMint) {
+  function upsertPendingMint(input: Omit<PendingMint, "createdAt"> & { createdAt?: number }) {
+    const record: PendingMint = { ...input, createdAt: input.createdAt ?? Date.now() };
     setPendingMints((current) => {
       const next = [...current.filter((row) => pendingMintKey(row) !== pendingMintKey(record)), record];
       storePendingMints(next);
       return next;
     });
   }
-  function removePendingMint(record: PendingMint) {
+  function removePendingMint(record: Pick<PendingMint, "contract" | "uri">) {
     setPendingMints((current) => {
       const next = current.filter((row) => pendingMintKey(row) !== pendingMintKey(record));
       storePendingMints(next);
@@ -211,7 +212,7 @@ export default function MintPage() {
   const readContext = useMemo(() => ({ contract, account }), [contract, account]);
   const [snapshot, setSnapshot] = useState<{
     context: typeof readContext;
-    data: { minted: number; supply: number; open: boolean; priceWei: bigint; owner: string; name: string; maxPerWallet: number | null; mintedByYou: number | null; feeBps: number | null; treasury: string | null; caps: CollectionCapabilities } | null;
+    data: { minted: number; supply: number; open: boolean; priceWei: bigint; owner: string; name: string; maxPerWallet: number | null; mintedByYou: number | null; feeBps: bigint | null; treasury: string | null; caps: CollectionCapabilities } | null;
     error: string | null;
   } | null>(null);
   const current = snapshot?.context === readContext ? snapshot : null;
@@ -237,9 +238,15 @@ export default function MintPage() {
     let live = true;
     const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
     void fetch(basePath + COLLECTION_ARTIFACT.path)
-      .then((response) => {
+      .then(async (response) => {
         if (!response.ok) throw new Error("The verified collection ABI could not be loaded.");
-        return response.json();
+        const bytes = await response.arrayBuffer();
+        // Verify the exact fetched bytes against the pinned SHA-256
+        // before trusting the ABI mint transactions are encoded with.
+        if (!(await verifySha256Pin(bytes, COLLECTION_ARTIFACT.sha256))) {
+          throw new Error("The collection artifact hash does not match the pinned SHA-256; refusing it.");
+        }
+        return JSON.parse(new TextDecoder().decode(bytes)) as { abi?: unknown };
       })
       .then((artifact: { abi?: unknown }) => {
         if (!live) return;
@@ -401,7 +408,7 @@ export default function MintPage() {
           if (feeProbe.status === "rpc-error" || treasuryProbe.status === "rpc-error") {
             throw new Error("fee split unknown");
           }
-          const feeBps = feeProbe.status === "ok" ? Number(BigInt(feeProbe.value)) : null;
+          const feeBps = feeProbe.status === "ok" ? BigInt(feeProbe.value) : null;
           const treasury = treasuryProbe.status === "ok" ? "0x" + String(treasuryProbe.value).slice(-40) : null;
           // classifyCollection contract: true = present, false = absent
           // (reverted), null = unknown (RPC failure).
@@ -447,6 +454,7 @@ export default function MintPage() {
   }, [readContext, refresh, contractInterface]);
 
   const soldOut = minted !== null && supply !== null && supply > 0 && minted >= supply;
+  const feeBlock = current?.data ? mintFeeBlockReason(current.data.feeBps, current.data.treasury) : null;
   const registryForContract = registryInfo?.contract.toLowerCase() === contract.toLowerCase() ? registryInfo : null;
   const registryBlocksMint = registryForContract?.state === "inactive" || registryForContract?.state === "unregistered";
   const pendingForUri = pendingMints.find(
@@ -537,6 +545,7 @@ export default function MintPage() {
       return;
     }
     if (soldOut) { setStatus("This collection is sold out — paid minting is disabled."); return; }
+    if (feeBlock) { setStatus(feeBlock); return; }
     if (registryBlocksMint) {
       setStatus("This collection is not active in the PLUCO registry, so PLUCO will not take a paid mint for it. The collection owner can register or relist it in Creator Studio.");
       return;
@@ -593,8 +602,10 @@ export default function MintPage() {
         setStatus("The mint fee split could not be re-read from Base, so it is unknown — not assumed unchanged. Nothing was sent; retry in a moment.");
         return;
       }
-      const freshFee = feeProbe.status === "ok" ? Number(BigInt(feeProbe.value)) : null;
+      const freshFee = feeProbe.status === "ok" ? BigInt(feeProbe.value) : null;
       const freshTreasury = treasuryProbe.status === "ok" ? "0x" + String(treasuryProbe.value).slice(-40) : null;
+      const freshFeeBlock = mintFeeBlockReason(freshFee, freshTreasury);
+      if (freshFeeBlock) { setStatus(freshFeeBlock); return; }
       if (freshFee !== (current?.data?.feeBps ?? null) || (freshTreasury ?? "").toLowerCase() !== (current?.data?.treasury ?? "").toLowerCase()) {
         setRefresh((value) => value + 1);
         setStatus("The mint fee split changed since it was shown. Review the updated fee disclosure below before trying again — nothing was sent.");
@@ -615,7 +626,7 @@ export default function MintPage() {
       })) as string;
       setTxHash(hash);
       trackWalletActivity(account, "mint", "Mint piece on Base", hash);
-      const pendingRecord: PendingMint = { hash, contract, uri: target, account, kind: "mint", createdAt: Date.now() };
+      const pendingRecord = { hash, contract, uri: target, account, kind: "mint" as const };
       upsertPendingMint(pendingRecord);
       setStatus("Transaction submitted. Waiting for confirmation…");
       const receipt = await pollReceipt(hash);
@@ -645,7 +656,7 @@ export default function MintPage() {
       setUri("");
       setUploaderNonce((v) => v + 1);
       setOwnerPaidConfirmed(false);
-      setLastCreated({ tokenId, kind: "mint" });
+      setLastCreated({ tokenId, kind: "mint" as const });
       setStatus("Mint confirmed on Base. Token #" + tokenId + " is owned by your connected wallet and its on-chain metadata URI matches the uploaded artwork.");
       setRefresh((value) => value + 1);
     } catch (e) {
@@ -696,7 +707,7 @@ export default function MintPage() {
       const hash = String(await provider.request({ method: "eth_sendTransaction", params: [transaction] }));
       setTxHash(hash);
       trackWalletActivity(account, "mint", "Creator reserve mint on Base", hash);
-      const pendingRecord: PendingMint = { hash, contract, uri: uri.trim(), account, kind: "reserve", createdAt: Date.now() };
+      const pendingRecord = { hash, contract, uri: uri.trim(), account, kind: "reserve" as const };
       upsertPendingMint(pendingRecord);
       setStatus("Creator mint submitted. Waiting for confirmation…");
       const receipt = await pollReceipt(hash);
@@ -723,7 +734,7 @@ export default function MintPage() {
       recordMintedUri(contract, uri.trim());
       setUri("");
       setUploaderNonce((v) => v + 1);
-      setLastCreated({ tokenId, kind: "reserve" });
+      setLastCreated({ tokenId, kind: "reserve" as const });
       setStatus("Piece #" + tokenId + " created and verified on Base. Its owner and on-chain metadata URI match this wallet and artwork. The creator reserve mint does not charge the public mint price; network gas still applies.");
       setRefresh((value) => value + 1);
     } catch (e) {
@@ -922,8 +933,10 @@ export default function MintPage() {
                 ) : null}
                 {priceLoaded && caps?.paidMint ? (
                   <p className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-body">
-                    {current?.data?.feeBps !== null && current?.data?.feeBps !== undefined && current?.data?.treasury ? (
-                      <>Mint fee split: you pay exactly {formatEthExact(priceWei)} ETH plus gas. {(current.data.feeBps / 100)}% ({formatEthExact((priceWei * BigInt(current.data.feeBps)) / BigInt(10_000))} ETH) goes to the treasury <span className="break-all font-mono">{current.data.treasury}</span>; the remaining {formatEthExact(priceWei - (priceWei * BigInt(current.data.feeBps)) / BigInt(10_000))} ETH stays in the collection contract for its owner.</>
+                    {feeBlock ? (
+                      <span role="alert" className="text-gold">{feeBlock}</span>
+                    ) : current?.data?.feeBps !== null && current?.data?.feeBps !== undefined && current?.data?.treasury ? (
+                      <>Mint fee split: you pay exactly {formatEthExact(priceWei)} ETH plus gas. {(Number(current.data.feeBps) / 100)}% ({formatEthExact((priceWei * current.data.feeBps) / BigInt(10_000))} ETH) goes to the treasury <span className="break-all font-mono">{current.data.treasury}</span>; the remaining {formatEthExact(priceWei - (priceWei * current.data.feeBps) / BigInt(10_000))} ETH stays in the collection contract for its owner.</>
                     ) : (
                       <>You pay exactly {formatEthExact(priceWei)} ETH plus gas. The collection&apos;s mint fee split could not be read from Base, so no split is assumed — check the contract before minting.</>
                     )}
@@ -987,7 +1000,7 @@ export default function MintPage() {
                 <button
                   type="button"
                   onClick={() => void mint()}
-                  disabled={busy || !priceLoaded || open === false || !uri.trim() || soldOut || dupCheck?.state === "found" || registryBlocksMint || (registryForContract?.state === "unknown" && unknownRegistryAck !== contract.toLowerCase()) || pendingBlocksUri || (isCollectionOwner && !ownerPaidConfirmed)}
+                  disabled={busy || !priceLoaded || open === false || !uri.trim() || soldOut || Boolean(feeBlock) || dupCheck?.state === "found" || registryBlocksMint || (registryForContract?.state === "unknown" && unknownRegistryAck !== contract.toLowerCase()) || pendingBlocksUri || (isCollectionOwner && !ownerPaidConfirmed)}
                   className="focus-ring mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink disabled:opacity-50"
                 >
                   {busy || !priceLoaded

@@ -170,7 +170,7 @@ export function useCatalog(limit = 220, enabled = true): CatalogState {
   const [now, setNow] = useState(0);
   useEffect(() => {
     const sync = window.setTimeout(() => setNow(Date.now()), 0);
-    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    const timer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 15_000);
     return () => {
       window.clearTimeout(sync);
       window.clearInterval(timer);

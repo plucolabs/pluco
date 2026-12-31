@@ -20,7 +20,7 @@ import { evmChainById, isSupportedEvmChainId } from "@/lib/chains";
 import type { LinkAccountKind, LinkedAccountSummary, PrivyControls, PrivyLoginMethod, PrivySession } from "@/components/account/privy-bridge";
 import type { WalletAppId } from "@/lib/wallet-apps";
 import { WalletConnectModal } from "@/components/account/walletconnect-modal";
-import { shouldAttachEmbeddedSession } from "@/lib/wallet/account-wallet";
+import { privyLoginIntentActive, serializePrivyLoginIntent, shouldAttachEmbeddedSession } from "@/lib/wallet/account-wallet";
 import { setActiveWalletContext } from "@/lib/wallet-session";
 
 // Privy loads only when a public App ID is configured; it renders no UI itself
@@ -109,12 +109,19 @@ function storeWallet(rdns: string | null) {
 }
 
 function privyIntent(): boolean {
-  try { return window.localStorage.getItem(PRIVY_INTENT_KEY) === "1"; } catch { return false; }
+  // Timestamped intent with a 30-minute expiry: a stale flag from an
+  // abandoned login must not auto-attach the embedded wallet forever.
+  try {
+    const value = window.localStorage.getItem(PRIVY_INTENT_KEY);
+    if (privyLoginIntentActive(value, Date.now())) return true;
+    if (value !== null) window.localStorage.removeItem(PRIVY_INTENT_KEY);
+    return false;
+  } catch { return false; }
 }
 
 function setPrivyIntent(on: boolean) {
   try {
-    if (on) window.localStorage.setItem(PRIVY_INTENT_KEY, "1");
+    if (on) window.localStorage.setItem(PRIVY_INTENT_KEY, serializePrivyLoginIntent(Date.now()));
     else window.localStorage.removeItem(PRIVY_INTENT_KEY);
   } catch {
     // In-memory pending state still covers this page session.
@@ -180,7 +187,19 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   // fails honestly if the SDK never reports ready.
   const [privyWanted, setPrivyWanted] = useState(false);
   const pathname = usePathname();
-  const preloadPrivy = useCallback(() => setPrivyWanted(true), []);
+  // Sign-in intent/connect retries a failed config.json load (a failure
+  // is never cached forever): the Privy app id / WalletConnect project
+  // id may only exist in config.json.
+  const refreshChainConfig = useCallback(async () => {
+    const config = await loadChainConfig({ retry: true });
+    walletConnectProjectId.current = config.walletConnectProjectId;
+    setPrivyAppId(config.privyAppId || "");
+    return config;
+  }, []);
+  const preloadPrivy = useCallback(() => {
+    setPrivyWanted(true);
+    void refreshChainConfig().catch(() => undefined);
+  }, [refreshChainConfig]);
   const [bitcoinAddress, setBitcoinAddress] = useState<string | null>(null);
   const [bitcoinPublicKey, setBitcoinPublicKey] = useState<string | null>(null);
   const [bitcoinUnavailable, setBitcoinUnavailable] = useState(false);
@@ -199,9 +218,18 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const privyTimeout = useRef<number | null>(null);
   const privySession = useRef<PrivySession | null>(null);
   const pendingPrivy = useRef(false);
-  // In-memory twin of the persisted intent flag (storage may be blocked):
-  // survives the UI timeout so a late login still auto-selects.
-  const privyIntentRef = useRef(false);
+  // In-memory twin of the persisted intent (storage may be blocked):
+  // start timestamp, same 30-minute expiry; survives the UI timeout so
+  // a late login still auto-selects.
+  const privyIntentRef = useRef<number | null>(null);
+  const privyIntentActive = useCallback(() => {
+    if (privyIntentRef.current !== null &&
+        privyLoginIntentActive(serializePrivyLoginIntent(privyIntentRef.current), Date.now())) {
+      return true;
+    }
+    privyIntentRef.current = null;
+    return privyIntent();
+  }, []);
   // Set by an explicit "Disconnect wallet" on the email wallet: suppresses
   // re-attaching until Privy confirms the sign-out completed. A later login
   // brings the same wallet back automatically.
@@ -299,7 +327,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     clearPrivyTimeout();
     pendingPrivy.current = false;
     if (wallet.rdns === "privy") {
-      privyIntentRef.current = false;
+      privyIntentRef.current = null;
       setPrivyIntent(false);
       privySuppressed.current = false;
     }
@@ -420,7 +448,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     intentionalDisconnect.current = true;
     pendingPrivy.current = false;
     queuedPrivyMethod.current = null;
-    privyIntentRef.current = false;
+    privyIntentRef.current = null;
     setPrivyIntent(false);
     clearPrivyTimeout();
     storeWallet(null);
@@ -510,7 +538,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       }
       return;
     }
-    const loginRequested = pendingPrivy.current || privyIntentRef.current || privyIntent();
+    const loginRequested = pendingPrivy.current || privyIntentActive();
     const current = selectedRef.current;
     const selectedIsEmbedded = Boolean(current && current.rdns === "privy");
     const attach = shouldAttachEmbeddedSession({
@@ -531,27 +559,27 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         session.chainId,
       );
     }
-  }, [selectSession, syncPrivyGatedState]);
+  }, [selectSession, syncPrivyGatedState, privyIntentActive]);
 
   const onPrivyLoginError = useCallback((message: string, kind: "login" | "wallet" = "login") => {
     // Never swallow a bridge failure just because the UI timeout already
     // fired: if a login was intended, or nothing else is connected, the
     // user must see why no wallet arrived.
     const relevant =
-      pendingPrivy.current || privyIntentRef.current || privyIntent() || storedWallet() === "privy";
+      pendingPrivy.current || privyIntentActive() || storedWallet() === "privy";
     if (!relevant) return;
     pendingPrivy.current = false;
     queuedPrivyMethod.current = null;
     // A wallet-creation/load failure keeps the intent so the wallet is
     // auto-selected if creation later succeeds; a login failure ends it.
     if (kind === "login") {
-      privyIntentRef.current = false;
+      privyIntentRef.current = null;
       setPrivyIntent(false);
     }
     clearPrivyTimeout();
     setConnecting(false);
     setError(message);
-  }, [clearPrivyTimeout]);
+  }, [clearPrivyTimeout, privyIntentActive]);
 
   const connect = useCallback(async (id?: string) => {
     const target = id ?? (privyAppId ? "privy" : "walletconnect");
@@ -561,8 +589,14 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const method: PrivyLoginMethod =
         rawMethod === "google" || rawMethod === "passkey" ? rawMethod : "email";
       if (!privyAppId) {
-        setError("Email wallet is not set up yet. Connect a wallet app below.");
-        return;
+        // The app id may live only in config.json and its first load may
+        // have failed transiently: retry on this connect intent before
+        // declaring email wallet unconfigured.
+        const config = await refreshChainConfig().catch(() => null);
+        if (!config?.privyAppId) {
+          setError("Email wallet is not set up yet. Connect a wallet app below.");
+          return;
+        }
       }
       const session = privySession.current;
       if (session) {
@@ -578,7 +612,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // Record intent before anything async: whenever this login completes
       // — after the UI timeout, after a reload — it is auto-selected.
       setPrivyWanted(true);
-      privyIntentRef.current = true;
+      privyIntentRef.current = Date.now();
       setPrivyIntent(true);
       privySuppressed.current = false;
       pendingPrivy.current = true;
@@ -618,8 +652,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       setConnecting(true);
       setError(null);
       try {
-        const config = await loadChainConfig();
+        const config = await loadChainConfig({ retry: true });
         walletConnectProjectId.current = config.walletConnectProjectId;
+        if (config.privyAppId) setPrivyAppId(config.privyAppId);
         const { connectWalletApp } = await import("@/lib/wallet-apps");
         const session = await withConnectTimeout(connectWalletApp(
           target as WalletAppId,
@@ -670,7 +705,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     } finally {
       if (generation.current === currentGeneration) setConnecting(false);
     }
-  }, [options, privyAppId, privyFailed, selectSession, clearPrivyTimeout]);
+  }, [options, privyAppId, privyFailed, selectSession, clearPrivyTimeout, refreshChainConfig]);
 
   const switchChain = useCallback(async (target: number) => {
     if (!isSupportedEvmChainId(target)) throw new Error("That chain is not supported.");

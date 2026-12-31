@@ -82,15 +82,21 @@ export function summarizeLinkedAccounts(linkedAccounts: unknown): LinkedAccountS
       });
     }
   }
-  // Sign-in methods are everything except the embedded wallets: Privy
-  // refuses to unlink the last remaining method, so only offer unlink
-  // when at least one other method would remain.
-  const methods = rows.filter((row) => !row.embedded);
+  // Only email/Google/passkey are sign-in methods. A linked external
+  // wallet is NOT a way back into the account, so it never counts as a
+  // remaining method: email + linked wallet still cannot unlink the
+  // email. The linked wallet itself may always be unlinked (removing
+  // it cannot strand sign-in).
+  const signInMethods = rows.filter(
+    (row) => row.kind === "email" || row.kind === "google" || row.kind === "passkey",
+  );
   for (const row of rows) {
     if (row.embedded) {
       row.canUnlink = false;
       row.unlinkBlockedReason = "This is your account wallet itself and cannot be unlinked.";
-    } else if (methods.length <= 1) {
+    } else if (row.kind === "wallet") {
+      row.canUnlink = true;
+    } else if (signInMethods.length <= 1) {
       row.canUnlink = false;
       row.unlinkBlockedReason = "Link another sign-in method first — the last one cannot be removed.";
     } else {

@@ -43,7 +43,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { Circuitry } from "@/components/ui/circuitry";
 
 export type { LucideIcon };
 
@@ -156,7 +155,6 @@ export function EmptyState({
 }) {
   return (
     <div className={cn("relative overflow-hidden text-center", className)}>
-      <Circuitry variant="soft" />
       <div className={cn("relative z-10 flex flex-col", className?.includes("text-left") ? "items-start" : "items-center")}>
         <span className="grid h-11 w-11 place-items-center rounded-full border border-line bg-surface text-mute">
           <Icon size={18} aria-hidden="true" />

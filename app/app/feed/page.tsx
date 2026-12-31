@@ -13,7 +13,7 @@ export default function AppFeed() {
   return (
     <main>
       <p className="text-[11px] uppercase tracking-[.28em] text-faint">Feed</p>
-      <h1 className="mt-4 text-3xl font-semibold sm:text-4xl">What is new</h1>
+      <h1 className="mt-4 text-[22px] font-semibold sm:text-[26px]">What is new</h1>
       <p className="mt-3 max-w-[520px] text-sm leading-6 text-body">
         The latest active listings on the PLUCO marketplace.
       </p>
@@ -31,7 +31,7 @@ export default function AppFeed() {
           <button type="button" onClick={reload} className="btn-secondary mt-4"><RefreshCw size={13} aria-hidden="true" /> Try again</button>
         </div>
       ) : items.length ? (
-        <ol className="mt-8 max-w-[860px] divide-y divide-line border-y border-line">
+        <ol className="mt-8 mx-auto max-w-[860px] divide-y divide-line border-y border-line">
           {items.map((item) => (
             <li key={item.id}>
               <Link

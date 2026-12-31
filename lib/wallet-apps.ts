@@ -64,9 +64,12 @@ export function metamaskConnectChainIds(): string[] {
   return EVM_CHAIN_IDS.map((chainId) => "0x" + chainId.toString(16));
 }
 
+// Least-privilege session methods: no eth_sign / eth_signTransaction /
+// eth_signTypedData v1 (raw-hash and legacy typed-data signing this app
+// never uses); personal_sign + EIP-712 v4 cover sign-in and permits.
 const WC_METHODS = [
-  "eth_sendTransaction", "eth_signTransaction", "eth_sign",
-  "personal_sign", "eth_signTypedData", "eth_signTypedData_v4",
+  "eth_sendTransaction",
+  "personal_sign", "eth_signTypedData_v4",
   "wallet_switchEthereumChain", "wallet_addEthereumChain",
 ];
 const WC_EVENTS = ["chainChanged", "accountsChanged"];

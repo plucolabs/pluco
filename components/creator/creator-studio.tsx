@@ -106,7 +106,7 @@ const COLLECTION_WRITE = [
 const MARKET_READ = ["function credits(address account) view returns(uint256)", "function tokenCredits(address paymentToken, address account) view returns(uint256)", "function withdraw()", "function withdraw(address paymentToken)"];
 
 function persistStudioLock(hash: string, label: string) {
-  storeUnknownLock({ hash, action: label, scope: "studio", createdAt: Date.now() });
+  storeUnknownLock({ hash, action: label, scope: "studio" });
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -449,7 +449,7 @@ export function CreatorStudio() {
       trackWalletActivity(account, "launch", "Set collection artwork (contractURI) on Base", tx.hash);
       const receipt = await waitForReceipt(tx);
       if (!receipt) {
-        storeUnknownLock({ hash: tx.hash, action: "contractURI", scope: "studio", createdAt: Date.now() });
+        storeUnknownLock({ hash: tx.hash, action: "contractURI", scope: "studio" });
         setUnknownLock({ hash: tx.hash, action: "contractURI" });
         setNotice("contractURI transaction submitted but unconfirmed; Studio is locked until it resolves. The retry record is kept.");
         return;

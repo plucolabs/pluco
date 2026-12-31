@@ -9,6 +9,11 @@
  */
 
 import { isSupportedEvmChainId } from "../chains.ts";
+import {
+  MAX_TOKEN_NAME_LENGTH,
+  MAX_TOKEN_SYMBOL_LENGTH,
+  sanitizeTokenText,
+} from "./trader-safety.ts";
 
 export type CustomToken = {
   chainId: number;
@@ -47,14 +52,19 @@ export function parseCustomTokens(json: unknown): CustomToken[] {
     if (address.toLowerCase() === "0x0000000000000000000000000000000000000000") continue;
     if (typeof symbol !== "string" || !symbol.trim() || symbol.length > 32) continue;
     if (typeof decimals !== "number" || !Number.isInteger(decimals) || decimals < 0 || decimals > 36) continue;
+    // Stored symbol/name came from a token contract: sanitize on every
+    // read so control/bidi spoofing never reaches a confirmation surface.
+    const cleanSymbol = sanitizeTokenText(symbol, MAX_TOKEN_SYMBOL_LENGTH);
+    if (!cleanSymbol) continue;
+    const cleanName = sanitizeTokenText(name, MAX_TOKEN_NAME_LENGTH);
     const key = customTokenKey(chainId, address);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({
       chainId,
       address,
-      symbol: symbol.trim(),
-      name: typeof name === "string" && name.trim() ? name.trim().slice(0, 64) : symbol.trim(),
+      symbol: cleanSymbol,
+      name: cleanName || cleanSymbol,
       decimals,
     });
     if (out.length >= MAX_CUSTOM_TOKENS) break;

@@ -50,6 +50,7 @@ import { EVM_CHAINS, type EvmChain } from "@/lib/chains";
 import { adaptProvider } from "@/lib/wallet-apps";
 import {
   bitcoinWalletFromUser,
+  classifyBitcoinWalletCreationError,
   hasEmbeddedWalletOnUser,
   isEmbeddedWalletAlreadyExistsError,
   primaryEmbeddedWallet,
@@ -199,8 +200,16 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     },
   });
   const reported = useRef<string | null>(null);
+  // Address Base was already forced for: forcing happens only on the
+  // first report per address, never again on a later chainId change
+  // (a swap legitimately switches chain mid-flow).
+  const baseForcedFor = useRef<string | null>(null);
+  const handledRetryNonce = useRef(0);
   const autoCreateAttempted = useRef(false);
   const btcCreateAttempted = useRef(false);
+  const btcCreateAttempts = useRef(0);
+  const btcRetryTimer = useRef<number | null>(null);
+  const attemptBtcRef = useRef<(() => Promise<void>) | null>(null);
   const loadAttempt = useRef<{ key: string; at: number; nonce: number } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [bitcoinUnavailable, setBitcoinUnavailable] = useState(false);
@@ -263,21 +272,53 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
 
   // One Bitcoin wallet per account: if the signed-in account has none yet,
   // create one silently once (idempotent — an existing one is never
-  // duplicated). A failure (for example an app not enabled for extended
-  // chains) never blocks the EVM wallet; the portfolio says so plainly.
+  // duplicated). A failure never blocks the EVM wallet. Config failures
+  // (extended chains not enabled for the app) mark Bitcoin unavailable;
+  // transient failures (network/timeout/unknown) retry with backoff and
+  // stay manually retryable instead of bricking Bitcoin for the session.
   const attemptCreateBitcoinWallet = useCallback(async () => {
+    btcCreateAttempts.current += 1;
     try {
       await withTimeout(createExtendedWallet({ chainType: "bitcoin-segwit" }), 60000);
+      setBitcoinUnavailable(false);
     } catch (error) {
-      if (isEmbeddedWalletAlreadyExistsError(error)) return;
-      setBitcoinUnavailable(true);
+      const failure = classifyBitcoinWalletCreationError(error);
+      if (failure === "already-exists") return;
+      if (failure === "config") {
+        setBitcoinUnavailable(true);
+        return;
+      }
+      // Transient: schedule a bounded retry; a Continue tap also retries.
+      btcCreateAttempted.current = false;
+      if (btcCreateAttempts.current < 3) {
+        if (btcRetryTimer.current !== null) window.clearTimeout(btcRetryTimer.current);
+        btcRetryTimer.current = window.setTimeout(() => {
+          btcRetryTimer.current = null;
+          if (btcCreateAttempted.current) return;
+          btcCreateAttempted.current = true;
+          void attemptBtcRef.current?.();
+        }, 10_000 * btcCreateAttempts.current);
+      } else {
+        // Retries exhausted for now: say unavailable, but a Continue tap
+        // resets the attempt budget and tries again.
+        setBitcoinUnavailable(true);
+      }
     }
   }, [createExtendedWallet]);
+  useEffect(() => { attemptBtcRef.current = attemptCreateBitcoinWallet; }, [attemptCreateBitcoinWallet]);
+  useEffect(() => () => {
+    if (btcRetryTimer.current !== null) window.clearTimeout(btcRetryTimer.current);
+  }, []);
 
   useEffect(() => {
     if (!ready || !authenticated) {
       if (!authenticated) {
         btcCreateAttempted.current = false;
+        btcCreateAttempts.current = 0;
+        if (btcRetryTimer.current !== null) {
+          window.clearTimeout(btcRetryTimer.current);
+          btcRetryTimer.current = null;
+        }
         queueMicrotask(() => setBitcoinUnavailable(false));
       }
       return;
@@ -328,9 +369,17 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         }
         if (authenticated && embedded) {
           // Signed in with a wallet whose session load failed earlier:
-          // re-run the load instead of reopening the login modal.
+          // re-run the load instead of reopening the login modal. A
+          // missing Bitcoin wallet is retried too (transient creation
+          // failures and exhausted retries reset on this explicit tap).
           loadAttempt.current = null;
           setRetryNonce((nonce) => nonce + 1);
+          if (!bitcoinAddress) {
+            btcCreateAttempts.current = 0;
+            btcCreateAttempted.current = true;
+            setBitcoinUnavailable(false);
+            void attemptCreateBitcoinWallet();
+          }
           return;
         }
         login({ loginMethods: [method] });
@@ -402,7 +451,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         await exportExtendedWallet({ address: address || bitcoinAddress });
       },
     });
-  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash]);
+  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, attemptCreateBitcoinWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash]);
 
   useEffect(() => () => onControls(null), [onControls]);
 
@@ -411,12 +460,19 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     if (!authenticated || !embedded) {
       if (reported.current !== null) {
         reported.current = null;
+        baseForcedFor.current = null;
         onSession(null);
       }
       return;
     }
-    const key = embedded.address + ":" + embedded.chainId;
-    if (reported.current === key) return;
+    // Report keyed by ADDRESS only. A later chainId change (a swap
+    // switching to the pay chain, the user switching network) must
+    // never re-force Base mid-flow: Base is forced only on the first
+    // report per address. Provider chainChanged events keep the app's
+    // chain state current after that.
+    const addressKey = embedded.address.toLowerCase();
+    const key = addressKey + ":" + embedded.chainId;
+    if (reported.current === addressKey && handledRetryNonce.current === retryNonce) return;
     // A failed load must not retry in a tight loop just because the
     // wallets array identity changed; explicit Continue taps bump the
     // nonce and bypass this cooldown.
@@ -426,20 +482,24 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     let live = true;
     void (async () => {
       try {
-        // Base is the default network; the same address is valid on every
-        // supported EVM chain and trading switches network before signing.
-        if (embedded.chainId !== "eip155:" + BASE_CHAIN_ID) {
+        // Base is the default network on first report for this address;
+        // the same address is valid on every supported EVM chain and
+        // trading switches network before signing.
+        if (baseForcedFor.current !== addressKey && embedded.chainId !== "eip155:" + BASE_CHAIN_ID) {
           await withTimeout(embedded.switchChain(BASE_CHAIN_ID), 60000);
         }
         const raw = await withTimeout(embedded.getEthereumProvider(), 60000);
         const provider = adaptProvider(raw as Parameters<typeof adaptProvider>[0]);
         const chainId = await readChainId(provider);
         if (!live) return;
-        reported.current = key;
+        baseForcedFor.current = addressKey;
+        reported.current = addressKey;
+        handledRetryNonce.current = retryNonce;
         onSession({ address: embedded.address, chainId, provider });
       } catch (error) {
         // Allow a later retry to report this wallet again. The failure is
-        // always surfaced to the provider, never swallowed here.
+        // always surfaced to the provider, never swallowed here. A failed
+        // first report does not mark Base as forced, so retry re-forces.
         reported.current = null;
         if (live) {
           onLoginError(error instanceof Error ? error.message : "Could not load your email wallet.", "wallet");

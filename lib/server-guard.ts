@@ -22,9 +22,20 @@ export type RateLimitDecision = {
   retryAfterMs: number;
 };
 
+/** Bucket key for clients with no trustworthy IP (see clientKey). */
+export const SHARED_CLIENT_KEY = "shared";
+
 export type RateLimiterOptions = {
   /** Burst size: tokens a fresh key starts with. */
   capacity: number;
+  /**
+   * Burst size for the shared unidentified bucket. Defaults to 10x
+   * capacity: every unidentified client shares that one bucket, so a
+   * per-client-sized limit would let one abuser (or one busy NAT)
+   * starve everyone else; the higher aggregate cap still bounds total
+   * unidentified traffic. Set equal to capacity to disable.
+   */
+  sharedCapacity?: number;
   /** Sustained rate: tokens refilled per second. */
   refillPerSecond: number;
   /** Hard cap on tracked keys; oldest keys are evicted beyond it. */
@@ -44,6 +55,7 @@ export function createRateLimiter({
   refillPerSecond,
   maxKeys = 10_000,
   now = Date.now,
+  sharedCapacity = capacity * 10,
 }: RateLimiterOptions): RateLimiter {
   if (!(capacity >= 1) || !(refillPerSecond > 0) || !(maxKeys >= 1)) {
     throw new Error("Invalid rate limiter options");
@@ -52,6 +64,10 @@ export function createRateLimiter({
   return {
     consume(key: string, cost = 1): RateLimitDecision {
       const at = now();
+      const keyCapacity = key === SHARED_CLIENT_KEY ? sharedCapacity : capacity;
+      const keyRefill = key === SHARED_CLIENT_KEY
+        ? refillPerSecond * (sharedCapacity / capacity)
+        : refillPerSecond;
       let bucket = buckets.get(key);
       if (!bucket) {
         // Bound memory: evict oldest-inserted keys before growing.
@@ -60,14 +76,14 @@ export function createRateLimiter({
           if (oldest === undefined) break;
           buckets.delete(oldest);
         }
-        bucket = { tokens: capacity, updatedAt: at };
+        bucket = { tokens: keyCapacity, updatedAt: at };
         buckets.set(key, bucket);
       } else {
         // Refresh insertion order so eviction drops truly stale keys.
         buckets.delete(key);
         buckets.set(key, bucket);
         const elapsedSeconds = Math.max(0, at - bucket.updatedAt) / 1000;
-        bucket.tokens = Math.min(capacity, bucket.tokens + elapsedSeconds * refillPerSecond);
+        bucket.tokens = Math.min(keyCapacity, bucket.tokens + elapsedSeconds * keyRefill);
         bucket.updatedAt = at;
       }
       if (bucket.tokens >= cost) {
@@ -78,7 +94,7 @@ export function createRateLimiter({
       return {
         allowed: false,
         remaining: Math.floor(bucket.tokens),
-        retryAfterMs: Math.ceil((deficit / refillPerSecond) * 1000),
+        retryAfterMs: Math.ceil((deficit / keyRefill) * 1000),
       };
     },
     size: () => buckets.size,
@@ -87,24 +103,66 @@ export function createRateLimiter({
 
 const CLIENT_KEY_PATTERN = /^[A-Za-z0-9.:_-]{1,64}$/;
 
-/**
- * Rate-limit key for a request: Cloudflare's cf-connecting-ip first
- * (set by the edge, not the client), then the first x-forwarded-for
- * hop, then x-real-ip. Values are shape-checked and length-capped so
- * a hostile header cannot grow bucket keys without bound; anything
- * unusable shares the single "unknown" bucket rather than bypassing.
- */
-export function clientKey(headers: Headers): string {
-  const candidates = [
-    headers.get("cf-connecting-ip"),
-    headers.get("x-forwarded-for")?.split(",")[0],
-    headers.get("x-real-ip"),
-  ];
-  for (const candidate of candidates) {
-    const value = candidate?.trim();
-    if (value && CLIENT_KEY_PATTERN.test(value)) return value;
+export type ClientKeyOptions = {
+  /**
+   * Trust x-forwarded-for / x-real-ip first hops. Only set this (or
+   * PLUCO_TRUST_FORWARDED_FOR=1 in the server environment) when the
+   * deployment sits behind a proxy that strips/overwrites those
+   * headers; a client can otherwise spoof a fresh bucket per request
+   * and rate limiting is decorative. Never derive this from a request
+   * header.
+   */
+  trustForwardedFor?: boolean;
+};
+
+function trustedForwardedFor(options?: ClientKeyOptions): boolean {
+  if (options?.trustForwardedFor !== undefined) return options.trustForwardedFor;
+  try {
+    return typeof process !== "undefined" &&
+      process.env?.PLUCO_TRUST_FORWARDED_FOR === "1";
+  } catch {
+    return false;
   }
-  return "unknown";
+}
+
+/**
+ * Rate-limit key for a request.
+ *
+ * Trust rules (a spoofable header must never mint a fresh bucket):
+ * - cf-connecting-ip: set by the Cloudflare edge, not the client --
+ *   trusted as-is (shape-checked).
+ * - x-forwarded-for with a cf-ray header (the request really came
+ *   through Cloudflare) but no cf-connecting-ip: only the LAST hop is
+ *   trusted -- Cloudflare appends the real client IP there; earlier
+ *   hops are whatever the client claimed.
+ * - x-forwarded-for / x-real-ip first hops: trusted only with the
+ *   trusted-proxy flag above.
+ * - Otherwise the shared bucket: all unidentified clients share one
+ *   key, which createRateLimiter gives a higher aggregate limit (see
+ *   sharedCapacity) so the shared bucket bounds total unidentified
+ *   traffic without one client starving the rest at a per-client cap.
+ *   The trade-off is documented, not hidden: behind an untrusted
+ *   proxy with no cf headers, per-client limiting is unavailable
+ *   until PLUCO_TRUST_FORWARDED_FOR=1 is set for that deployment.
+ */
+export function clientKey(headers: Headers, options?: ClientKeyOptions): string {
+  const clean = (value: string | null | undefined) => {
+    const trimmed = value?.trim();
+    return trimmed && CLIENT_KEY_PATTERN.test(trimmed) ? trimmed : null;
+  };
+  const cfIp = clean(headers.get("cf-connecting-ip"));
+  if (cfIp) return cfIp;
+  const forwarded = headers.get("x-forwarded-for");
+  if (forwarded && headers.get("cf-ray")) {
+    const hops = forwarded.split(",");
+    const last = clean(hops[hops.length - 1]);
+    if (last) return last;
+  }
+  if (trustedForwardedFor(options)) {
+    const first = clean(forwarded?.split(",")[0]) ?? clean(headers.get("x-real-ip"));
+    if (first) return first;
+  }
+  return SHARED_CLIENT_KEY;
 }
 
 /**
@@ -257,5 +315,100 @@ export function createTtlCache<T>({
       }
     },
     size: () => entries.size,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Global concurrency cap (SEO/metadata reads)
+// ---------------------------------------------------------------------------
+
+export type ConcurrencyCap = {
+  /**
+   * Run fn when a slot is free, queueing FIFO beyond maxConcurrent.
+   * Rejects when the queue is full (maxQueue) or the optional signal
+   * aborts while queued -- queued work whose deadline already fired
+   * must not start. Callers that treat failure as "unknown" catch and
+   * fall back; the cap never runs work past its bound.
+   */
+  run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T>;
+  active(): number;
+  queued(): number;
+};
+
+/**
+ * Per-isolate semaphore bounding how many upstream reads run at once
+ * across ALL requests in this isolate. Per-request bounded maps do not
+ * compose: N concurrent SEO metadata renders each fetching 8 creator
+ * hosts is 8N sockets to arbitrary hosts. One shared cap (wired into
+ * the metadata fetch path in lib/market/uri.ts, which the SEO
+ * collection/item reads go through) bounds the aggregate.
+ */
+export function createConcurrencyCap(
+  maxConcurrent: number,
+  maxQueue = 128
+): ConcurrencyCap {
+  if (!(maxConcurrent >= 1) || !(maxQueue >= 0)) {
+    throw new Error("Invalid concurrency cap options");
+  }
+  let activeCount = 0;
+  const queue: Array<{
+    start: () => void;
+    reject: (err: Error) => void;
+    signal?: AbortSignal;
+    onAbort?: () => void;
+  }> = [];
+  const pump = () => {
+    while (activeCount < maxConcurrent && queue.length) {
+      const next = queue.shift()!;
+      if (next.signal && next.onAbort) {
+        next.signal.removeEventListener("abort", next.onAbort);
+      }
+      if (next.signal?.aborted) {
+        next.reject(new Error("Aborted while queued"));
+        continue;
+      }
+      activeCount += 1;
+      next.start();
+    }
+  };
+  return {
+    run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+      if (signal?.aborted) return Promise.reject(new Error("Aborted before start"));
+      return new Promise<T>((resolve, reject) => {
+        const entry = {
+          signal,
+          onAbort: undefined as (() => void) | undefined,
+          reject,
+          start: () => {
+            // Promise.resolve().then(fn): a synchronous throw in fn
+            // must reject and free the slot, not leak it.
+            Promise.resolve().then(fn).then(resolve, reject).finally(() => {
+              activeCount -= 1;
+              pump();
+            });
+          },
+        };
+        if (activeCount < maxConcurrent && queue.length === 0) {
+          activeCount += 1;
+          entry.start();
+          return;
+        }
+        if (queue.length >= maxQueue) {
+          reject(new Error("Concurrency cap queue full"));
+          return;
+        }
+        if (signal) {
+          entry.onAbort = () => {
+            const index = queue.indexOf(entry);
+            if (index >= 0) queue.splice(index, 1);
+            reject(new Error("Aborted while queued"));
+          };
+          signal.addEventListener("abort", entry.onAbort, { once: true });
+        }
+        queue.push(entry);
+      });
+    },
+    active: () => activeCount,
+    queued: () => queue.length,
   };
 }

@@ -16,9 +16,20 @@ export function validatedNextPath(raw: string | null | undefined, fallback = "/"
   try {
     const url = new URL(value, "https://pluco.invalid");
     if (url.origin !== "https://pluco.invalid") return fallback;
+    // Dot-segment normalization can manufacture a protocol-relative
+    // path from a same-site-looking input: "/..//evil.com" parses to
+    // pathname "//evil.com", which a browser would follow off-site.
+    // The NORMALIZED path must still start with exactly one slash.
+    if (!url.pathname.startsWith("/") || url.pathname.startsWith("//")) return fallback;
+    if (url.pathname.includes("\\")) return fallback;
     // Never bounce back into the sign-in surface itself (loop).
     if (url.pathname === "/connect" || url.pathname === "/connect/") return fallback;
-    return url.pathname + url.search;
+    const result = url.pathname + url.search;
+    // Re-parse the exact string we hand back: it must resolve to the
+    // same origin and the same pathname (no second normalization hop).
+    const reparsed = new URL(result, "https://pluco.invalid");
+    if (reparsed.origin !== "https://pluco.invalid" || reparsed.pathname !== url.pathname) return fallback;
+    return result;
   } catch {
     return fallback;
   }
@@ -123,11 +134,12 @@ export function loadUnknownLocks(scope: string): UnknownLock[] {
   }
 }
 
-export function storeUnknownLock(lock: UnknownLock): void {
+export function storeUnknownLock(lock: Omit<UnknownLock, "createdAt"> & { createdAt?: number }): void {
+  const row: UnknownLock = { ...lock, createdAt: lock.createdAt ?? Date.now() };
   try {
     const all = parseUnknownLocks(window.localStorage.getItem(UNKNOWN_LOCK_KEY))
-      .filter((row) => !(row.scope === lock.scope && row.action === lock.action));
-    all.push(lock);
+      .filter((existing) => !(existing.scope === lock.scope && existing.action === lock.action));
+    all.push(row);
     window.localStorage.setItem(UNKNOWN_LOCK_KEY, JSON.stringify(all.slice(-20)));
   } catch { /* in-page lock still guards this session */ }
 }
@@ -206,3 +218,96 @@ export function uriAlreadyMinted(uri: string, existing: Iterable<string>): boole
 
 export const PROCEEDS_CREDIT_NOTE =
   "When this sells, your net proceeds are not sent straight to your wallet: the marketplace credits them to your wallet address on the marketplace contract, and you withdraw them with the Withdraw button (Studio → Marketplace proceeds, or the item page). The creator royalty is likewise credited to the royalty receiver address, which withdraws it the same way — check that address can withdraw.";
+
+/** SHA-256 hex of bytes via WebCrypto (browser + Node + Workers). */
+export async function sha256Hex(bytes: ArrayBuffer | Uint8Array): Promise<string> {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", view as BufferSource);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * True only when the fetched artifact bytes hash to the pinned
+ * SHA-256. A mismatch (or a malformed pin) must refuse the artifact:
+ * the ABI/bytecode about to be signed against is not the shipped one.
+ */
+export async function verifySha256Pin(
+  bytes: ArrayBuffer | Uint8Array,
+  pin: string
+): Promise<boolean> {
+  if (!/^[0-9a-f]{64}$/.test(pin)) return false;
+  try {
+    return (await sha256Hex(bytes)) === pin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why a paid mint must be blocked for its fee split, or null. feeBps is
+ * a bigint end-to-end: a uint96 fee above 10000 (>100%) must never be
+ * rounded through Number into a plausible-looking percent or a
+ * negative "remaining" disclosure, and a positive fee to the zero
+ * treasury burns that share of every mint.
+ */
+export function mintFeeBlockReason(
+  feeBps: bigint | null,
+  treasury: string | null
+): string | null {
+  if (feeBps === null) return null; // no fee interface: nothing to split
+  if (feeBps < 0n || feeBps > 10_000n) {
+    return "This collection reports a mint fee of " + feeBps.toString() +
+      " bps, which is over 100% (10000 bps). The fee split cannot be shown honestly, so minting is blocked — nothing was sent.";
+  }
+  if (feeBps > 0n && (!treasury || /^0x0{40}$/i.test(treasury))) {
+    return "This collection charges a mint fee of " + feeBps.toString() +
+      " bps but its treasury is the zero address, so that share of every mint would be burned. Minting is blocked — nothing was sent.";
+  }
+  return null;
+}
+
+/**
+ * Why a buy/accept must be blocked for its payment token, or null.
+ * Only ETH (zero address) and Base USDC are known payment tokens; any
+ * other token's symbol/decimals are unknown (symbol null), so its raw
+ * amount cannot be presented as a price the user can verify. Showing
+ * "1234567 (token 0xabc…)" and letting them sign anyway is not honest
+ * consent — block and say so.
+ */
+export function unknownPaymentTokenReason(
+  symbol: string | null | undefined,
+  paymentToken?: string | null
+): string | null {
+  if (symbol) return null;
+  return "This listing/offer is priced in an unknown payment token" +
+    (paymentToken ? " (" + paymentToken + ")" : "") +
+    ", not ETH or Base USDC. PLUCO cannot verify its symbol or decimals, so the exact price cannot be shown honestly. Blocked — nothing was sent.";
+}
+
+export type SaleMathLike = {
+  feeWei: bigint;
+  royaltyWei: bigint;
+  sellerWei: bigint | null;
+  wouldRevert: boolean;
+};
+
+/** Exact fee/royalty/net equality for post-approval re-reads. */
+export function saleMathMatches(a: SaleMathLike, b: SaleMathLike): boolean {
+  return a.feeWei === b.feeWei && a.royaltyWei === b.royaltyWei &&
+    a.sellerWei === b.sellerWei && a.wouldRevert === b.wouldRevert;
+}
+
+/**
+ * Why a reprice must be blocked from its FRESH fee/royalty math, or
+ * null. Unknown math (null: fee or royalty read failed) blocks just
+ * like a would-revert sale — a stale preview is not a check.
+ */
+export function repriceBlockReason(math: SaleMathLike | null): string | null {
+  if (math === null) {
+    return "The marketplace fee / creator royalty at the new price could not be re-read from Base, so whether a sale would settle is unknown. Reprice blocked — retry in a moment; nothing was sent.";
+  }
+  if (math.wouldRevert || math.sellerWei === null) {
+    return "At this price a sale would revert: the creator royalty exceeds the price minus the marketplace fee. Raise the price or lower the royalty — nothing was sent.";
+  }
+  return null;
+}

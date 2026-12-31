@@ -166,8 +166,6 @@ form[role="search"] button::after {
     var(--glass-edge-gradient) border-box !important;
   border-color: transparent !important;
   box-shadow: var(--glass-sheen), var(--glass-shadow);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
 }
 
 /* Phone: keep the whole view compact instead of scaling everything up. */
@@ -178,7 +176,7 @@ form[role="search"] button::after {
 
   /* Headings keep their designed sizes; section rhythm is set per-section. */
   .section-pad { padding-block: 2rem; }
-  main { padding-top: 48px; }
+  main { padding-top: 56px; }
   /* iOS Safari auto-zooms focused inputs under 16px. */
   input, select, textarea { font-size: 16px !important; }
 
@@ -190,7 +188,7 @@ form[role="search"] button::after {
   }
 
   header .wrap {
-    height: 48px;
+    height: 56px;
   }
 
   .btn,
@@ -206,8 +204,6 @@ form[role="search"] button::after {
     linear-gradient(180deg, rgba(26, 26, 29, 0.90), rgba(14, 14, 16, 0.82)) !important;
   border-color: rgba(255, 255, 255, 0.18) !important;
   box-shadow: var(--glass-sheen);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
 }
 .skeleton { background: rgba(255,255,255,.14) !important; }
 .text-gold { font-weight: 600; }

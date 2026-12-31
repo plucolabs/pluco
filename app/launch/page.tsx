@@ -13,7 +13,7 @@ import { collectionPageUrl } from "@/lib/artwork";
 import { getBaseProvider, withTimeout } from "@/lib/rpc";
 import { formatEthExact } from "@/lib/market/format";
 import { classifyTxError } from "@/lib/tx-errors";
-import { launchFingerprint } from "@/components/creator/batch-c-core";
+import { launchFingerprint, verifySha256Pin } from "@/components/creator/batch-c-core";
 import { COLLECTION_ARTIFACT } from "@/lib/contracts";
 import {
   CollectionProfileFields,
@@ -243,7 +243,11 @@ export default function LaunchPage() {
           const v = (k: string, max: number, set: (x: string) => void) => { const t = text(k, max); if (t !== null) set(t); };
           v("name", 100, setName); v("symbol", 12, setSymbol); v("supply", 10, setSupply);
           v("price", 30, setPrice); v("perWallet", 10, setPerWallet); v("royalty", 60, setRoyalty);
-          v("treasury", 60, setTreasury); v("feeBps", 10, setFeeBps);
+          // Treasury/feeBps are fixed PLUCO defaults, never restored
+          // from persisted form state: a stale saved value would show
+          // one treasury in the (read-only) field, block deploy with
+          // another in state, and warn about a change nobody made.
+          setTreasury(TREASURY_DEFAULT); setFeeBps("250");
           const cat = text("category", 40); if (cat && CATEGORIES.includes(cat)) setCategory(cat);
           setProfile((cur) => ({ ...cur,
             description: text("description", 2000) ?? cur.description,
@@ -272,9 +276,15 @@ export default function LaunchPage() {
   useEffect(() => {
     let live = true;
     fetch((process.env.NEXT_PUBLIC_BASE_PATH || "") + COLLECTION_ARTIFACT.path)
-      .then((r) => {
+      .then(async (r) => {
         if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json() as Promise<Artifact>;
+        const bytes = await r.arrayBuffer();
+        // Verify the exact fetched bytes against the pinned SHA-256
+        // before trusting the ABI/bytecode a deployment signs with.
+        if (!(await verifySha256Pin(bytes, COLLECTION_ARTIFACT.sha256))) {
+          throw new Error("artifact hash mismatch");
+        }
+        return JSON.parse(new TextDecoder().decode(bytes)) as Artifact;
       })
       .then((data) => {
         if (!live) return;
@@ -300,7 +310,8 @@ export default function LaunchPage() {
     if (!formHydrated.current) return;
     try {
       window.localStorage.setItem(LAUNCH_FORM_KEY, JSON.stringify({
-        name, symbol, supply, price, perWallet, royalty, treasury, feeBps, category,
+        // treasury/feeBps deliberately not persisted (fixed defaults).
+        name, symbol, supply, price, perWallet, royalty, category,
         description: profile.description, website: profile.website,
         twitter: profile.twitter, discord: profile.discord,
         instagram: profile.instagram, telegram: profile.telegram,
@@ -1011,14 +1022,7 @@ export default function LaunchPage() {
                   spellCheck={false}
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper min-h-11"
                 />
-                {treasury.toLowerCase() !== TREASURY_DEFAULT.toLowerCase() ? (
-                  <span role="alert" className="mt-2 flex items-start gap-1.5 text-[11px] leading-5 text-gold">
-                    <TriangleAlert size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
-                    Treasury changed from the PLUCO default ({short(TREASURY_DEFAULT)}). Mint fees will go to the address above instead — double-check it before deploying; a wrong treasury sends every mint fee there.
-                  </span>
-                ) : (
-                  <span className="mt-2 block text-[11px] text-faint">PLUCO default treasury. Change only if mint fees should go elsewhere.</span>
-                )}
+                <span className="mt-2 block text-[11px] text-faint">PLUCO default treasury ({short(TREASURY_DEFAULT)}), fixed at 2.5% mint fee — not editable and never restored from saved form state.</span>
               </label>
             </div>
 

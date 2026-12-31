@@ -1334,6 +1334,17 @@ export function planBitcoinSend(input: {
     const withChangeFee = BigInt(withChangeVsize * feeRate);
     const change = total - amountSats - withChangeFee;
     if (change >= changeDust && change > 0n) {
+      // Fee cap applies to the with-change branch too (the no-change
+      // branch below already had it): a fee-rate spike must never plan
+      // a send that burns more than MAX_BITCOIN_FEE_SATS in miner fees.
+      // Adding inputs only grows the fee, so this cannot fix itself.
+      if (withChangeFee > MAX_BITCOIN_FEE_SATS) {
+        throw new Error(
+          "The Bitcoin network fee at this speed would be " + withChangeFee.toString() +
+          " sats, above this wallet's " + MAX_BITCOIN_FEE_SATS.toString() +
+          "-sat safety cap, so the send was blocked before signing. Choose a slower fee speed or try again when fees fall. Nothing was sent.",
+        );
+      }
       return buildPlan({
         selected,
         recipientScript,
@@ -1403,6 +1414,10 @@ function buildPlan(input: {
 
 /** Sign a planned send transaction with the wallet's P2WPKH key. */
 export async function signBitcoinSendPlan(plan: BitcoinSendPlan, publicKeyHex: string, signHash: BitcoinSigner): Promise<{ txHex: string; txid: string }> {
+  // Re-check the fee cap at signing time, whichever branch planned it.
+  if (plan.feeSats <= 0n || plan.feeSats > MAX_BITCOIN_FEE_SATS) {
+    throw new Error("The Bitcoin network fee in this transaction looks unreasonably high, so it was blocked before signing. Nothing was sent.");
+  }
   const pubkey = checkedBitcoinPublicKey(publicKeyHex);
   const expectedScript = p2wpkhScript(publicKeyHex);
   if (plan.outputs.length !== 2 && plan.outputs.length !== 1) throw new Error("Invalid Bitcoin send plan.");

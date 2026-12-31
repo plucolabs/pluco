@@ -43,7 +43,6 @@ const COLUMNS = [
       { label: "Verification", href: "/verification" },
       { label: "Contact", href: "/contact" },
       { label: "Legal", href: "/legal" },
-      { label: "Community", href: "/community" },
     ],
   },
 ] as const;
@@ -96,3 +95,4 @@ export function Footer() {
     </footer>
   );
 }
+

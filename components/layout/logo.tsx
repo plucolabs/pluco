@@ -12,9 +12,11 @@ import { asset } from "@/lib/asset";
 export function Logo({
   small = false,
   className = "",
+  priority = false,
 }: {
   small?: boolean;
   className?: string;
+  priority?: boolean;
 }) {
   return (
     <Link
@@ -27,7 +29,7 @@ export function Logo({
         alt=""
         width={400}
         height={200}
-        priority
+        priority={priority}
         style={{ filter: "var(--logo-filter)" }}
         className={
           small

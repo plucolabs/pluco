@@ -1,4 +1,5 @@
-/** Onchain URI handling for token metadata and artwork. No dependencies. */
+/** Onchain URI handling for token metadata and artwork. */
+import { createConcurrencyCap } from "../server-guard.ts";
 
 export const IPFS_GATEWAY = "https://gateway.lighthouse.storage/ipfs/";
 
@@ -108,28 +109,72 @@ function isPrivateIpv4(host: string): boolean {
   );
 }
 
-function isPrivateIpv6(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
-  if (!h.includes(":")) return false;
-  if (h === "::" || h === "::1") return true;
-  // IPv4-mapped / compatible forms: judge by the embedded IPv4 address,
-  // in dotted (::ffff:127.0.0.1) or hex (::ffff:7f00:1) spelling.
-  const mapped = /^::(?:ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(h);
-  if (mapped) return isPrivateIpv4(mapped[1]);
-  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1], 16);
-    const lo = parseInt(mappedHex[2], 16);
-    return isPrivateIpv4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+/** Expand an IPv6 literal to its 8 groups, or null when malformed. */
+function ipv6Groups(host: string): number[] | null {
+  let h = host.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  if (!h.includes(":")) return null;
+  // Embedded dotted IPv4 tail (::ffff:127.0.0.1) -> two hex groups.
+  const dotted = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (dotted) {
+    const octets = dotted.slice(1).map(Number);
+    if (octets.some((o) => o > 255)) return null;
+    h = h.slice(0, dotted.index) +
+      ((octets[0] << 8) | octets[1]).toString(16) + ":" +
+      ((octets[2] << 8) | octets[3]).toString(16);
   }
-  const first = h.startsWith("::") ? 0 : parseInt(h.split(":")[0] || "0", 16);
+  const halves = h.split("::");
+  if (halves.length > 2) return null;
+  const parsePart = (part: string): number[] | null => {
+    if (!part) return [];
+    const groups = part.split(":").map((g) => (/^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
+    return groups.some((g) => Number.isNaN(g)) ? null : groups;
+  };
+  const head = parsePart(halves[0]);
+  const tail = halves.length === 2 ? parsePart(halves[1]) : [];
+  if (head === null || tail === null) return null;
+  if (halves.length === 1) return head.length === 8 ? head : null;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...Array(missing).fill(0), ...tail];
+}
+
+function embeddedIpv4IsPrivate(hi: number, lo: number): boolean {
+  return isPrivateIpv4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+}
+
+function isPrivateIpv6(host: string): boolean {
+  const g = ipv6Groups(host);
+  if (g === null) return true; // malformed literal: reject
+  const [a, b, c, d] = g;
+  if (g.every((x) => x === 0)) return true; // :: unspecified
+  if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true; // ::1
+  // IPv4-mapped / compatible (::ffff:a.b.c.d, ::a.b.c.d): judge by the
+  // embedded IPv4 address.
+  if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0)) {
+    return embeddedIpv4IsPrivate(g[6], g[7]);
+  }
+  // NAT64: 64:ff9b::/96 (well-known) and 64:ff9b:1::/48 (local-use)
+  // translate to an embedded IPv4 -- including private IPv4 through a
+  // translator -- so the whole translation prefix is blocked, not
+  // just private embeddings.
+  if (a === 0x0064 && b === 0xff9b) return true;
+  // 6to4 2002::/16 embeds the IPv4 relay/site address in groups 1-2:
+  // block when that embedded IPv4 is private/reserved
+  // (2002:7f00:1:: is 127.0.0.1 in a trench coat).
+  if (a === 0x2002) return embeddedIpv4IsPrivate(b, c);
+  // Teredo 2001:0000::/32 tunnels IPv4 (server in groups 2-3, client
+  // obscured in the tail): blocked wholesale.
+  if (a === 0x2001 && b === 0x0000) return true;
+  void d;
   return (
-    (first & 0xfe00) === 0xfc00 || // fc00::/7 unique-local
-    (first & 0xffc0) === 0xfe80 || // fe80::/10 link-local
-    (first & 0xff00) === 0xff00 || // ff00::/8 multicast
-    h.startsWith("2001:db8:") || h === "2001:db8::" || // documentation
-    h.startsWith("2001:10:") || // ORCHID (deprecated)
-    h.startsWith("64:ff9b:1:") // local-use NAT64
+    (a & 0xfe00) === 0xfc00 || // fc00::/7 unique-local
+    (a & 0xffc0) === 0xfe80 || // fe80::/10 link-local
+    (a & 0xffc0) === 0xfec0 || // fec0::/10 site-local (deprecated)
+    (a & 0xff00) === 0xff00 || // ff00::/8 multicast
+    (a === 0x0100 && b === 0 && c === 0 && d === 0) || // 100::/64 discard-only
+    (a === 0x2001 && b === 0x0db8) || // 2001:db8::/32 documentation
+    (a === 0x2001 && (b & 0xfff0) === 0x0010) || // 2001:10::/28 ORCHID
+    (a === 0x2001 && (b & 0xfff0) === 0x0020) // 2001:20::/28 ORCHIDv2
   );
 }
 
@@ -435,6 +480,18 @@ async function fetchPublicJsonOnce(
  * gateway URLs) fall back across IPFS_GATEWAYS. Returns the parsed value
  * or null.
  */
+/**
+ * Global (per-isolate) cap on concurrent creator-host metadata
+ * fetches. Per-caller bounded maps do not compose across requests:
+ * concurrent SEO collection/item renders would otherwise multiply
+ * sockets to arbitrary creator hosts without bound. 16 in flight,
+ * FIFO queue beyond that; a queued read whose caller deadline fires
+ * never starts, and queue overflow resolves null (unknown metadata),
+ * never an unbounded backlog.
+ */
+export const METADATA_FETCH_CONCURRENCY = 16;
+const metadataFetchCap = createConcurrencyCap(METADATA_FETCH_CONCURRENCY, 256);
+
 export async function fetchPublicJson(
   url: string,
   {
@@ -447,7 +504,17 @@ export async function fetchPublicJson(
     // A caller deadline that already fired must not start another
     // gateway attempt; the whole read is over.
     if (signal?.aborted) return null;
-    const raw = await fetchPublicJsonOnce(candidate, timeoutMs, maxBytes, signal);
+    let raw: unknown;
+    try {
+      raw = await metadataFetchCap.run(
+        () => fetchPublicJsonOnce(candidate, timeoutMs, maxBytes, signal),
+        signal
+      );
+    } catch {
+      // Queue full or aborted while queued: metadata is unknown for
+      // this read; do not pile onto the next gateway either.
+      return null;
+    }
     if (raw !== null) return raw;
   }
   return null;

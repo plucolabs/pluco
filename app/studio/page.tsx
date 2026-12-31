@@ -11,8 +11,8 @@ export const metadata: Metadata = pageMetadata({
 
 export default function StudioPage() {
   return (
-    <main className="wrap min-h-[70vh] py-10 sm:py-14">
-      <CreatorStudio />
+    <main className="wrap min-h-[70vh]">
+      <div className="py-10 sm:py-14"><CreatorStudio /></div>
     </main>
   );
 }

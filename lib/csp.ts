@@ -5,8 +5,13 @@
  * module for the policy, and sets it on the request (so Next stamps the
  * nonce onto its own inline/framework scripts) and on the response.
  *
- * Enforcement decision (2026-12-31 comb): REPORT-ONLY, see CSP_ENFORCE
- * below for the exact blocker. The policy itself is the enforcing
+ * Enforcement decision (2026-12-31 comb): the FULL policy is
+ * REPORT-ONLY (see CSP_ENFORCE below for the exact blocker), but a
+ * safe SUBSET is enforced today via a second header
+ * (buildEnforcingCspSubset): object-src/base-uri/frame-ancestors do
+ * not depend on nonces, static rendering or wallet SDK hosts, so
+ * there is no reason to leave them report-only. The policy itself is
+ * the enforcing
  * policy we intend to ship: nonce + 'strict-dynamic' for scripts, no
  * 'unsafe-eval' and no 'unsafe-inline' in script-src (production),
  * enumerated wallet hosts, and a report sink so violations are visible
@@ -67,6 +72,43 @@ export const CSP_ENFORCE = false;
 /** Response header name for the current mode. */
 export function cspHeaderName(enforce: boolean = CSP_ENFORCE): string {
   return enforce ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only";
+}
+
+/**
+ * Directives enforced NOW, alongside the report-only full policy.
+ * Only directives that cannot break statically rendered pages or
+ * wallet flows belong here: no script/style/frame/connect sources
+ * (nonce + SDK-host dependent, still report-only per the blocker
+ * above), just the nonce-independent lockdowns. form-action is
+ * deliberately excluded: wallet/auth redirects are exactly the flows
+ * report data has not yet proven complete.
+ */
+export const CSP_ENFORCING_SUBSET_DIRECTIVES = [
+  ["object-src", "'none'"],
+  ["base-uri", "'self'"],
+  ["frame-ancestors", "'self'"],
+] as const;
+
+export function buildEnforcingCspSubset(): string {
+  return CSP_ENFORCING_SUBSET_DIRECTIVES.map((parts) => parts.join(" ")).join("; ");
+}
+
+/**
+ * Response CSP headers for one request: the full policy under the
+ * mode's header name, plus -- while the full policy is report-only --
+ * the enforcing subset under Content-Security-Policy. When the full
+ * policy itself is enforced it already contains the subset, so no
+ * second header is emitted.
+ */
+export function cspResponseHeaders(
+  policy: string,
+  enforce: boolean = CSP_ENFORCE
+): Array<[string, string]> {
+  if (enforce) return [["Content-Security-Policy", policy]];
+  return [
+    ["Content-Security-Policy-Report-Only", policy],
+    ["Content-Security-Policy", buildEnforcingCspSubset()],
+  ];
 }
 
 /**

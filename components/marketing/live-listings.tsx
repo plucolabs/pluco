@@ -21,7 +21,10 @@ import {
   isEthPayment,
   marketplaceAbi,
   parsePaymentAmount,
+  paymentTokenInfo,
 } from "@/lib/contracts";
+import { marketplaceVersionFor, saleBreakdown } from "@/lib/market/sale-math";
+import { repriceBlockReason, unknownPaymentTokenReason } from "@/components/creator/batch-c-core";
 
 const marketInterface = new Interface([
   "function buy(uint256 listingId)",
@@ -35,7 +38,10 @@ const NFT_PREFLIGHT_ABI = [
   "function getApproved(uint256 tokenId) view returns (address)",
   "function isApprovedForAll(address owner, address operator) view returns (bool)",
   "function approve(address to, uint256 tokenId)",
+  "function royaltyInfo(uint256 tokenId, uint256 salePrice) view returns (address receiver, uint256 amount)",
+  "function supportsInterface(bytes4 interfaceId) view returns (bool)",
 ];
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 export function LiveListings({ max = 24, filter = "All" }: { max?: number; filter?: string }) {
   const { account, provider, switchChain } = useWallet();
@@ -69,6 +75,10 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
         return;
       }
       if (repriceWei <= 0n) { setNotice("The new price must be greater than zero. Nothing was sent."); return; }
+    }
+    if (method === "buy") {
+      const unknownToken = unknownPaymentTokenReason(row.paymentSymbol, row.paymentToken);
+      if (unknownToken) { setNotice(unknownToken); return; }
     }
     if (method === "buy" && row.seller.toLowerCase() === account.toLowerCase()) {
       setNotice("You listed this item, so you cannot buy it from yourself.");
@@ -120,6 +130,38 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
       }
       if (method !== "buy" && fresh.seller.toLowerCase() !== account.toLowerCase()) {
         throw new Error("Only the listing seller can change or cancel this listing.");
+      }
+      // Unknown payment token (symbol null): never buy or reprice it --
+      // its decimals are unverified, so no honest price can be shown.
+      if (method === "buy" || method === "updatePrice") {
+        const unknownToken = unknownPaymentTokenReason(
+          paymentTokenInfo(fresh.paymentToken).symbol, fresh.paymentToken);
+        if (unknownToken) throw new Error(unknownToken);
+      }
+      if (method === "updatePrice" && repriceWei !== null) {
+        // Fresh fee/royalty at signing time; would-revert AND unknown
+        // (read failed) both block the reprice.
+        const nftRead = new Contract(fresh.collection, NFT_PREFLIGHT_ABI, getBaseProvider());
+        const [feeNow, supportsRoyaltyNow] = await Promise.all([
+          marketRead.feeBps().then((v: bigint) => BigInt(v)).catch(() => null),
+          nftRead.supportsInterface("0x2a55205a").then(Boolean).catch(() => null),
+        ]);
+        let freshMath = null;
+        if (feeNow !== null && supportsRoyaltyNow !== null) {
+          let royaltyWei = 0n;
+          let royaltyKnown = true;
+          if (supportsRoyaltyNow) {
+            const royalty = await nftRead.royaltyInfo(fresh.tokenId, repriceWei).catch(() => null);
+            if (!royalty) royaltyKnown = false;
+            else royaltyWei = String(royalty[0]).toLowerCase() === ZERO_ADDRESS ? 0n : BigInt(royalty[1]);
+          }
+          if (royaltyKnown) {
+            freshMath = saleBreakdown(
+              marketplaceVersionFor(row.marketplace, config), repriceWei, feeNow, royaltyWei);
+          }
+        }
+        const repriceBlock = repriceBlockReason(freshMath);
+        if (repriceBlock) throw new Error(repriceBlock);
       }
       if (method === "buy") {
         if (!config.registry) throw new Error("Registry configuration unavailable. Purchase aborted.");
@@ -232,7 +274,7 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
         <div className="flex flex-wrap items-center gap-3">
           {account?.toLowerCase() === row.seller.toLowerCase()
             ? <span className="text-[12px] text-faint">Your listing</span>
-            : <button type="button" disabled={busyId !== null || unknownOutcome !== null} onClick={() => void send("buy", row)} className="btn text-[12px] disabled:opacity-50">{busyId === row.marketplace.toLowerCase() + ":" + row.listingId ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : <><ShoppingBag size={14} aria-hidden="true" />Buy</>}</button>}
+            : <button type="button" disabled={busyId !== null || unknownOutcome !== null || row.paymentSymbol === null} title={row.paymentSymbol === null ? unknownPaymentTokenReason(null, row.paymentToken) ?? undefined : undefined} onClick={() => void send("buy", row)} className="btn text-[12px] disabled:opacity-50">{busyId === row.marketplace.toLowerCase() + ":" + row.listingId ? <><Loader2 size={14} aria-hidden="true" className="animate-spin" />Buying…</> : row.paymentSymbol === null ? <><TriangleAlert size={14} aria-hidden="true" />Unknown token — blocked</> : <><ShoppingBag size={14} aria-hidden="true" />Buy</>}</button>}
           {account?.toLowerCase() === row.seller.toLowerCase() ? <div className="flex flex-wrap gap-2">
             <input aria-label={"New listing price in " + (row.paymentSymbol ?? "token")} placeholder={"New price (" + (row.paymentSymbol ?? "token") + ")"} value={priceInputs[row.marketplace.toLowerCase() + ":" + row.listingId] ?? ""} onChange={(e) => setPriceInputs((v) => ({ ...v, [row.marketplace.toLowerCase() + ":" + row.listingId]: e.target.value }))} className="focus-ring h-11 w-36 rounded-lg border border-line bg-surface px-3 py-1 text-[13px] text-paper" />
             <button type="button" disabled={busyId !== null || unknownOutcome !== null || !priceInputs[row.marketplace.toLowerCase() + ":" + row.listingId]} onClick={() => void send("updatePrice", row, priceInputs[row.marketplace.toLowerCase() + ":" + row.listingId])} className="btn-secondary text-xs"><Pencil size={14} aria-hidden="true" />Reprice</button>

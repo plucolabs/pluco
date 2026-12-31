@@ -81,7 +81,7 @@ export function SearchResults({
                 tabIndex={-1}
                 href={route.href}
                 onClick={onNavigate}
-                className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === patternRoutes.length + index ? "bg-paper/[.08]" : "")}
+                className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === index ? "bg-paper/[.08]" : "")}
               >
                 {route.kind === "profile" ? <CircleUser size={16} aria-hidden="true" className="shrink-0 text-mute" /> : route.kind === "item" ? <Hash size={16} aria-hidden="true" className="shrink-0 text-mute" /> : <LayoutGrid size={16} aria-hidden="true" className="shrink-0 text-mute" />}
                 <span className="min-w-0 break-all text-[12.5px] font-medium text-paper">{route.label}</span>
@@ -111,7 +111,7 @@ export function SearchResults({
                   tabIndex={-1}
                   href={tokenPagePath(token)}
                   onClick={onNavigate}
-                  className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === index ? "bg-paper/[.08]" : "")}
+                  className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === patternRoutes.length + index ? "bg-paper/[.08]" : "")}
                 >
                   <TokenIcon symbol={token.symbol} address={token.address} size={32} chain="base" />
                   <span className="min-w-0 flex-1">

@@ -165,7 +165,7 @@ export async function ensureWalletSupabaseSession(
   if (existing.session) {
     // A session for a different wallet (or one this browser did not link):
     // never upload under another account's id — end it and sign in again.
-    await supabase.auth.signOut().catch(() => undefined);
+    await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
     clearLink();
   }
 
@@ -227,7 +227,7 @@ export async function ensureWalletSupabaseSession(
       | undefined,
   );
   if (sessionWallet !== wallet) {
-    await supabase.auth.signOut().catch(() => undefined);
+    await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
     clearLink();
     throw new Error("The wallet sign-in session did not match this wallet. Nothing was uploaded.");
   }
@@ -235,12 +235,14 @@ export async function ensureWalletSupabaseSession(
   return { supabase, userId: user.id };
 }
 
-/** End the Supabase wallet session on this browser (called when the wallet disconnects). */
+/** End the Supabase wallet session on this browser only (scope local:
+ * disconnecting here must not revoke the wallet's sessions on other
+ * devices). Called when the wallet disconnects. */
 export async function signOutWalletSupabaseSession(): Promise<void> {
   clearLink();
   try {
     const { supabaseBrowser } = await import("@/lib/supabase");
-    await supabaseBrowser().auth.signOut();
+    await supabaseBrowser().auth.signOut({ scope: "local" });
   } catch {
     // Nothing to sign out of, or the network is unavailable: local link is cleared.
   }

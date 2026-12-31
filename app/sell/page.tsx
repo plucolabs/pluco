@@ -16,7 +16,7 @@ import { GatewayImg } from "@/components/ui/gateway-img";
 import { invalidateCatalog } from "@/lib/market/use-catalog";
 import { assertBaseAndAccount, classifyTxError } from "@/lib/tx-errors";
 import { ensureNftApproval, estimateGasWei, requireGasBalance, staticCallOrThrow } from "@/lib/market/trade-preflight";
-import { priceOutlier, loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE } from "@/components/creator/batch-c-core";
+import { priceOutlier, loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE, saleMathMatches } from "@/components/creator/batch-c-core";
 import { useEthUsd, formatUsd } from "@/lib/eth-price";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { readOwnedItems } from "@/lib/market/owned";
@@ -403,22 +403,30 @@ export default function SellPage() {
           if (row.active) throw new Error("This token already has an active legacy-marketplace listing. Cancel it from the item page before listing again.");
         }
       }
-      // Version-aware royalty check at signing time (ERC-2981 only when supported).
-      const [feeNow, supportsRoyaltyNow] = await Promise.all([
-        market.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
-        nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
-      ]);
-      if (feeNow === null) throw new Error("The marketplace fee could not be re-read from Base (unknown), so the exact net cannot be verified. Listing blocked — retry in a moment.");
-      if (supportsRoyaltyNow === null) throw new Error("Whether this collection supports EIP-2981 royalties could not be re-read (unknown). Listing blocked — retry in a moment.");
-      if (supportsRoyaltyNow) {
-        const royaltyNow = await nft.royaltyInfo(id, priceWei).catch(() => null);
-        if (!royaltyNow) throw new Error("The creator royalty could not be re-read from Base (unknown). Listing blocked — retry in a moment.");
-        if (String(royaltyNow[0]).toLowerCase() !== ZERO) {
-          const math = saleBreakdown(marketplaceVersionFor(config.marketplace, config), priceWei, feeNow, BigInt(royaltyNow[1]));
-          if (math.wouldRevert) {
-            throw new Error("This listing could never settle: the creator royalty and marketplace fee at this price leave the seller share negative, so a purchase would revert. Raise the price or lower the royalty first.");
-          }
+      // Version-aware fee/royalty math, read fresh at signing time and
+      // again after approval: the net the preview showed must still be
+      // the net at both moments, or listing aborts for a fresh review.
+      const readSigningMath = async () => {
+        const [feeNow, supportsRoyaltyNow] = await Promise.all([
+          market.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
+          nft.supportsInterface(ERC2981_INTERFACE_ID).then(Boolean).catch(() => null),
+        ]);
+        if (feeNow === null) throw new Error("The marketplace fee could not be re-read from Base (unknown), so the exact net cannot be verified. Listing blocked — retry in a moment.");
+        if (supportsRoyaltyNow === null) throw new Error("Whether this collection supports EIP-2981 royalties could not be re-read (unknown). Listing blocked — retry in a moment.");
+        let royaltyRaw = BigInt(0);
+        if (supportsRoyaltyNow) {
+          const royaltyNow = await nft.royaltyInfo(id, priceWei).catch(() => null);
+          if (!royaltyNow) throw new Error("The creator royalty could not be re-read from Base (unknown). Listing blocked — retry in a moment.");
+          royaltyRaw = String(royaltyNow[0]).toLowerCase() === ZERO ? BigInt(0) : BigInt(royaltyNow[1]);
         }
+        return saleBreakdown(marketplaceVersionFor(config.marketplace, config), priceWei, feeNow, royaltyRaw);
+      };
+      const signingMath = await readSigningMath();
+      if (signingMath.wouldRevert) {
+        throw new Error("This listing could never settle: the creator royalty and marketplace fee at this price leave the seller share negative, so a purchase would revert. Raise the price or lower the royalty first.");
+      }
+      if (!saleMath || !saleMathMatches(signingMath, saleMath)) {
+        throw new Error("The marketplace fee / creator royalty / your net changed since the preview. Nothing was sent — review the refreshed preview and list again.");
       }
       // Gas balance preflight before requesting approval: listing needs
       // ETH for the approval (when missing) plus the list transaction.
@@ -442,6 +450,13 @@ export default function SellPage() {
       });
       alreadyApproved = !approval.approvedNow;
       approvalConfirmed = true;
+      // Approval can take minutes to confirm; fee/royalty may have
+      // moved meanwhile. Re-read and re-match the exact reviewed net
+      // before the list transaction is signed.
+      const mathAfterApproval = await readSigningMath();
+      if (mathAfterApproval.wouldRevert || !saleMathMatches(mathAfterApproval, signingMath)) {
+        throw new Error("The marketplace fee / creator royalty / your net changed after approval. Listing aborted — review the refreshed preview and list again.");
+      }
       if (alreadyApproved) {
         setStatus("Marketplace already approved for this token; no new approval needed.");
       }
@@ -492,7 +507,7 @@ export default function SellPage() {
       if (classified.kind === "receipt-timeout") {
         const hash = classified.txHash ?? sentHash;
         setUnknownOutcome(hash);
-        if (hash) storeUnknownLock({ hash, action: "listing", scope: "sell", createdAt: Date.now() });
+        if (hash) storeUnknownLock({ hash, action: "listing", scope: "sell" });
       }
       const base = classified.message;
       // Refresh the approval preview so it reflects whatever did confirm,

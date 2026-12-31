@@ -6,7 +6,7 @@ import { CreatorClaimHistory } from "@/components/creator/creator-claim-history"
 
 export const metadata: Metadata = pageMetadata({
   title: "Creator claims",
-  description: "Submit a wallet-signed authorship claim on PLUCO. A signature is not independent verification.",
+  description: "Creator claims are not available yet on PLUCO: the attestation contract is not deployed and the claim form stays disabled.",
   path: "/claims/",
   noindex: true,
 });

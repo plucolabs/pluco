@@ -35,6 +35,8 @@ type ErrorLike = {
   reason?: unknown;
   txHash?: unknown;
   hash?: unknown;
+  receipt?: { status?: unknown; hash?: unknown; transactionHash?: unknown } | null;
+  replacement?: { hash?: unknown } | null;
   error?: unknown;
   info?: { error?: unknown } | null;
   cause?: unknown;
@@ -67,6 +69,142 @@ function textOf(record: ErrorLike): string {
 const RECEIPT_TIMEOUT_RE =
   /no receipt arrived|receipt.*timed?\s?out|submitted.*outcome unknown|outcome unknown.*check/i;
 
+const HASH_RE = /^0x[0-9a-fA-F]{64}$/;
+
+function hashFromRecords(records: ErrorLike[]): string | null {
+  for (const record of records) {
+    for (const value of [record.txHash, record.hash, record.receipt?.hash, record.receipt?.transactionHash]) {
+      if (typeof value === "string" && HASH_RE.test(value)) return value;
+    }
+  }
+  return null;
+}
+
+/** User explicitly rejected in the wallet: proof nothing was broadcast. */
+export function isUserRejection(cause: unknown): boolean {
+  const records = chain(cause);
+  const codes = records.map((record) => record.code);
+  const text = records.map(textOf).join(" ");
+  return codes.includes(4001) || codes.includes("4001") || codes.includes("ACTION_REJECTED") ||
+    /user (rejected|denied|cancelled|canceled)|request rejected|rejected the request/i.test(text);
+}
+
+/**
+ * The only post-broadcast outcomes that definitively unlock a flow: a
+ * receipt with status 0 (reverted), or a replacement transaction that
+ * arrived with its own receipt (ethers TRANSACTION_REPLACED). Every
+ * other error after a hash exists / a send was attempted is outcome
+ * unknown — the transaction may still land, so signing stays locked.
+ */
+export function isDefiniteReceiptFailure(cause: unknown): boolean {
+  const records = chain(cause);
+  if (records.some((record) => record.code === "RECEIPT_FAILED")) return true;
+  for (const record of records) {
+    const receipt = record.receipt;
+    if (receipt && typeof receipt === "object") {
+      if (Number(receipt.status) === 0) return true;
+      if (record.code === "TRANSACTION_REPLACED") return true;
+    }
+  }
+  return false;
+}
+
+/** Error for "broadcast may have happened, outcome unknown" (locked). */
+export function outcomeUnknownError(
+  label: string,
+  txHash: string | null,
+  chainName = "Base",
+  cause?: unknown,
+): Error & { code: string; txHash: string | null } {
+  const explorer = chainName === "Base" ? "BaseScan" : chainName + "'s explorer";
+  const detail = cause instanceof Error && cause.message ? " (" + cause.message.slice(0, 160) + ")" : "";
+  const error = new Error(
+    label + " was submitted, outcome unknown — it may still confirm. Check " +
+    (txHash ? "the transaction on " + explorer : "your address on " + explorer) +
+    " before retrying; do not submit again until you know whether it confirmed." +
+    (txHash ? " Tx: " + txHash : "") + detail
+  ) as Error & { code: string; txHash: string | null };
+  error.code = "OUTCOME_UNKNOWN";
+  error.txHash = txHash;
+  return error;
+}
+
+/** Error for a receipt that definitively shows failure (status 0 / replaced). */
+export function receiptFailedError(
+  label: string,
+  txHash: string,
+  chainName = "Base",
+  status: number | null = 0,
+): Error & { code: string; txHash: string } {
+  const error = new Error(
+    label + " did not confirm successfully on " + chainName +
+    " (receipt status " + String(status ?? "none") + "). It reverted or was replaced, so nothing settled from this transaction. Tx: " + txHash
+  ) as Error & { code: string; txHash: string };
+  error.code = "RECEIPT_FAILED";
+  error.txHash = txHash;
+  return error;
+}
+
+export type BroadcastTxLike = {
+  hash: string;
+  wait: (confirms?: number, timeout?: number) => Promise<{ status: number | null } | null>;
+};
+
+/**
+ * Await a broadcast transaction's receipt under outcome-unknown rules:
+ * status 1 returns, status 0 / replaced-with-receipt throws a definite
+ * failure, and ANY other wait error (timeout, network, missing receipt)
+ * throws outcome-unknown carrying the hash so callers keep the lock.
+ */
+export async function awaitBroadcastReceipt<T extends BroadcastTxLike>(
+  tx: T,
+  label: string,
+  chainName = "Base",
+  timeoutMs = 180_000,
+): Promise<T> {
+  let receipt: { status: number | null } | null;
+  try {
+    receipt = await tx.wait(1, timeoutMs);
+  } catch (cause) {
+    if (isDefiniteReceiptFailure(cause)) {
+      const records = chain(cause);
+      const receiptRecord = records.find((record) => record.receipt && typeof record.receipt === "object");
+      const status = receiptRecord?.receipt?.status;
+      throw receiptFailedError(label, tx.hash, chainName, typeof status === "number" ? status : null);
+    }
+    throw outcomeUnknownError(label, tx.hash, chainName, cause);
+  }
+  if (receipt && receipt.status === 1) return tx;
+  if (receipt && receipt.status === 0) throw receiptFailedError(label, tx.hash, chainName, 0);
+  throw outcomeUnknownError(label, tx.hash, chainName);
+}
+
+/**
+ * Run a send attempt + receipt wait as one guarded broadcast. A user
+ * rejection before broadcast rethrows as-is (nothing was sent); any
+ * other send error may mean the node accepted the transaction but the
+ * reply was lost, so it becomes outcome-unknown (hash unknown) and the
+ * caller must lock instead of offering a blind retry.
+ */
+export async function guardBroadcast<T extends BroadcastTxLike>(
+  attempt: () => Promise<T>,
+  label: string,
+  chainName = "Base",
+  onSubmitted?: (hash: string) => void,
+  timeoutMs = 180_000,
+): Promise<T> {
+  let tx: T;
+  try {
+    tx = await attempt();
+  } catch (cause) {
+    if (isUserRejection(cause)) throw cause;
+    if (isDefiniteReceiptFailure(cause)) throw cause;
+    throw outcomeUnknownError(label, hashFromRecords(chain(cause)), chainName, cause);
+  }
+  onSubmitted?.(tx.hash);
+  return awaitBroadcastReceipt(tx, label, chainName, timeoutMs);
+}
+
 /**
  * Classify a wallet/provider/contract failure into a stable kind with a
  * safe message. `fallback` is used only for genuinely unknown failures.
@@ -75,20 +213,39 @@ export function classifyTxError(cause: unknown, fallback = "The transaction fail
   const records = chain(cause);
   const codes = records.map((record) => record.code);
   const text = records.map(textOf).join(" ");
-  const hashRecord = records.find(
-    (record) => typeof record.txHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(record.txHash)
-  );
-  const txHash = hashRecord ? (hashRecord.txHash as string) : null;
+  const txHash = hashFromRecords(records);
 
-  // A submitted transaction whose receipt never arrived: outcome is
-  // unknown, never "failed". Callers must keep the flow locked.
-  if (RECEIPT_TIMEOUT_RE.test(text) || codes.includes("RECEIPT_TIMEOUT")) {
+  // Definite post-broadcast failure (receipt status 0, or replaced with
+  // a receipt): the only outcome that unlocks a flow after broadcast.
+  if (isDefiniteReceiptFailure(cause)) {
+    const own = cause instanceof Error ? cause.message : "";
+    return {
+      kind: "revert",
+      message: own && own.length < 400
+        ? own
+        : "The transaction reverted or was replaced onchain, so nothing settled from it. Refresh the onchain state before retrying." +
+          (txHash ? " Tx: " + txHash : ""),
+      txHash,
+    };
+  }
+  // Outcome unknown: an explicit outcome-unknown/receipt-timeout error,
+  // or ANY other error carrying a submitted hash. Once a hash exists the
+  // transaction may still land, so this is never "failed" and callers
+  // must keep the flow locked until the user checks the explorer.
+  if (
+    RECEIPT_TIMEOUT_RE.test(text) ||
+    codes.includes("RECEIPT_TIMEOUT") ||
+    codes.includes("OUTCOME_UNKNOWN") ||
+    txHash !== null
+  ) {
+    const own = cause instanceof Error ? cause.message : "";
     return {
       kind: "receipt-timeout",
-      message:
-        "Transaction submitted, outcome unknown — no receipt arrived in time. " +
-        "Check it on BaseScan before retrying; do not submit again until you know whether it confirmed." +
-        (txHash ? " Tx: " + txHash : ""),
+      message: own && (codes.includes("OUTCOME_UNKNOWN") || /outcome unknown/i.test(own))
+        ? own
+        : "Transaction submitted, outcome unknown — no receipt arrived in time. " +
+          "Check it on the explorer before retrying; do not submit again until you know whether it confirmed." +
+          (txHash ? " Tx: " + txHash : ""),
       txHash,
     };
   }
@@ -273,16 +430,20 @@ export function toAmountMinMatchesSlippage(toAmount: bigint, toAmountMin: bigint
 }
 
 /**
- * Cap a provider-supplied gas limit against a local estimate: at most
- * estimate + 50% headroom. A wildly inflated limit only risks a larger
- * gas burn on revert, never a better outcome.
+ * Bound a provider-supplied gas limit against a local estimate: at most
+ * estimate + 50% headroom, and never below the estimate itself — a
+ * quoted limit under the local estimate would run out of gas mid-swap
+ * and burn the fee for nothing. `capped` means the quote was adjusted
+ * in either direction.
  */
 export function capGasLimit(quoted: bigint | null | undefined, estimate: bigint): { gasLimit: bigint; capped: boolean } {
   const ceiling = estimate + estimate / 2n;
   if (quoted === null || quoted === undefined || quoted <= 0n) {
     return { gasLimit: ceiling, capped: false };
   }
-  return quoted > ceiling ? { gasLimit: ceiling, capped: true } : { gasLimit: quoted, capped: false };
+  if (quoted > ceiling) return { gasLimit: ceiling, capped: true };
+  if (quoted < estimate) return { gasLimit: estimate, capped: true };
+  return { gasLimit: quoted, capped: false };
 }
 
 export function quoteExpired(quotedAtMs: number, nowMs: number, ttlMs = 30_000): boolean {

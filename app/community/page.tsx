@@ -9,6 +9,7 @@ export const metadata: Metadata = pageMetadata({
   description:
     "PLUCO community status: no membership rooms, holder-only sessions or community events are live yet.",
   path: "/community/",
+  noindex: true,
 });
 
 export default function CommunityPage() {

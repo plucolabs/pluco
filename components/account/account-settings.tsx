@@ -26,6 +26,7 @@ const KIND_LABEL: Record<LinkedAccountSummary["kind"], string> = {
 export function AccountSettings() {
   const { account, isEmbeddedWallet, linkedAccounts, linkError, linkAccount, unlinkAccount } = useWallet();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -58,6 +59,7 @@ export function AccountSettings() {
 
   async function unlink(row: LinkedAccountSummary) {
     if (busyId) return;
+    setConfirmId(null);
     setBusyId(row.kind + ":" + row.id);
     setNotice(null);
     setFailure(null);
@@ -92,18 +94,41 @@ export function AccountSettings() {
                   <span className="block text-[11px] leading-5 text-faint">{row.unlinkBlockedReason}</span>
                 ) : null}
               </span>
-              {row.canUnlink ? (
+              {row.canUnlink && confirmId !== row.kind + ":" + row.id ? (
                 <button
                   type="button"
                   disabled={busyId !== null}
-                  onClick={() => void unlink(row)}
+                  onClick={() => { setConfirmId(row.kind + ":" + row.id); setNotice(null); setFailure(null); }}
                   className="btn-secondary inline-flex min-h-11 shrink-0 items-center gap-1.5 text-[12px] disabled:opacity-50"
                 >
-                  {busyId === row.kind + ":" + row.id
-                    ? <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-                    : null}
                   Unlink
                 </button>
+              ) : null}
+              {row.canUnlink && confirmId === row.kind + ":" + row.id ? (
+                <span className="flex shrink-0 flex-wrap items-center gap-2">
+                  <span role="alert" className="text-[11.5px] leading-5 text-gold">
+                    Unlink this {KIND_LABEL[row.kind].toLowerCase()}? You will no longer be able to sign in with it.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busyId !== null}
+                    onClick={() => void unlink(row)}
+                    className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px] disabled:opacity-50"
+                  >
+                    {busyId === row.kind + ":" + row.id
+                      ? <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                      : null}
+                    Confirm unlink
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId !== null}
+                    onClick={() => setConfirmId(null)}
+                    className="btn-secondary inline-flex min-h-11 items-center text-[12px] disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </span>
               ) : null}
             </li>
           ))}

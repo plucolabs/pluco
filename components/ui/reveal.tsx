@@ -27,10 +27,11 @@ export function Reveal({ children, className = "" }: { children: React.ReactNode
           observer.disconnect();
         }
       },
-      { rootMargin: "-70px" },
+      { rootMargin: "0px 0px -70px 0px" },
     );
     observer.observe(node);
-    return () => observer.disconnect();
+    const safety = window.setTimeout(() => { node.classList.remove("reveal-hidden"); node.classList.add("reveal-shown"); observer.disconnect(); }, 2500);
+    return () => { window.clearTimeout(safety); observer.disconnect(); };
   }, []);
 
   return (

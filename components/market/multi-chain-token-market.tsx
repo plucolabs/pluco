@@ -24,7 +24,7 @@ import { useDialog } from "@/components/ui/use-dialog";
 import { ChainIcon } from "@/components/ui/chain-icon";
 import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
-import { assertChainAndAccount, capGasLimit, classifyTxError, toAmountMinMatchesSlippage } from "@/lib/tx-errors";
+import { assertChainAndAccount, capGasLimit, classifyTxError, guardBroadcast, toAmountMinMatchesSlippage } from "@/lib/tx-errors";
 import { approveExactAmount, readToken, revokeAllowance } from "@/lib/wallet/assets";
 import { getChainProvider } from "@/lib/rpc";
 import {
@@ -63,11 +63,12 @@ import {
   bitcoinKeyMatchesAddress,
   parsePsbt,
   signPsbtP2wpkh,
+  txidOf,
   validateLifiBitcoinPsbt,
   type BitcoinPsbtSummary,
 } from "@/lib/wallet/bitcoin";
-import { broadcastBitcoinTransaction } from "@/lib/wallet/bitcoin-actions";
-import { conflictingLock, loadUtxoLocks, lockUtxos } from "@/lib/wallet/bitcoin-utxo-locks";
+import { broadcastBitcoinTransaction, isDefiniteBitcoinBroadcastRejection } from "@/lib/wallet/bitcoin-actions";
+import { conflictingLock, isDefiniteSigningRejection, loadUtxoLocks, lockUtxos, tryLockUtxos, unlockUtxos } from "@/lib/wallet/bitcoin-utxo-locks";
 import { recordWalletActivity, updateWalletActivity } from "@/lib/wallet/activity";
 import { loadChainConfig } from "@/lib/chain-config";
 import {
@@ -202,9 +203,18 @@ async function fetchTokenList(chainId: number = BASE): Promise<Token[]> {
     const response = await fetchWithTimeout(API + "/tokens?chains=" + chainId);
     if (!response.ok) throw new Error(response.status === 429 ? "Token service is rate-limited. Try again shortly." : "Could not load " + chainName + " token discovery.");
     const data = await response.json() as TokenResponse;
+    // Discovered symbol/name are attacker-controlled (anyone can list a
+    // token): sanitize before they reach the picker or a confirmation
+    // surface, and drop rows with no usable symbol at all.
     const discovered = Object.values(data.tokens ?? {}).flat()
       .filter((token) => token && validAddress(token.address) && Number(token.chainId) === chainId && Number.isInteger(token.decimals) && token.decimals >= 0 && token.decimals <= 36)
-      .filter((token) => token.verificationStatus !== "flagged");
+      .filter((token) => token.verificationStatus !== "flagged")
+      .map((token) => {
+        const symbol = sanitizeTokenText(token.symbol, MAX_TOKEN_SYMBOL_LENGTH);
+        const name = sanitizeTokenText(token.name, MAX_TOKEN_NAME_LENGTH);
+        return { ...token, symbol, name: name || symbol };
+      })
+      .filter((token) => token.symbol.length > 0);
     const unique = new Map<string, Token>();
     for (const token of discovered) unique.set(token.address.toLowerCase(), token);
     const curated = curatedTokensFor(chainId, unique);
@@ -837,19 +847,42 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           "minimum received: " + formatUnits(BigInt(quote.estimate.toAmountMin), to.decimals) + " " + to.symbol + " on " + chainNameForId(to.chainId) + "."
         );
         setTxHash("");
-        const signed = await signPsbtP2wpkh({
-          psbtHex,
-          address: bitcoinAddress,
-          publicKey: bitcoinPublicKey,
-          expectedFromAmountSats: BigInt(quote.action.fromAmount),
-          signHash: signBitcoinHash,
-        });
+        // Re-check locks and lock optimistically in one synchronous step
+        // immediately before signing (the txid is known pre-signature):
+        // a lock taken by another tab/flow after the check above is
+        // caught here, and these coins cannot be re-planned meanwhile.
+        const expectedTxid = txidOf(parsePsbt(psbtHex).tx);
+        const lockAttempt = tryLockUtxos(bitcoinAddress, psbtInputs, expectedTxid);
+        if (!lockAttempt.locked) {
+          throw new Error("This quote spends Bitcoin already locked by a pending broadcast (" +
+            (lockAttempt.conflict?.spentBy ?? "unknown tx") + "). Wait for it to confirm, then request a fresh quote; nothing was signed.");
+        }
+        let signed: Awaited<ReturnType<typeof signPsbtP2wpkh>>;
+        try {
+          signed = await signPsbtP2wpkh({
+            psbtHex,
+            address: bitcoinAddress,
+            publicKey: bitcoinPublicKey,
+            expectedFromAmountSats: BigInt(quote.action.fromAmount),
+            signHash: signBitcoinHash,
+          });
+        } catch (signError) {
+          // Only a definite user rejection releases the optimistic lock.
+          if (isDefiniteSigningRejection(signError)) {
+            unlockUtxos(bitcoinAddress, psbtInputs, expectedTxid);
+          }
+          throw signError;
+        }
         let txid: string;
         try {
           txid = await broadcastBitcoinTransaction(signed.txHex);
         } catch (broadcastError) {
-          const message = broadcastError instanceof Error ? broadcastError.message : String(broadcastError);
-          if (/rejected/i.test(message)) throw broadcastError;
+          if (isDefiniteBitcoinBroadcastRejection(broadcastError)) {
+            // 4xx node rejection: definite, release the optimistic lock.
+            unlockUtxos(bitcoinAddress, psbtInputs, signed.txid);
+            throw broadcastError;
+          }
+          // 429/5xx/network: outcome unknown, locks stay.
           lockUtxos(bitcoinAddress, psbtInputs, signed.txid);
           recordWalletActivity(account, {
             kind: "swap",
@@ -1019,37 +1052,47 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         " (verified LI.FI diamond on " + swapChainName + ")." +
         " Minimum received: " + formatUnits(BigInt(quote.estimate.toAmountMin), to?.decimals || 18) + " " + (to?.symbol || "") +
         (to && to.chainId !== swapChainId ? " on " + chainNameForId(to.chainId) : "") +
-        " at " + slippage + "% slippage." + (capped ? " Provider gas limit was capped against the local estimate." : "")
+        " at " + slippage + "% slippage." + (capped ? " Provider gas limit was adjusted to the local estimate range." : "")
       );
-      const tx = await signer.sendTransaction({ ...txRequest, gasLimit });
-      setTxHash(tx.hash);
-      recordWalletActivity(account, {
-        kind: "swap",
-        label: "Swap " + from.symbol + " on " + swapChainName + " to " + (to?.symbol ?? "") +
-          (to && to.chainId !== swapChainId ? " on " + chainNameForId(to.chainId) : ""),
-        chainId: swapChainId,
-        toChainId: to?.chainId,
-        txHash: tx.hash,
-        bridge: quote.toolDetails?.name,
-        settlement: to && to.chainId !== swapChainId
-          ? "Source transaction submitted; awaiting LI.FI settlement."
-          : undefined,
-      });
-      setNotice("Swap submitted. Waiting for the " + swapChainName + " transaction receipt…");
-      let receipt: { status: number | null } | null;
+      // Guarded broadcast: any error after the send is attempted
+      // (except wallet rejection or a definite receipt failure —
+      // status 0 / replaced-with-receipt) is outcome-unknown and the
+      // catch below locks signing until the user checks the explorer.
+      let submittedHash: string | null = null;
+      let tx: Awaited<ReturnType<typeof signer.sendTransaction>>;
       try {
-        receipt = await tx.wait(1, 180_000);
+        tx = await guardBroadcast(
+          () => signer.sendTransaction({ ...txRequest, gasLimit }),
+          "Swap",
+          swapChainName,
+          (hash) => {
+            submittedHash = hash;
+            setTxHash(hash);
+            recordWalletActivity(account, {
+              kind: "swap",
+              label: "Swap " + from.symbol + " on " + swapChainName + " to " + (to?.symbol ?? "") +
+                (to && to.chainId !== swapChainId ? " on " + chainNameForId(to.chainId) : ""),
+              chainId: swapChainId,
+              toChainId: to?.chainId,
+              txHash: hash,
+              bridge: quote.toolDetails?.name,
+              settlement: to && to.chainId !== swapChainId
+                ? "Source transaction submitted; awaiting LI.FI settlement."
+                : undefined,
+            });
+            setNotice("Swap submitted. Waiting for the " + swapChainName + " transaction receipt…");
+          },
+        );
       } catch (cause) {
-        if (/timeout/i.test(cause instanceof Error ? cause.message : "")) {
-          setUnknownOutcome({ hash: tx.hash });
-          setTxHash(tx.hash);
-          throw new Error("Swap submitted, outcome unknown — no receipt arrived. Check " + swapChainName + "'s explorer before retrying; signing stays locked until you confirm you checked. Tx: " + tx.hash);
+        const classified = classifyTxError(cause, "The swap did not go through.");
+        if (submittedHash && classified.kind !== "receipt-timeout") {
+          // Definite receipt failure: mark activity failed, no lock.
+          updateWalletActivity(account, swapChainId, submittedHash, { status: "failed" });
+        }
+        if (submittedHash && classified.kind === "receipt-timeout") {
+          updateWalletActivity(account, swapChainId, submittedHash, { status: "unknown" });
         }
         throw cause;
-      }
-      if (!receipt || receipt.status !== 1) {
-        updateWalletActivity(account, swapChainId, tx.hash, { status: "failed" });
-        throw new Error("The swap transaction reverted or has no successful receipt.");
       }
       if (to && to.chainId !== swapChainId) {
         // Source leg confirmed; destination settlement is still pending
@@ -1070,8 +1113,14 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     } catch (error) {
       const classified = classifyTxError(error, "The swap did not go through.");
       if (classified.kind === "receipt-timeout") {
+        // Outcome unknown after broadcast/send attempt: lock signing.
         setUnknownOutcome({ hash: classified.txHash });
-        if (classified.txHash) setTxHash(classified.txHash);
+        if (classified.txHash) {
+          setTxHash(classified.txHash);
+          updateWalletActivity(account, swapChainId, classified.txHash, { status: "unknown" });
+        }
+      } else if (classified.txHash) {
+        updateWalletActivity(account, swapChainId, classified.txHash, { status: "failed" });
       }
       setFailure(classified.message);
     } finally {
@@ -1137,7 +1186,12 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       const classified = classifyTxError(error, "The revoke did not go through.");
       if (classified.kind === "receipt-timeout") {
         setUnknownOutcome({ hash: classified.txHash });
-        if (classified.txHash) setTxHash(classified.txHash);
+        if (classified.txHash) {
+          setTxHash(classified.txHash);
+          updateWalletActivity(account, target.chainId, classified.txHash, { status: "unknown" });
+        }
+      } else if (classified.txHash) {
+        updateWalletActivity(account, target.chainId, classified.txHash, { status: "failed" });
       }
       setFailure(classified.message);
     } finally {

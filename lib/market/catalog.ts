@@ -7,7 +7,7 @@
  */
 
 import { Contract, Interface } from "ethers";
-import { ChainCollection, getProvider, multicall, multicallTyped, readActiveListingForToken, readAllRegistry, readCollection, readListings } from "@/lib/onchain";
+import { ChainCollection, getProvider, isSafeTokenId, multicall, multicallTyped, OVERSIZED_TOKEN_ID_LABEL, readActiveListingForToken, readAllRegistry, readCollection, readListings } from "@/lib/onchain";
 import { classifyProbeFailure, type ProbeResult } from "./probe-core";
 import { isCheaperWei } from "./display-core";
 import { mapBounded } from "./format";
@@ -316,6 +316,16 @@ export async function loadItemProbe(id: string, signal?: AbortSignal): Promise<P
     return { status: "absent", error: "Token id out of range." };
   }
   const tokenIdText = tokenIdBig.toString();
+  if (!isSafeTokenId(tokenIdBig)) {
+    // MarketItem.tokenId is a number: Number(tokenIdBig) would round
+    // this into a different token and every buy/offer/royalty read
+    // would target that other token. Exclude it, labelled -- the
+    // rpc-error status keeps "not found" from being claimed.
+    return {
+      status: "rpc-error",
+      error: "Token #" + tokenIdText + " is excluded: 1 " + OVERSIZED_TOKEN_ID_LABEL,
+    };
+  }
   const tokenId = Number(tokenIdBig);
   const token = new Contract(collectionKey, ITEM_TOKEN_ABI, getProvider());
   // Independent legs read in parallel: owner, tokenURI, registry row and

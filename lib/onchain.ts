@@ -116,6 +116,20 @@ export type ChainCollection = {
   active: boolean;
 };
 
+/**
+ * ChainListing.tokenId is a JS number, so a tokenId above
+ * Number.MAX_SAFE_INTEGER cannot be represented without rounding it
+ * into a DIFFERENT token. Such listings are excluded (and labelled in
+ * the result note), never rounded.
+ */
+export function isSafeTokenId(tokenId: bigint): boolean {
+  return tokenId >= 0n && tokenId <= BigInt(Number.MAX_SAFE_INTEGER);
+}
+
+export const OVERSIZED_TOKEN_ID_LABEL =
+  "listing(s) with a tokenId above Number.MAX_SAFE_INTEGER were excluded: " +
+  "PLUCO cannot represent that tokenId exactly, and rounding it would point at a different token.";
+
 export type ChainListing = {
   listingId: number;
   marketplace: string;
@@ -375,8 +389,8 @@ type ListingCandidate = { id: number; marketplace: string; kind: MarketplaceKind
 async function resolveTradableListings(
   candidates: ListingCandidate[],
   registryAddress: string
-): Promise<{ listings: ChainListing[]; registryUnknown: number }> {
-  if (!candidates.length) return { listings: [], registryUnknown: 0 };
+): Promise<{ listings: ChainListing[]; registryUnknown: number; oversizedTokenIds: number }> {
+  if (!candidates.length) return { listings: [], registryUnknown: 0, oversizedTokenIds: 0 };
   const tokenIface = new Interface(TOKEN_ABI);
   const registryIface = new Interface(REGISTRY_ABI);
   const collections = [...new Set(candidates.map((row) => row.collection.toLowerCase()))];
@@ -398,7 +412,12 @@ async function resolveTradableListings(
     if (!raw && registryAddress) registryUnknown += 1;
     infoByCollection.set(collection, raw ? { name: raw.name, category: raw.category, active: raw.active } : { name: "", category: "", active: registryAddress ? null : true });
   });
+  let oversizedTokenIds = 0;
   const listings = candidates.flatMap((row, i) => {
+    if (!isSafeTokenId(row.tokenId)) {
+      oversizedTokenIds += 1;
+      return [];
+    }
     const [uri, owner, approved, approvedAll] = [0, 1, 2, 3].map((offset) => tokenRows[i * 4 + offset]?.[0]);
     const collectionInfo = infoByCollection.get(row.collection.toLowerCase())!;
     const stillOwned = String(owner ?? "").toLowerCase() === row.seller.toLowerCase();
@@ -422,7 +441,7 @@ async function resolveTradableListings(
       tokenURI: String(uri ?? ""),
     }];
   });
-  return { listings, registryUnknown };
+  return { listings, registryUnknown, oversizedTokenIds };
 }
 
 /**
@@ -461,6 +480,7 @@ export async function readListings(max = 24): Promise<ListingsResult> {
     const windowSize = 200;
     const listings: ChainListing[] = [];
     let registryUnknown = 0;
+    let oversizedTokenIds = 0;
     let scanBoundHit = false;
     // Newest-first windows, each window one Multicall3 eth_call instead of
     // one eth_call per listing. A window full of stale rows advances the
@@ -490,6 +510,7 @@ export async function readListings(max = 24): Promise<ListingsResult> {
         });
         const resolved = await resolveTradableListings(candidates, config.registry);
         registryUnknown += resolved.registryUnknown;
+        oversizedTokenIds += resolved.oversizedTokenIds;
         const room = max - cursor.kept;
         const kept = resolved.listings.slice(0, room);
         cursor.kept += kept.length;
@@ -503,6 +524,9 @@ export async function readListings(max = 24): Promise<ListingsResult> {
     const notes: string[] = [];
     if (registryUnknown) {
       notes.push("Registry status could not be read for " + registryUnknown + " collection(s); their listings are withheld rather than assumed active.");
+    }
+    if (oversizedTokenIds) {
+      notes.push(oversizedTokenIds + " " + OVERSIZED_TOKEN_ID_LABEL);
     }
     if (scanBoundHit) {
       notes.push("Listing scan hit its safety bound (" + bound.toLocaleString() + " listing ids per marketplace) before finding " + max + " tradable listings per marketplace; older active listings beyond the bound are not included.");
@@ -570,6 +594,15 @@ export async function readActiveListingForToken(
     }));
     const resolved = await resolveTradableListings(candidates, config.registry);
     if (resolved.registryUnknown) failures.push("registry");
+    if (resolved.oversizedTokenIds) {
+      // Excluded, not rounded -- and labelled, so callers never render
+      // this token as simply "not listed".
+      return {
+        data: null,
+        error: resolved.oversizedTokenIds + " " + OVERSIZED_TOKEN_ID_LABEL,
+        configured: true,
+      };
+    }
     // ETH and ERC-20 prices are not comparable without a price feed, so an
     // ETH listing is primary when one exists; within one payment token the
     // cheapest exact amount wins.
