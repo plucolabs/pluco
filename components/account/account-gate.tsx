@@ -186,7 +186,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
               href="/"
               className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-faint transition hover:text-paper"
             >
-              <ArrowLeft size={13} /> Back to the site
+              <ArrowLeft size={13} aria-hidden="true" /> Back to the site
             </Link>
           </div>
         </div>

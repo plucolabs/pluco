@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { BrowserProvider, Contract, isAddress, keccak256, toUtf8Bytes, ZeroHash } from "ethers";
 import { ExternalLink, Loader2, PenLine } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
+import { trackWalletActivity } from "@/lib/wallet/activity";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { waitForReceipt } from "@/lib/rpc";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
@@ -39,6 +40,23 @@ async function verifyEvidenceDocument(uri: string, statement: string, contentHas
 }
 
 const COLLECTION_WIDE = (BigInt(1) << BigInt(256)) - BigInt(1);
+
+/** Which field a claim message belongs to, for aria-invalid/describedby.
+ * Progress/success and wallet-level messages return null. */
+function messageField(message: string): string | null {
+  if (/collection contract/i.test(message)) return "claim-collection";
+  if (/token id/i.test(message)) return "claim-token-id";
+  if (/expiry/i.test(message)) return "claim-expiry";
+  if (/statement|authorship claim\./i.test(message)) return "claim-statement";
+  if (/evidence/i.test(message)) return "claim-evidence";
+  if (/content hash|contentHash/i.test(message)) return "claim-content-hash";
+  return null;
+}
+
+function messageIsError(message: string): boolean {
+  return messageField(message) !== null ||
+    /failed|rejected|not available|account changed|connect a wallet|not confirmed/i.test(message);
+}
 
 export function CreatorClaimForm() {
   const { account, provider, chainId, switchChain } = useWallet();
@@ -107,6 +125,7 @@ export function CreatorClaimForm() {
       await contract.attest.staticCall(authorization, signature);
       const tx = await contract.attest(authorization, signature);
       setTxHash(String(tx.hash));
+      trackWalletActivity(account, "claim", "Submit creator claim on Base", String(tx.hash));
       setMessage("Claim transaction submitted. Waiting for Base confirmation…");
       const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("The claim transaction was not confirmed successfully.");
@@ -152,31 +171,31 @@ export function CreatorClaimForm() {
         <fieldset disabled={configured !== true || busy} className="contents">
         <label className="grid gap-2 text-sm sm:col-span-2">
           <span>Collection contract</span>
-          <input value={collection} onChange={(event) => setCollection(event.target.value)} placeholder="0x…" spellCheck={false} className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 font-mono text-xs outline-none focus:border-line-strong" />
+          <input id="claim-collection" aria-invalid={messageField(message) === "claim-collection" || undefined} aria-describedby={messageField(message) === "claim-collection" ? "claim-message" : undefined} value={collection} onChange={(event) => setCollection(event.target.value)} placeholder="0x…" spellCheck={false} className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 font-mono text-xs outline-none focus:border-line-strong" />
         </label>
         <label className="grid gap-2 text-sm">
           <span>Token ID <span className="text-faint">(optional; blank means collection-wide)</span></span>
-          <input value={tokenId} onChange={(event) => setTokenId(event.target.value)} inputMode="numeric" placeholder="Leave blank for collection-wide" className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 text-sm outline-none focus:border-line-strong" />
+          <input id="claim-token-id" aria-invalid={messageField(message) === "claim-token-id" || undefined} aria-describedby={messageField(message) === "claim-token-id" ? "claim-message" : undefined} value={tokenId} onChange={(event) => setTokenId(event.target.value)} inputMode="numeric" placeholder="Leave blank for collection-wide" className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 text-sm outline-none focus:border-line-strong" />
         </label>
         <label className="grid gap-2 text-sm">
           <span>Claim expiry</span>
-          <select value={validDays} onChange={(event) => setValidDays(event.target.value)} className="border border-line bg-[#0b0b0b] px-4 py-3 text-sm outline-none focus:border-line-strong">
+          <select id="claim-expiry" aria-invalid={messageField(message) === "claim-expiry" || undefined} aria-describedby={messageField(message) === "claim-expiry" ? "claim-message" : undefined} value={validDays} onChange={(event) => setValidDays(event.target.value)} className="border border-line bg-[#0b0b0b] px-4 py-3 text-sm outline-none focus:border-line-strong">
             <option value="0">No expiry</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option>
           </select>
         </label>
         <label className="grid gap-2 text-sm sm:col-span-2">
           <span>Authorship statement</span>
-          <textarea value={statement} onChange={(event) => setStatement(event.target.value)} rows={4} maxLength={2000} placeholder="I created the artwork in this collection…" className="resize-y border border-line bg-[#0b0b0b] px-4 py-3 text-sm leading-6 outline-none focus:border-line-strong" />
+          <textarea id="claim-statement" aria-invalid={messageField(message) === "claim-statement" || undefined} aria-describedby={messageField(message) === "claim-statement" ? "claim-message" : undefined} value={statement} onChange={(event) => setStatement(event.target.value)} rows={4} maxLength={2000} placeholder="I created the artwork in this collection…" className="resize-y border border-line bg-[#0b0b0b] px-4 py-3 text-sm leading-6 outline-none focus:border-line-strong" />
           <span className="text-right text-[11px] text-faint">{statement.length}/2000</span>
         </label>
         <label className="grid gap-2 text-sm sm:col-span-2">
           <span>Evidence document URI <span className="text-faint">(required: HTTPS, IPFS or Arweave)</span></span>
           <span className="text-[11px] leading-5 text-faint">The public document must contain the exact statement text. If you enter an artwork hash, include the same value in its JSON contentHash field. PLUCO checks this before asking your wallet to sign.</span>
-          <input value={evidenceURI} onChange={(event) => setEvidenceURI(event.target.value)} placeholder="ipfs://… or https://…" spellCheck={false} maxLength={512} className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 font-mono text-xs outline-none focus:border-line-strong" />
+          <input id="claim-evidence" aria-invalid={messageField(message) === "claim-evidence" || undefined} aria-describedby={messageField(message) === "claim-evidence" ? "claim-message" : undefined} value={evidenceURI} onChange={(event) => setEvidenceURI(event.target.value)} placeholder="ipfs://… or https://…" spellCheck={false} maxLength={512} className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 font-mono text-xs outline-none focus:border-line-strong" />
         </label>
         <label className="grid gap-2 text-sm sm:col-span-2">
           <span>Artwork content hash <span className="text-faint">(optional SHA-256 / bytes32)</span></span>
-          <input value={contentHash} onChange={(event) => setContentHash(event.target.value)} placeholder="0x followed by 64 hex characters" spellCheck={false} className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 font-mono text-xs outline-none focus:border-line-strong" />
+          <input id="claim-content-hash" aria-invalid={messageField(message) === "claim-content-hash" || undefined} aria-describedby={messageField(message) === "claim-content-hash" ? "claim-message" : undefined} value={contentHash} onChange={(event) => setContentHash(event.target.value)} placeholder="0x followed by 64 hex characters" spellCheck={false} className="min-w-0 border border-line bg-[#0b0b0b] px-4 py-3 font-mono text-xs outline-none focus:border-line-strong" />
         </label>
         </fieldset>
       </form>
@@ -190,8 +209,8 @@ export function CreatorClaimForm() {
         {configured !== true ? "Claims not available yet" : busy ? <><Loader2 size={15} className="animate-spin" aria-hidden="true" /> Processing…</> : <><PenLine size={15} aria-hidden="true" /> Sign and submit claim</>}
       </button>
       {!account ? <p className="mt-2 text-xs text-faint">Connect a wallet above before signing.</p> : null}
-      {message ? <p role="status" className="mt-4 break-words text-sm leading-6 text-body">{message}</p> : null}
-      {txHash ? <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm underline underline-offset-4">View transaction <ExternalLink size={13} /></a> : null}
+      {message ? <p id="claim-message" role={messageIsError(message) ? "alert" : "status"} className="mt-4 break-words text-sm leading-6 text-body">{message}</p> : null}
+      {txHash ? <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm underline underline-offset-4">View transaction <ExternalLink size={13} aria-hidden="true" /></a> : null}
     </section>
   );
 }

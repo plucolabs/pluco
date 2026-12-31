@@ -8,7 +8,7 @@
  * chain + account re-asserted before signing.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { BrowserProvider, Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits, type Eip1193Provider, type Signer } from "ethers";
 import { ExternalLink, Loader2, Send } from "lucide-react";
 import { BitcoinSend } from "@/components/account/bitcoin-send";
@@ -208,6 +208,15 @@ function errorText(cause: unknown, fallback: string): string {
   return classified.message || fallback;
 }
 
+/** Which field a send failure belongs to, for aria-invalid/describedby.
+ * Transaction-level failures return null and stay a plain alert. */
+function failureField(failure: string | null): "recipient" | "amount" | null {
+  if (!failure) return null;
+  if (/recipient|ENS|destination address|valid address/i.test(failure)) return "recipient";
+  if (/amount|balance|Max|gas/i.test(failure)) return "amount";
+  return null;
+}
+
 function EvmAssetSend({
   asset,
   account,
@@ -232,6 +241,10 @@ function EvmAssetSend({
   const [notice, setNotice] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const formId = useId();
+  const recipientId = formId + "-recipient";
+  const warningId = formId + "-recipient-warning";
+  const failureId = formId + "-failure";
   const liveWarning = recipient.trim()
     ? recipientWarning(recipient.trim(), { self: account, knownContracts: knownContractsFor(asset) })
     : null;
@@ -455,9 +468,17 @@ function EvmAssetSend({
         <span>· {chainName}</span>
         <span className="text-faint">Balance: {asset.balance ?? "—"} {asset.symbol}</span>
       </div>
-      <label className="grid gap-1 text-[12px] text-mute">
+      <label className="grid gap-1 text-[12px] text-mute" htmlFor={recipientId}>
         Recipient address or ENS name (receives on {chainName})
         <input
+          id={recipientId}
+          aria-invalid={failureField(failure) === "recipient" || undefined}
+          aria-describedby={
+            [
+              !review && liveWarning && liveWarning !== "self" ? warningId : null,
+              failureField(failure) === "recipient" ? failureId : null,
+            ].filter(Boolean).join(" ") || undefined
+          }
           value={recipient}
           onChange={(event) => { setRecipient(event.target.value); setReview(null); }}
           disabled={Boolean(review)}
@@ -468,7 +489,7 @@ function EvmAssetSend({
         />
       </label>
       {!review && liveWarning && liveWarning !== "self" ? (
-        <p role="alert" className="max-w-[520px] break-words text-[12px] leading-5 text-gold">
+        <p id={warningId} role="alert" className="max-w-[520px] break-words text-[12px] leading-5 text-gold">
           {recipientWarningText(liveWarning)}
         </p>
       ) : null}
@@ -512,6 +533,8 @@ function EvmAssetSend({
         </span>
         <input
           id={"send-amount-" + asset.key}
+          aria-invalid={failureField(failure) === "amount" || undefined}
+          aria-describedby={failureField(failure) === "amount" ? failureId : undefined}
           value={amount}
           onChange={(event) => { setAmount(event.target.value); setReview(null); }}
           disabled={Boolean(review)}
@@ -590,7 +613,7 @@ function EvmAssetSend({
         Only the selected asset on {chainName} is sent. Nothing is signed until you confirm above and approve the exact
         transaction in your wallet.
       </p>
-      {failure ? <p role="alert" className="max-w-[520px] break-words text-[12px] leading-5 text-gold">{failure}</p> : null}
+      {failure ? <p id={failureId} role="alert" className="max-w-[520px] break-words text-[12px] leading-5 text-gold">{failure}</p> : null}
       {notice ? (
         <p role="status" className="max-w-[520px] break-words text-[12px] leading-5 text-body">
           {notice}

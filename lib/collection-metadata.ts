@@ -114,11 +114,15 @@ export function isEmptyCollectionMetadata(meta: CollectionMetadata): boolean {
   return Object.values(meta).every((value) => value === null);
 }
 
-async function readCollectionMetadataOnce(uri: string): Promise<CollectionMetadata> {
+async function readCollectionMetadataOnce(
+  uri: string,
+  signal?: AbortSignal
+): Promise<CollectionMetadata> {
   const trimmed = uri.trim();
+  if (signal?.aborted) return EMPTY;
   if (trimmed.startsWith("ipfs://") && !isResolvableIpfs(trimmed)) return EMPTY;
   // fetchPublicJson applies gateway fallback for ipfs:// and gateway URLs.
-  const raw = await fetchPublicJson(trimmed, { timeoutMs: 8_000 });
+  const raw = await fetchPublicJson(trimmed, { timeoutMs: 8_000, signal });
   return raw === null ? EMPTY : parseCollectionMetadata(raw);
 }
 
@@ -131,13 +135,17 @@ async function readCollectionMetadataOnce(uri: string): Promise<CollectionMetada
  */
 export async function readCollectionMetadata(
   uri: string | null | undefined,
-  fallbackUri?: string | null
+  fallbackUri?: string | null,
+  options: { signal?: AbortSignal } = {}
 ): Promise<CollectionMetadata> {
-  const primary = uri?.trim() ? await readCollectionMetadataOnce(uri) : EMPTY;
+  const { signal } = options;
+  const primary = uri?.trim() ? await readCollectionMetadataOnce(uri, signal) : EMPTY;
   if (!isEmptyCollectionMetadata(primary)) return primary;
+  // Deadline fired: do not start the fallback fetch either.
+  if (signal?.aborted) return primary;
   const fallback = fallbackUri?.trim();
   if (!fallback || fallback === uri?.trim()) return primary;
-  const secondary = await readCollectionMetadataOnce(fallback);
+  const secondary = await readCollectionMetadataOnce(fallback, signal);
   return isEmptyCollectionMetadata(secondary) ? primary : secondary;
 }
 
@@ -163,7 +171,13 @@ export function validContractUri(value: string | null | undefined): string | nul
  * launched before contract metadata, or when the read fails; callers fall
  * back to the registry metadataURI.
  */
-export async function readContractURI(address: string): Promise<string | null> {
+export async function readContractURI(
+  address: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  // Ethers view calls take no AbortSignal; the signal is honoured
+  // before the call and the caller's deadline race bounds the wait.
+  if (signal?.aborted) return null;
   try {
     const { Contract } = await import("ethers");
     const { getBaseProvider } = await import("./rpc");

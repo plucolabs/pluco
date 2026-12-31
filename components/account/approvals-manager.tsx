@@ -19,11 +19,19 @@ import { assertChainAndAccount, classifyTxError } from "@/lib/tx-errors";
 import { revokeAllowance } from "@/lib/wallet/assets";
 import {
   formatAllowance,
+  formatPermit2Amount,
   knownSpendersFor,
+  loadDiscoveredApprovals,
+  mergeDiscoveredApprovals,
+  permit2ExpirationLabel,
   revokeNftOperator,
+  revokePermit2Allowance,
+  saveDiscoveredApprovals,
   scanNftOperatorApprovals,
+  scanPermit2Approvals,
   scanTokenApprovals,
   type NftOperatorApproval,
+  type Permit2Approval,
   type TokenApproval,
 } from "@/lib/wallet/approvals";
 import { loadCustomTokens } from "@/lib/wallet/custom-tokens";
@@ -36,6 +44,7 @@ type ScanState =
   | {
       state: "ready";
       tokens: TokenApproval[];
+      permit2: Permit2Approval[];
       nftOperators: NftOperatorApproval[];
       failedChains: string[];
       nftScanNote: string | null;
@@ -64,13 +73,22 @@ export function ApprovalsManager() {
       const config = await loadChainConfig();
       const marketplace = { marketplace: config.marketplace, legacyMarketplace: config.legacyMarketplace, unifiedMarketplace: config.unifiedMarketplace };
       const custom = loadCustomTokens(account);
+      const discovered = loadDiscoveredApprovals(account);
       const failedChains: string[] = [];
       const perChain = await Promise.all(EVM_CHAINS.map(async (chain) => {
         try {
-          return await scanTokenApprovals(account, chain.chainId, marketplace, custom);
+          return await scanTokenApprovals(account, chain.chainId, marketplace, custom, discovered.tokens);
         } catch {
           failedChains.push(chain.name);
           return [] as TokenApproval[];
+        }
+      }));
+      const permit2PerChain = await Promise.all(EVM_CHAINS.map(async (chain) => {
+        try {
+          return await scanPermit2Approvals(account, chain.chainId, custom, discovered.permit2);
+        } catch {
+          if (!failedChains.includes(chain.name)) failedChains.push(chain.name);
+          return [] as Permit2Approval[];
         }
       }));
       let nftOperators: NftOperatorApproval[] = [];
@@ -84,6 +102,8 @@ export function ApprovalsManager() {
             account,
             registry.data.map((row) => ({ address: row.address, name: row.name })),
             operators,
+            48,
+            discovered.nfts,
           );
           if (registry.data.length > 48) {
             nftScanNote = "NFT operator scan covered the first 48 registered collections of " +
@@ -91,14 +111,26 @@ export function ApprovalsManager() {
           }
         } else {
           nftScanNote = "NFT operator approvals could not be scanned (collection registry unavailable).";
+          if (discovered.nfts.length) {
+            nftOperators = await scanNftOperatorApprovals(account, [], [], 48, discovered.nfts)
+              .catch(() => [] as NftOperatorApproval[]);
+          }
         }
       } catch {
         nftScanNote = "NFT operator approvals could not be scanned right now.";
       }
       if (generation.current !== current) return;
+      // Persist every active pair found, prune pairs re-read as zero,
+      // so future scans keep covering them (see approvals.ts).
+      saveDiscoveredApprovals(account, mergeDiscoveredApprovals(discovered, {
+        tokens: perChain.flat(),
+        permit2: permit2PerChain.flat(),
+        nfts: nftOperators,
+      }));
       setScan({
         state: "ready",
         tokens: perChain.flat(),
+        permit2: permit2PerChain.flat(),
         nftOperators,
         failedChains,
         nftScanNote,
@@ -228,14 +260,68 @@ export function ApprovalsManager() {
     }
   }
 
+  async function revokePermit2(row: Permit2Approval) {
+    if (!account || inFlight.current) return;
+    const key = "permit2:" + row.chainId + ":" + row.tokenAddress + ":" + row.spender;
+    inFlight.current = true;
+    setBusyKey(key);
+    setNotice(null);
+    setFailure(null);
+    try {
+      const { signer, assertNow } = await signerFor(row.chainId);
+      const chain = EVM_CHAINS.find((item) => item.chainId === row.chainId);
+      const result = await revokePermit2Allowance({
+        signer,
+        account,
+        chainId: row.chainId,
+        tokenAddress: row.tokenAddress,
+        spender: row.spender,
+        chainName: chainNameForId(row.chainId),
+        nativeSymbol: chain?.nativeSymbol,
+        assertBeforeSign: assertNow,
+        onSubmitted: (hash) => {
+          recordWalletActivity(account, {
+            kind: "approval-revoke",
+            label: "Revoke Permit2 " + row.symbol + " allowance for " + row.spenderLabel + " on " + chainNameForId(row.chainId),
+            chainId: row.chainId,
+            txHash: hash,
+          });
+        },
+      });
+      if (result.txHash) updateWalletActivity(account, row.chainId, result.txHash, { status: "confirmed" });
+      setNotice(result.txHash
+        ? "Permit2 " + row.symbol + " allowance for " + row.spenderLabel + " revoked and re-read as zero on " + chainNameForId(row.chainId) + "."
+        : "No Permit2 " + row.symbol + " allowance remains for " + row.spenderLabel + " — nothing to revoke.");
+      setConfirmKey(null);
+      await runScan();
+    } catch (cause) {
+      const classified = classifyTxError(cause, "The revoke did not go through.");
+      if (classified.txHash) {
+        updateWalletActivity(account, row.chainId, classified.txHash, {
+          status: classified.kind === "receipt-timeout" ? "unknown" : "failed",
+        });
+      }
+      setFailure(classified.kind === "rejected"
+        ? "Signature cancelled in your wallet. The Permit2 allowance is unchanged."
+        : classified.message);
+    } finally {
+      inFlight.current = false;
+      setBusyKey(null);
+    }
+  }
+
   if (!account) return null;
 
   const activeTokens = scan.state === "ready"
     ? scan.tokens.filter((row) => row.allowance !== null && row.allowance > 0n)
     : [];
   const unknownTokens = scan.state === "ready"
-    ? scan.tokens.filter((row) => row.allowance === null).length
+    ? scan.tokens.filter((row) => row.allowance === null).length +
+      scan.permit2.filter((row) => row.amount === null).length
     : 0;
+  const activePermit2 = scan.state === "ready"
+    ? scan.permit2.filter((row) => row.amount !== null && row.amount > 0n)
+    : [];
   const activeOperators = scan.state === "ready"
     ? scan.nftOperators.filter((row) => row.approved === true)
     : [];
@@ -261,8 +347,10 @@ export function ApprovalsManager() {
       </div>
       <p className="mt-1.5 text-[12px] leading-6 text-mute">
         Scan scope: known spenders only — the LI.FI diamond, Permit2 and Permit2 proxy on each supported chain,
-        plus the PLUCO marketplace on Base — against tracked and imported tokens, and marketplace operator
-        approvals for registered NFT collections. Approvals granted to other contracts cannot be enumerated
+        plus the PLUCO marketplace on Base — against tracked and imported tokens, Permit2-internal
+        allowances for the LI.FI diamond/proxy, and marketplace operator approvals for registered NFT
+        collections. Approvals this browser has discovered before are remembered per account and
+        re-checked on every scan. Approvals granted to other contracts cannot be enumerated
         onchain and are not shown here.
       </p>
 
@@ -348,6 +436,52 @@ export function ApprovalsManager() {
               No active token allowances for the known spenders in scope.
             </p>
           )}
+
+          {activePermit2.length ? (
+            <>
+              <h3 className="mt-5 text-[13px] font-semibold text-paper">Permit2 internal allowances</h3>
+              <p className="mt-1 text-[11px] leading-5 text-mute">
+                Inside Permit2, these are what actually let the spender pull your token (separate from the
+                token allowance to Permit2 itself above).
+              </p>
+              <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-ink px-4">
+                {activePermit2.map((row) => {
+                  const key = "permit2:" + row.chainId + ":" + row.tokenAddress + ":" + row.spender;
+                  return (
+                    <li key={key} className="py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="min-w-0">
+                          <span className="block text-[12.5px] text-paper">
+                            {formatPermit2Amount(row.amount as bigint, row.decimals, row.symbol)} · {chainNameForId(row.chainId)} · {permit2ExpirationLabel(row.expiration)}
+                          </span>
+                          <span className="block break-all text-[11px] leading-5 text-mute">
+                            Spender inside Permit2: {row.spenderLabel} · {row.spender}
+                          </span>
+                        </span>
+                        {confirmKey === key ? (
+                          <span className="flex shrink-0 flex-wrap gap-2">
+                            <button type="button" disabled={busyKey !== null} onClick={() => void revokePermit2(row)} className="btn inline-flex min-h-11 items-center gap-1.5 text-[12px] disabled:opacity-50">
+                              {busyKey === key ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : null}
+                              Confirm revoke
+                            </button>
+                            <button type="button" disabled={busyKey !== null} onClick={() => setConfirmKey(null)} className="btn-secondary inline-flex min-h-11 items-center text-[12px] disabled:opacity-50">Keep</button>
+                          </span>
+                        ) : (
+                          <button type="button" disabled={busyKey !== null} onClick={() => setConfirmKey(key)} className="btn-secondary inline-flex min-h-11 shrink-0 items-center text-[12px] disabled:opacity-50">Revoke</button>
+                        )}
+                      </div>
+                      {confirmKey === key ? (
+                        <p className="mt-2 text-[11px] leading-5 text-mute">
+                          This signs Permit2 approve({row.symbol}, spender, 0, 0) on {chainNameForId(row.chainId)} after a
+                          simulation check. {row.spenderLabel} will no longer be able to pull your {row.symbol} through Permit2.
+                        </p>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          ) : null}
 
           {activeOperators.length ? (
             <ul className="mt-4 divide-y divide-line rounded-xl border border-line bg-ink px-4">

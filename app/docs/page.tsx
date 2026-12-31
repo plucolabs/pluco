@@ -75,14 +75,14 @@ export default function DocsPage() {
           {guides.map(({ icon: Icon, title, description, links }) => (
             <article key={title} className="rounded-2xl border border-line bg-surface p-6 transition hover:border-line-strong">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-surface-2">
-                <Icon size={18} strokeWidth={1.7} />
+                <Icon size={18} strokeWidth={1.7} aria-hidden="true" />
               </div>
               <h2 className="mt-5 text-[17px]">{title}</h2>
               <p className="mt-2 min-h-[48px] text-[13px] leading-6 text-mute">{description}</p>
               <div className="mt-5 flex flex-col items-start gap-3">
                 {links.map(([label, href]) => (
                   <Link key={label} href={href} className="inline-flex items-center gap-1.5 text-[13px] font-medium text-paper hover:underline">
-                    {label} <ArrowUpRight size={13} />
+                    {label} <ArrowUpRight size={13} aria-hidden="true" />
                   </Link>
                 ))}
               </div>

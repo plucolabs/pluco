@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { BrowserProvider, Contract, Interface, keccak256, toUtf8Bytes } from "ethers";
 import { ExternalLink, Flag, History, Loader2, RefreshCw } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
+import { trackWalletActivity } from "@/lib/wallet/activity";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
@@ -228,6 +229,7 @@ function ReportForm({ claimId, contractAddress, onSubmitted }: {
       const reasonHash = keccak256(toUtf8Bytes(reason.trim()));
       await contract.reportClaim.staticCall(claimId, reasonHash, evidenceURI);
       const tx = await contract.reportClaim(claimId, reasonHash, evidenceURI);
+      trackWalletActivity(account, "claim", "Report creator claim on Base", String(tx.hash));
       const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("The report transaction was not confirmed.");
       setMessage("Public report recorded on Base. It is an allegation, not a reviewed finding.");

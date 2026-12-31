@@ -129,10 +129,10 @@ export function WalletHub() {
             {receiveAddress ? (
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" onClick={() => void copyAddress()} className="btn-secondary">
-                  <Copy size={13} /> {receiveIsBitcoin ? "Copy BTC address" : "Copy address"}
+                  <Copy size={13} aria-hidden="true" /> {receiveIsBitcoin ? "Copy BTC address" : "Copy address"}
                 </button>
                 <a className="btn-secondary" href={explorerAddressUrl(receiveChain, receiveAddress)} target="_blank" rel="noreferrer">
-                  <ExternalLink size={13} /> {receiveIsBitcoin ? "Mempool.space" : receiveLabel + " explorer"}
+                  <ExternalLink size={13} aria-hidden="true" /> {receiveIsBitcoin ? "Mempool.space" : receiveLabel + " explorer"}
                 </a>
               </div>
             ) : null}
@@ -173,7 +173,7 @@ export function WalletHub() {
       ) : (
         <div className="mt-6 rounded-xl border border-line bg-ink p-4">
           <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-full bg-surface-2"><Wallet size={18} /></div>
+            <div className="grid h-10 w-10 place-items-center rounded-full bg-surface-2"><Wallet size={18} aria-hidden="true" /></div>
             <div>
               <p className="text-[14px] font-medium text-paper">Log in or sign up</p>
               <p className="mt-1 text-[12px] text-mute">Email, Google or passkey first — your EVM Wallet is created for you. Wallet apps are below.</p>

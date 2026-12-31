@@ -11,12 +11,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
-import { BITCOIN_EXPLORER, chainNameForId, explorerTxUrl } from "@/lib/chains";
+import { BITCOIN_CHAIN_ID, BITCOIN_EXPLORER, chainNameForId, explorerTxUrl, isSupportedEvmChainId } from "@/lib/chains";
+import { getChainProvider } from "@/lib/rpc";
 import {
+  activityStatusFromReceipt,
   fetchBitcoinHistory,
+  fetchBitcoinTxConfirmed,
   fetchLifiStatus,
   loadWalletActivity,
-  pendingCrossChain,
+  reconcilableActivity,
   updateWalletActivity,
   type BitcoinHistoryTx,
   type WalletActivity as ActivityRow,
@@ -57,10 +60,13 @@ export function WalletActivity() {
     return () => window.removeEventListener("focus", onFocus);
   }, [reload]);
 
-  // Bounded LI.FI /status polling for pending cross-chain swaps.
+  // Pending reconciliation, bounded per mount: EVM rows poll their
+  // receipt, BTC rows poll mempool confirmation, cross-chain swaps
+  // also poll LI.FI /status. A row only settles on evidence — a
+  // missing receipt/tx stays pending/unknown, never "failed".
   useEffect(() => {
     if (!account) return;
-    const pending = pendingCrossChain(rows);
+    const pending = reconcilableActivity(rows);
     if (!pending.length || polls.current >= MAX_STATUS_POLLS) return;
     let live = true;
     const timer = window.setTimeout(() => {
@@ -69,6 +75,38 @@ export function WalletActivity() {
       void (async () => {
         for (const entry of pending) {
           try {
+            if (entry.chainId === BITCOIN_CHAIN_ID) {
+              const confirmed = await fetchBitcoinTxConfirmed(entry.txHash);
+              if (!live) return;
+              if (confirmed === true && entry.kind !== "swap") {
+                updateWalletActivity(account, entry.chainId, entry.txHash, {
+                  status: "confirmed",
+                  settlement: "Confirmed on Bitcoin (mempool.space).",
+                });
+                continue;
+              }
+              if (confirmed === true && entry.kind === "swap") {
+                // Source confirmed; settlement still needs LI.FI below.
+              } else {
+                continue;
+              }
+            } else if (isSupportedEvmChainId(entry.chainId)) {
+              const receipt = await getChainProvider(entry.chainId)
+                .getTransactionReceipt(entry.txHash)
+                .catch(() => null);
+              if (!live) return;
+              const settled = activityStatusFromReceipt(receipt);
+              const crossChain = entry.kind === "swap" &&
+                typeof entry.toChainId === "number" && entry.toChainId !== entry.chainId;
+              if (settled === "failed" || (settled === "confirmed" && !crossChain)) {
+                updateWalletActivity(account, entry.chainId, entry.txHash, { status: settled });
+                continue;
+              }
+              if (!crossChain) continue;
+            } else {
+              continue;
+            }
+            // Cross-chain swap: LI.FI /status decides settlement.
             const settlement = await fetchLifiStatus(entry);
             if (!live) return;
             if (settlement.settled) {
@@ -95,7 +133,7 @@ export function WalletActivity() {
         }
         if (live) reload();
       })();
-    }, STATUS_POLL_MS);
+    }, polls.current === 0 ? 1_500 : STATUS_POLL_MS);
     return () => { live = false; window.clearTimeout(timer); };
   }, [account, rows, reload]);
 
@@ -138,7 +176,8 @@ export function WalletActivity() {
       </div>
       <p className="mt-1.5 text-[12px] leading-6 text-mute">
         Transactions submitted from this browser{pendingCount ? " · " + pendingCount + " pending" : ""}.
-        Cross-chain swaps stay pending until LI.FI reports settlement. This local record is not a complete
+        Pending rows reconcile against chain receipts, Bitcoin confirmation and LI.FI settlement.
+        This local record is not a complete
         onchain history — the explorer links show the chain&apos;s own record.
       </p>
 

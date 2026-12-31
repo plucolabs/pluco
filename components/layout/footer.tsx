@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Circuitry } from "@/components/ui/circuitry";
+import { Logo } from "@/components/layout/logo";
 import { SITE_ORIGIN } from "@/lib/seo";
 
 const COLUMNS = [
@@ -55,6 +56,7 @@ export function Footer() {
     <footer className={"relative mt-auto overflow-hidden border-t border-line" + (path.startsWith("/app") ? " pb-24" : "")}>
       <Circuitry variant="footer" />
       <div className="wrap relative z-10 py-10 text-[11px] text-faint">
+        <div className="mb-8 flex"><Logo small /></div>
         <nav aria-label="Footer" className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4">
           {COLUMNS.map((column) => (
             <div key={column.heading} className="min-w-0">

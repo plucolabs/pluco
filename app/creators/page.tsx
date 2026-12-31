@@ -29,7 +29,7 @@ export default function CreatorsPage() {
       <section className="border-b border-line">
         <div className="wrap flex flex-wrap items-center justify-center gap-3 py-6">
           <Link href="/launch" className="btn btn-light h-11 px-5 text-[13px]">
-            Start a collection <ArrowRight size={14} />
+            Start a collection <ArrowRight size={14} aria-hidden="true" />
           </Link>
           <Link href="/studio#import" className="btn-secondary h-11 px-5 text-[13px]">
             <Import size={14} aria-hidden="true" /> Bring an existing collection

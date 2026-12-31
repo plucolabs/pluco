@@ -82,7 +82,7 @@ export default function AppExplore() {
                   </span>
                   {item.priceEth !== null ? (
                     <span className="num flex w-16 shrink-0 items-center justify-end gap-1 text-[12.5px] text-body">
-                      <EthIcon size={11} />
+                      <EthIcon size={11} /><span className="sr-only">ETH</span>
                       {formatEth(item.priceEth)}
                     </span>
                   ) : null}

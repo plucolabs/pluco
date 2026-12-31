@@ -50,7 +50,11 @@ export function WalletButton({ className = "" }: { className?: string }) {
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        const focusInside = panelRef.current?.contains(document.activeElement);
+        setOpen(false);
+        if (focusInside) openerRef.current?.focus();
+      }
     }
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape" && open) {
@@ -155,14 +159,14 @@ export function WalletButton({ className = "" }: { className?: string }) {
             onClick={() => setOpen(false)}
             className="mt-2 flex min-h-11 w-full min-w-0 items-center gap-2 border-t border-line px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
           >
-            <Plus size={13} /> Legacy device wallet
+            <Plus size={13} aria-hidden="true" /> Legacy device wallet
           </Link>
           <Link
             href="/connect"
             onClick={() => setOpen(false)}
             className="flex min-h-11 w-full min-w-0 items-center gap-2 px-3 py-2.5 text-[12px] text-body hover:bg-paper/[.06]"
           >
-            <Info size={13} /> About wallet connection
+            <Info size={13} aria-hidden="true" /> About wallet connection
           </Link>
         </div>
       )}

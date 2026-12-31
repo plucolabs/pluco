@@ -96,15 +96,36 @@ export function serializeJsonLd(data: unknown): string {
  * Time-boxed, fully guarded read for metadata/sitemap generation: resolves
  * to the value, or null on timeout or any failure, so a slow RPC or dead
  * metadata host can never stall or break the page.
+ *
+ * Pass a function to get real cancellation: it receives an AbortSignal
+ * that fires at the deadline, so cooperative fetches are aborted rather
+ * than left running behind a lost Promise.race. The promise form is
+ * kept for callers whose read cannot take a signal.
  */
-export async function guardedRead<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+export async function guardedRead<T>(
+  read: Promise<T> | ((signal: AbortSignal) => Promise<T>),
+  ms: number
+): Promise<T | null> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
+    const promise = typeof read === "function" ? read(controller.signal) : read;
+    const result = await Promise.race([
       promise,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          resolve(null);
+        }, ms);
+      }),
     ]);
+    // An abort listener may resolve the read synchronously during
+    // abort(), winning the race with a late value; the deadline wins.
+    return controller.signal.aborted ? null : result;
   } catch {
     return null;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

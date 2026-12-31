@@ -147,6 +147,12 @@ export type BitcoinAddressStats = {
   fundedSats: bigint;
   spentSats: bigint;
   txCount: number;
+  /** Net unconfirmed (mempool) sats: can be negative for an outgoing tx.
+   *  Null when the source did not report mempool stats (unknown). */
+  pendingSats: bigint | null;
+  pendingTxCount: number | null;
+  /** Confirmed + pending when pending is known, else the confirmed balance. */
+  totalBalanceSats: bigint;
 };
 
 export function parseMempoolAddressStats(json: unknown): BitcoinAddressStats {
@@ -164,11 +170,29 @@ export function parseMempoolAddressStats(json: unknown): BitcoinAddressStats {
   const funded = num(stats.funded_txo_sum);
   const spent = num(stats.spent_txo_sum);
   const txCount = num(stats.tx_count);
+  const balanceSats = funded >= spent ? funded - spent : 0n;
+  const mempool = record?.mempool_stats && typeof record.mempool_stats === "object"
+    ? (record.mempool_stats as Record<string, unknown>)
+    : null;
+  let pendingSats: bigint | null = null;
+  let pendingTxCount: number | null = null;
+  if (mempool) {
+    try {
+      pendingSats = num(mempool.funded_txo_sum) - num(mempool.spent_txo_sum);
+      pendingTxCount = Number(num(mempool.tx_count));
+    } catch {
+      pendingSats = null;
+      pendingTxCount = null;
+    }
+  }
   return {
     fundedSats: funded,
     spentSats: spent,
-    balanceSats: funded >= spent ? funded - spent : 0n,
+    balanceSats,
     txCount: Number(txCount),
+    pendingSats,
+    pendingTxCount,
+    totalBalanceSats: pendingSats === null ? balanceSats : balanceSats + pendingSats,
   };
 }
 

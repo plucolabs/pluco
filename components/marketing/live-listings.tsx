@@ -3,15 +3,17 @@
 /** On-chain listing explorer with purchase and seller management controls. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { BrowserProvider, Contract, Interface } from "ethers";
+import { BrowserProvider, Contract, Interface, formatEther } from "ethers";
 import { Ban, ExternalLink, LayoutGrid, Loader2, Pencil, ScrollText, SearchX, ShoppingBag, Sparkles, Store, Tag, TriangleAlert } from "lucide-react";
 import { categoryIcon, EmptyState } from "@/components/ui/market-icons";
 import { ChainListing, readListings, shortAddress } from "@/lib/onchain";
 import { useWallet } from "@/components/account/wallet-provider";
+import { trackWalletActivity } from "@/lib/wallet/activity";
 import { loadChainConfig, BASE_MAINNET } from "@/lib/chain-config";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
 import { safeMetadataHref } from "@/lib/market/uri";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace } from "@/lib/tx-errors";
+import { ensureTokenApproval, estimateGasWei, readNftApproval, requireGasBalance, staticCallOrThrow } from "@/lib/market/trade-preflight";
 import {
   ERC20_ABI,
   decodeListingTuple,
@@ -28,6 +30,12 @@ const marketInterface = new Interface([
 ]);
 
 const filters = ["All", "Digital art", "Photography", "Music", "Generative"];
+const NFT_PREFLIGHT_ABI = [
+  "function ownerOf(uint256 tokenId) view returns (address)",
+  "function getApproved(uint256 tokenId) view returns (address)",
+  "function isApprovedForAll(address owner, address operator) view returns (bool)",
+  "function approve(address to, uint256 tokenId)",
+];
 
 export function LiveListings({ max = 24, filter = "All" }: { max?: number; filter?: string }) {
   const { account, provider, switchChain } = useWallet();
@@ -115,7 +123,7 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
       }
       if (method === "buy") {
         if (!config.registry) throw new Error("Registry configuration unavailable. Purchase aborted.");
-        const registry = new Contract(config.registry, ["function isActive(address collection) view returns (bool)"], wallet);
+        const registry = new Contract(config.registry, ["function isActive(address collection) view returns (bool)"], getBaseProvider());
         const active = await registry.isActive(row.collection);
         if (!active) throw new Error("Collection is delisted in the registry. Purchase aborted. V1 does not enforce this on-chain.");
       }
@@ -126,23 +134,38 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
           throw new Error("Insufficient balance for the listing price plus Base gas. Fund your wallet first — nothing was sent.");
         }
       }
+      if (method === "buy") {
+        // Seller ownership + marketplace NFT approval preflight before
+        // any ERC-20 allowance is requested from the buyer.
+        const nftRead = new Contract(row.collection, NFT_PREFLIGHT_ABI, getBaseProvider());
+        const currentOwner = String(await nftRead.ownerOf(BigInt(row.tokenId)));
+        if (currentOwner.toLowerCase() !== fresh.seller.toLowerCase()) {
+          throw new Error("The seller no longer owns this token, so this listing cannot settle. Purchase aborted — nothing was sent.");
+        }
+        const marketplaceApproved = await readNftApproval({
+          nft: nftRead as never, tokenId: BigInt(row.tokenId),
+          owner: fresh.seller, operator: row.marketplace,
+        });
+        if (!marketplaceApproved) {
+          throw new Error("The seller has not approved the marketplace to transfer this token, so a purchase would revert onchain. Purchase aborted — nothing was sent and no token approval was requested.");
+        }
+      }
       if (method === "buy" && !isEthPayment(row.paymentToken)) {
         const token = new Contract(row.paymentToken, [...ERC20_ABI], signer);
-        const [tokenBalance, allowance] = await Promise.all([
-          token.balanceOf(account).then((v: bigint) => BigInt(v)),
-          token.allowance(account, row.marketplace).then((v: bigint) => BigInt(v)),
-        ]);
-        if (tokenBalance < BigInt(row.priceAmount)) {
-          throw new Error("Insufficient " + formatPaymentAmount(tokenBalance, row.paymentToken) + " balance for this listing. Nothing was sent.");
-        }
-        if (allowance < BigInt(row.priceAmount)) {
-          setNotice("Approving exactly " + formatPaymentAmount(BigInt(row.priceAmount), row.paymentToken) + " for the marketplace; that approval persists until spent or revoked.");
-          await token.approve.staticCall(row.marketplace, BigInt(row.priceAmount));
-          await assertNow();
-          const approval = await token.approve(row.marketplace, BigInt(row.priceAmount));
-          sentHash = approval.hash; setTransactionHash(approval.hash);
-          const approvalReceipt = await waitForReceipt(approval, "Token approval");
-          if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("Token approval did not confirm.");
+        const approval = await ensureTokenApproval({
+          token: token as never,
+          account,
+          spender: row.marketplace,
+          amount: BigInt(row.priceAmount),
+          amountText: formatPaymentAmount(BigInt(row.priceAmount), row.paymentToken),
+          formatAmount: (value) => formatPaymentAmount(value, row.paymentToken),
+          purpose: "purchase",
+          assertNow,
+          waitReceipt: (tx, label) => waitForReceipt(tx as never, label),
+          onNotice: setNotice,
+          onSubmitted: (hash) => { sentHash = hash; setTransactionHash(hash); trackWalletActivity(account, "approval", "Approve payment token on Base", hash); },
+        });
+        if (approval.approvedNow) {
           const after = decodeListingTuple(await marketRead.listings(row.listingId));
           if (!after || !after.active || after.price !== BigInt(row.priceAmount)) {
             throw new Error("The listing changed after approval. The token approval remains until spent or revoked — purchase aborted.");
@@ -153,11 +176,23 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
       const data = iface.encodeFunctionData(method, args as never[]);
       const value = method === "buy" && isEthPayment(row.paymentToken) ? "0x" + BigInt(row.priceAmount).toString(16) : "0x0";
       const tx = { from: account, to: row.marketplace, data, value };
-      await provider.request({ method: "eth_call", params: [tx, "latest"] });
+      const label = method === "buy" ? "Purchase" : method === "cancel" ? "Listing cancellation" : "Price update";
+      await staticCallOrThrow(label, () =>
+        getBaseProvider().call({ from: account, to: row.marketplace, data, value: BigInt(value) }));
+      const [balanceWei, gasWei] = await Promise.all([
+        getBaseProvider().getBalance(account),
+        estimateGasWei(() => signer.estimateGas(tx), () => getBaseProvider().getFeeData()),
+      ]);
+      const valueWei = method === "buy" && isEthPayment(row.paymentToken) ? BigInt(row.priceAmount) : 0n;
+      if (balanceWei < valueWei) {
+        throw new Error("Insufficient balance for the listing price plus Base gas. Fund your wallet first — nothing was sent.");
+      }
+      requireGasBalance(balanceWei - valueWei, gasWei, (wei) => formatEther(wei), label.toLowerCase());
       await assertNow(); // chain + account immediately before signing
       const sent = await signer.sendTransaction(tx);
       sentHash = sent.hash;
       setTransactionHash(sent.hash);
+      trackWalletActivity(account, method === "buy" ? "buy" : "market", (method === "buy" ? "Buy item" : "Marketplace action") + " on Base", sent.hash);
       setNotice("Transaction submitted.");
       const receipt = await waitForReceipt(sent);
       if (!receipt || receipt.status !== 1) throw new Error("Marketplace transaction was not confirmed successfully.");

@@ -19,7 +19,9 @@
 
 import { BITCOIN_CHAIN_ID, BITCOIN_EXPLORER } from "../chains.ts";
 
-export type WalletActivityKind = "send" | "swap" | "bitcoin-send" | "approval" | "approval-revoke" | "nft-send";
+export type WalletActivityKind =
+  | "send" | "swap" | "bitcoin-send" | "approval" | "approval-revoke" | "nft-send"
+  | "mint" | "launch" | "list" | "buy" | "offer" | "claim" | "market";
 export type WalletActivityStatus = "pending" | "confirmed" | "failed" | "unknown";
 
 export type WalletActivity = {
@@ -48,7 +50,10 @@ function storageKey(account: string): string | null {
   return /^0x[a-f0-9]{40}$/.test(normalized) ? KEY_PREFIX + normalized : null;
 }
 
-const KINDS = new Set(["send", "swap", "bitcoin-send", "approval", "approval-revoke", "nft-send"]);
+const KINDS = new Set([
+  "send", "swap", "bitcoin-send", "approval", "approval-revoke", "nft-send",
+  "mint", "launch", "list", "buy", "offer", "claim", "market",
+]);
 const STATUSES = new Set(["pending", "confirmed", "failed", "unknown"]);
 
 export function parseWalletActivity(json: unknown): WalletActivity[] {
@@ -140,6 +145,42 @@ export function updateWalletActivity(
       : row,
   );
   return saveWalletActivity(account, rows);
+}
+
+/**
+ * One-line recording for every submission flow (mint, launch, list,
+ * buy, offer, claim, market actions…): pending at submission, settled
+ * later by the flow itself or by pending reconciliation. Never throws
+ * into the flow — recording must not break a submitted transaction.
+ */
+export function trackWalletActivity(
+  account: string | null | undefined,
+  kind: WalletActivityKind,
+  label: string,
+  txHash: string,
+  chainId = 8453,
+): void {
+  if (!account || !txHash) return;
+  try {
+    recordWalletActivity(account, { kind, label, chainId, txHash });
+  } catch {
+    // Local record only; a storage failure never blocks the flow.
+  }
+}
+
+/** Rows reconciliation should poll: pending or outcome-unknown. */
+export function reconcilableActivity(rows: WalletActivity[]): WalletActivity[] {
+  return rows.filter((row) => row.status === "pending" || row.status === "unknown");
+}
+
+/** Receipt status -> activity status; null receipt = still pending. */
+export function activityStatusFromReceipt(
+  receipt: { status: number | null } | null,
+): WalletActivityStatus | null {
+  if (!receipt) return null;
+  if (receipt.status === 1) return "confirmed";
+  if (receipt.status === 0) return "failed";
+  return null;
 }
 
 /** Cross-chain swaps still awaiting LI.FI settlement. */
@@ -279,6 +320,20 @@ export async function fetchBitcoinHistory(address: string, cap = 25): Promise<Bi
   );
   if (!response.ok) throw new Error("Bitcoin history service responded " + response.status + ".");
   return parseBitcoinHistory(await response.json(), address, cap);
+}
+
+/** One mempool.space tx-status read for pending BTC reconciliation. */
+export async function fetchBitcoinTxConfirmed(txid: string): Promise<boolean | null> {
+  if (!/^[0-9a-fA-F]{64}$/.test(txid)) return null;
+  const response = await fetch(BITCOIN_EXPLORER + "/api/tx/" + txid.toLowerCase() + "/status", {
+    headers: { accept: "application/json" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (response.status === 404) return null; // not seen (yet) — unknown, not failed
+  if (!response.ok) throw new Error("Bitcoin tx status responded " + response.status + ".");
+  const json = (await response.json()) as { confirmed?: unknown };
+  return json.confirmed === true ? true : json.confirmed === false ? false : null;
 }
 
 export { BITCOIN_CHAIN_ID };

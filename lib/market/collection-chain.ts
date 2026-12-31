@@ -14,6 +14,7 @@ import { loadChainConfig } from "@/lib/chain-config";
 import { fetchMetadataJson, parseTokenMetadata, type TokenMetadata } from "./uri";
 import { withRarity } from "./rarity";
 import type { MarketItem, Offer } from "./types";
+import { classifyProbeFailure, scanStatus, type ScanStatus } from "./probe-core";
 import {
   UNIFIED_MARKETPLACE_ABI,
   decodeOfferTuple,
@@ -55,6 +56,14 @@ export type OwnersResult = {
   owners: number | null;
   scanned: number;
   partial: boolean;
+  /**
+   * Typed scan outcome: "rpc-error" (nothing could be read — unknown,
+   * not zero holders), "unknown-supply" (minted supply itself unknown),
+   * "empty" (supply is genuinely zero), "partial", or "complete".
+   */
+  status: ScanStatus | "unknown-supply";
+  /** ownerOf reads that RPC-failed (reverted/burned tokens excluded). */
+  rpcFailures: number;
 };
 
 /**
@@ -63,24 +72,34 @@ export type OwnersResult = {
  * tokens are skipped; a scan where nothing resolves reports null, not zero.
  */
 export async function readCollectionOwners(address: string, minted: number | null): Promise<OwnersResult> {
-  if (minted === null || minted <= 0) return { owners: null, scanned: 0, partial: false };
+  if (minted === null) return { owners: null, scanned: 0, partial: true, status: "unknown-supply", rpcFailures: 0 };
+  if (minted <= 0) return { owners: null, scanned: 0, partial: false, status: "empty", rpcFailures: 0 };
   const bounded = Math.min(minted, OWNER_SCAN_CAP);
   const token = new Contract(address, TOKEN_ABI, getProvider());
+  let rpcFailures = 0;
   const holders = await mapConcurrent(
     Array.from({ length: bounded }, (_, index) => index + 1),
     async (tokenId) => {
       try {
         return String(await token.ownerOf(tokenId)).toLowerCase();
-      } catch {
+      } catch (cause) {
+        // A revert means that token is absent/burned; an RPC failure
+        // means its holder is unknown. Only the latter is counted here.
+        if (classifyProbeFailure(cause) === "rpc-error") rpcFailures += 1;
         return null;
       }
     }
   );
   const resolved = holders.filter((holder): holder is string => Boolean(holder));
+  const status = scanStatus({
+    attempted: bounded, resolved: resolved.length, rpcFailures, capped: minted > OWNER_SCAN_CAP,
+  });
   return {
     owners: resolved.length ? new Set(resolved).size : null,
     scanned: resolved.length,
-    partial: minted > OWNER_SCAN_CAP || resolved.length < bounded,
+    partial: status === "partial" || status === "rpc-error",
+    status,
+    rpcFailures,
   };
 }
 
@@ -111,6 +130,9 @@ export type CollectionItemsResult = {
   /** True when supply exceeds the scan cap or some tokens were unreadable. */
   partial: boolean;
   enumerated: boolean;
+  /** Typed scan outcome; "rpc-error" = nothing read, unknown — not empty. */
+  status: ScanStatus | "unknown-supply";
+  rpcFailures: number;
 };
 
 /**
@@ -126,18 +148,23 @@ export async function readCollectionItems(
   listed: MarketItem[]
 ): Promise<CollectionItemsResult> {
   const listedByToken = new Map(listed.map((item) => [item.tokenId, item]));
-  if (minted === null || minted <= 0) {
-    return { items: listed, partial: minted === null, enumerated: false };
+  if (minted === null) {
+    return { items: listed, partial: true, enumerated: false, status: "unknown-supply", rpcFailures: 0 };
+  }
+  if (minted <= 0) {
+    return { items: listed, partial: false, enumerated: false, status: "empty", rpcFailures: 0 };
   }
   const bounded = Math.min(minted, ITEM_SCAN_CAP);
   const key = address.toLowerCase();
   const token = new Contract(address, TOKEN_ABI, getProvider());
+  let rpcFailures = 0;
   const uriRows = await mapConcurrent(
     Array.from({ length: bounded }, (_, index) => index + 1),
     async (tokenId): Promise<{ tokenId: number; uri: string | null }> => {
       try {
         return { tokenId, uri: String(await token.tokenURI(tokenId)) || null };
-      } catch {
+      } catch (cause) {
+        if (classifyProbeFailure(cause) === "rpc-error") rpcFailures += 1;
         return { tokenId, uri: null };
       }
     }
@@ -182,26 +209,49 @@ export async function readCollectionItems(
   for (const item of listed) {
     if (item.tokenId > bounded) found.push(item);
   }
+  const status = scanStatus({
+    attempted: bounded,
+    resolved: uriRows.filter((row) => row.uri !== null).length,
+    rpcFailures,
+    capped: minted > ITEM_SCAN_CAP,
+  });
   return {
     items: withRarity(found),
-    partial: minted > ITEM_SCAN_CAP || found.length < bounded,
+    partial: status === "partial" || status === "rpc-error",
     enumerated: true,
+    status,
+    rpcFailures,
   };
 }
 
+export type CollectionOffersResult = {
+  /**
+   * "disabled" = gated off in config (offers null, never an empty book);
+   * "rpc-error" = every token read failed (unknown, not empty);
+   * "partial" = some tokens unreadable, offers shown are a lower bound.
+   */
+  status: "disabled" | "complete" | "partial" | "rpc-error" | "empty";
+  offers: Offer[] | null;
+  failures: number;
+  scanned: number;
+  error: string | null;
+};
+
 /**
- * Active, unexpired onchain offers across the given tokens, best first.
- * Returns null when the offer book is not enabled for this deployment, so
- * the UI can say so instead of showing an empty book.
+ * Active, unexpired onchain offers across the given tokens, best first,
+ * with a typed outcome distinguishing gated-off, genuinely empty,
+ * partial, and RPC-failed (unknown) offer books.
  */
-export async function readCollectionOffers(
+export async function readCollectionOffersTyped(
   address: string,
   collectionName: string,
   tokenIds: number[]
-): Promise<Offer[] | null> {
+): Promise<CollectionOffersResult> {
   const config = await loadChainConfig();
   // Effective gate: flag on AND a unified marketplace configured.
-  if (config.marketplaceOffersEnabled !== true || !config.unifiedMarketplace) return null;
+  if (config.marketplaceOffersEnabled !== true || !config.unifiedMarketplace) {
+    return { status: "disabled", offers: null, failures: 0, scanned: 0, error: null };
+  }
   const market = new Contract(config.unifiedMarketplace, [...OFFER_ABI], getProvider());
   const now = Math.floor(Date.now() / 1000);
   let failures = 0;
@@ -241,11 +291,45 @@ export async function readCollectionOffers(
       return [];
     }
   });
-  if (scanned.length && failures === scanned.length) {
-    throw new Error("Onchain offers could not be read from Base; the offer book is unknown, not empty.");
-  }
-  return perToken
+  const offers = perToken
     .flat()
     .map(({ active: _active, ...offer }) => ({ ...offer, source: "chain" as const }))
     .sort((a, b) => (b.priceEth ?? -1) - (a.priceEth ?? -1));
+  if (scanned.length && failures === scanned.length) {
+    return {
+      status: "rpc-error",
+      offers: null,
+      failures,
+      scanned: scanned.length,
+      error: "Onchain offers could not be read from Base; the offer book is unknown, not empty.",
+    };
+  }
+  if (!scanned.length) {
+    return { status: "empty", offers: [], failures: 0, scanned: 0, error: null };
+  }
+  return {
+    status: failures ? "partial" : "complete",
+    offers,
+    failures,
+    scanned: scanned.length,
+    error: failures
+      ? "Offers for " + failures + " of " + scanned.length + " items could not be read from Base, so this offer book is partial — the best offer may be missing."
+      : null,
+  };
+}
+
+/**
+ * Back-compatible wrapper: null when gated off, throws when the whole
+ * book is RPC-unknown, otherwise the offers (possibly partial — callers
+ * that label completeness should use readCollectionOffersTyped).
+ */
+export async function readCollectionOffers(
+  address: string,
+  collectionName: string,
+  tokenIds: number[]
+): Promise<Offer[] | null> {
+  const result = await readCollectionOffersTyped(address, collectionName, tokenIds);
+  if (result.status === "disabled") return null;
+  if (result.status === "rpc-error") throw new Error(result.error ?? "Onchain offers could not be read from Base.");
+  return result.offers ?? [];
 }

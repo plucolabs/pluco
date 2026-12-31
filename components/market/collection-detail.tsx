@@ -66,7 +66,7 @@ import { metadataMutabilityWarning, safeMetadataHref } from "@/lib/market/uri";
 import { GatewayImg } from "@/components/ui/gateway-img";
 import {
   readCollectionItems,
-  readCollectionOffers,
+  readCollectionOffersTyped,
   readCollectionOwners,
   type CollectionItemsResult,
   type OwnersResult,
@@ -234,7 +234,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
         if (live) setOwners(result);
       })
       .catch(() => {
-        if (live) setOwners({ owners: null, scanned: 0, partial: true });
+        if (live) setOwners({ owners: null, scanned: 0, partial: true, status: "rpc-error", rpcFailures: 0 });
       });
     return () => {
       live = false;
@@ -252,7 +252,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
         if (live) setItemsResult(result);
       })
       .catch(() => {
-        if (live) setItemsResult({ items: listedItems, partial: true, enumerated: false });
+        if (live) setItemsResult({ items: listedItems, partial: true, enumerated: false, status: "rpc-error", rpcFailures: 0 });
       });
     return () => {
       live = false;
@@ -286,9 +286,14 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   useEffect(() => {
     if (!data || !itemsResult) return;
     let live = true;
-    readCollectionOffers(data.address, name, tokenIdsKey ? tokenIdsKey.split(",").map(Number) : [])
+    readCollectionOffersTyped(data.address, name, tokenIdsKey ? tokenIdsKey.split(",").map(Number) : [])
       .then((result) => {
-        if (live) { setChainOffers(result); setOffersError(""); }
+        if (!live) return;
+        // Disabled stays null (gated, not empty); rpc-error keeps the
+        // error banner with no claimed book; partial shows its offers
+        // labelled partial instead of silently dropping unread items.
+        setChainOffers(result.offers);
+        setOffersError(result.error ?? "");
       })
       .catch((cause: unknown) => {
         if (live) { setChainOffers([]); setOffersError(cause instanceof Error ? cause.message : "Onchain offers could not be read."); }
@@ -463,6 +468,12 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
       </div>
 
       <div className="wrap">
+        {data.probeError ? (
+          <p role="alert" className="mt-4 flex items-start gap-2 border border-line bg-surface px-4 py-3 text-[12.5px] leading-6 text-gold">
+            <TriangleAlert size={14} aria-hidden="true" className="mt-1 shrink-0" />
+            <span>{data.probeError}</span>
+          </p>
+        ) : null}
         {/* Avatar overlapping the banner, OpenSea-style */}
         <div className="-mt-12 flex flex-wrap items-end justify-between gap-4 sm:-mt-16">
           <div className="relative z-10 size-24 shrink-0 overflow-hidden rounded-2xl border-4 border-ink bg-surface shadow-lg sm:size-32">
@@ -902,7 +913,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                 <span>The offer book could not be read, so whether offers exist is unknown — this is not an empty offer book. Use Retry above.</span>
               </p>
             ) : offers.length ? (
-              <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
+              <div tabIndex={0} role="region" aria-label={"Offers for " + name} className="overflow-x-auto rounded-2xl border border-line bg-surface">
                 <table className="w-full min-w-[640px] border-collapse text-left">
                   <thead>
                     <tr className="border-b border-line text-[11px] text-faint">

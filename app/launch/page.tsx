@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ExternalLink, Loader2, Pause, Play, Plus, RefreshCw, Rocket, TriangleAlert } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
 import { useWallet } from "@/components/account/wallet-provider";
+import { trackWalletActivity } from "@/lib/wallet/activity";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isAddress, loadChainConfig, networkFor, parseEth, short } from "@/lib/chain-config";
 import { collectionPageUrl } from "@/lib/artwork";
@@ -345,10 +346,12 @@ export default function LaunchPage() {
     if (!provider || !account) throw new Error("Connect a wallet first.");
     await provider.request({ method: "eth_call", params: [{ from: account, ...tx }, "latest"] });
     await assertChainAndAccount();
-    return String(await provider.request({
+    const hash = String(await provider.request({
       method: "eth_sendTransaction",
       params: [{ from: account, ...tx }],
     }));
+    trackWalletActivity(account, "launch", "Collection launch transaction on Base", hash);
+    return hash;
   }
 
   async function waitFor(addressHash: string) {
@@ -898,6 +901,9 @@ export default function LaunchPage() {
               <label className="block">
                 <span className="text-xs text-body">Name</span>
                 <input
+                  id="launch-name"
+                  aria-invalid={/name and a symbol/i.test(status) || undefined}
+                  aria-describedby={/name and a symbol/i.test(status) ? "launch-status" : undefined}
                   value={name}
                   placeholder="e.g. My Originals"
                   maxLength={100}
@@ -908,6 +914,9 @@ export default function LaunchPage() {
               <label className="block">
                 <span className="text-xs text-body">Symbol</span>
                 <input
+                  id="launch-symbol"
+                  aria-invalid={/name and a symbol/i.test(status) || undefined}
+                  aria-describedby={/name and a symbol/i.test(status) ? "launch-status" : undefined}
                   value={symbol}
                   placeholder="e.g. ORIG"
                   maxLength={12}
@@ -937,6 +946,9 @@ export default function LaunchPage() {
               <label className="block">
                 <span className="text-xs text-body">Supply <span className="text-faint">(1–200)</span></span>
                 <input
+                  id="launch-supply"
+                  aria-invalid={/^Supply must/i.test(status) || undefined}
+                  aria-describedby={/^Supply must/i.test(status) ? "launch-status" : undefined}
                   value={supply}
                   onChange={(e) => setSupply(e.target.value)}
                   inputMode="numeric"
@@ -946,6 +958,9 @@ export default function LaunchPage() {
               <label className="block">
                 <span className="text-xs text-body">Price (ETH)</span>
                 <input
+                  id="launch-price"
+                  aria-invalid={/valid ETH price|mint price is exactly/i.test(status) || undefined}
+                  aria-describedby={/valid ETH price|mint price is exactly/i.test(status) ? "launch-status" : undefined}
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
                   inputMode="decimal"
@@ -955,6 +970,9 @@ export default function LaunchPage() {
               <label className="block">
                 <span className="text-xs text-body">Max per wallet <span className="text-faint">(0 = no per-wallet limit)</span></span>
                 <input
+                  id="launch-per-wallet"
+                  aria-invalid={/^Per-wallet limit/i.test(status) || undefined}
+                  aria-describedby={/^Per-wallet limit/i.test(status) ? "launch-status" : undefined}
                   value={perWallet}
                   onChange={(e) => setPerWallet(e.target.value)}
                   inputMode="numeric"
@@ -974,6 +992,9 @@ export default function LaunchPage() {
               <label className="block sm:col-span-2">
                 <span className="text-xs text-body">Royalty receiver <span className="text-faint">(initial royalty 7.5%; empty = your wallet)</span></span>
                 <input
+                  id="launch-royalty"
+                  aria-invalid={/^Royalty receiver/i.test(status) || undefined}
+                  aria-describedby={/^Royalty receiver/i.test(status) ? "launch-status" : undefined}
                   value={royalty}
                   onChange={(e) => setRoyalty(e.target.value)}
                   placeholder={account ? "Leave empty to use your wallet (" + short(account) + ")" : "Leave empty to use your connected wallet"}
@@ -1078,7 +1099,7 @@ export default function LaunchPage() {
             )}
 
             </fieldset>
-            {status ? <p role="status" className="mt-4 text-sm leading-6 text-paper">{status}</p> : null}
+            {status ? <p id="launch-status" role={/must|give the|add the|valid|fixed at|already|duplicate|failed|rejected|reverted|did not|could not|connect|tick|acknowledgement|no contract address|delisted|still pending/i.test(status) ? "alert" : "status"} className="mt-4 text-sm leading-6 text-paper">{status}</p> : null}
             {account && walletError ? <p role="alert" className="mt-4 text-sm leading-6 text-gold">{walletError}</p> : null}
             {txHash ? (
               <a

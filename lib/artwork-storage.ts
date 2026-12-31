@@ -4,10 +4,44 @@ import {
   ARTWORK_BUCKET,
   buildArtworkMetadata,
   buildCollectionProfile,
+  evaluateUploadQuota,
   validateArtworkFileContents,
+  type ExistingUpload,
   type CollectionProfileInput,
 } from "./artwork";
 import { verifyPublicTokenMetadata } from "./metadata-validation";
+
+/**
+ * Read the account folder and enforce the per-account upload quota
+ * before anything is written. Fails closed: if existing usage cannot
+ * be read, the upload does not proceed (server-side enforcement is in
+ * supabase/migrations/20261231000100_upload_quota_moderation.sql).
+ */
+async function assertUploadQuota(
+  supabase: SupabaseClient,
+  userId: string,
+  incoming: { count: number; bytes: number },
+): Promise<void> {
+  const storage = supabase.storage.from(ARTWORK_BUCKET);
+  const existing: ExistingUpload[] = [];
+  const pageSize = 1000;
+  for (let offset = 0; offset < 10000; offset += pageSize) {
+    const { data, error } = await storage.list(userId, { limit: pageSize, offset });
+    if (error) {
+      throw new Error("Could not verify your upload quota, so nothing was uploaded: " + error.message);
+    }
+    for (const row of data ?? []) {
+      if (!row || row.id === null) continue; // folder placeholder rows
+      const meta = (row as { metadata?: { size?: unknown } | null }).metadata;
+      const size = typeof meta?.size === "number" && Number.isFinite(meta.size) ? meta.size : 0;
+      const created = row.created_at ? Date.parse(row.created_at) : NaN;
+      existing.push({ size, createdAt: Number.isFinite(created) ? created : null });
+    }
+    if (!data || data.length < pageSize) break;
+  }
+  const problem = evaluateUploadQuota(existing, incoming);
+  if (problem) throw new Error(problem);
+}
 
 export async function uploadArtworkAndMetadata(
   supabase: SupabaseClient,
@@ -24,6 +58,7 @@ export async function uploadArtworkAndMetadata(
 
   const extension = artworkExtension(file.type);
   if (!extension) throw new Error("Unsupported artwork format.");
+  await assertUploadQuota(supabase, userId, { count: 2, bytes: file.size + 16 * 1024 });
   const id = crypto.randomUUID();
   const imagePath = userId + "/" + id + "." + extension;
   const metadataPath = userId + "/" + id + ".json";
@@ -144,6 +179,11 @@ export async function uploadCollectionProfile(
   buildCollectionProfile({ ...input, coverImage: input.coverImage ?? null, bannerImage: input.bannerImage ?? null });
   if (input.logoFile) { const problem = await validateArtworkFileContents(input.logoFile); if (problem) throw new Error(problem); }
   if (input.bannerFile) { const problem = await validateArtworkFileContents(input.bannerFile); if (problem) throw new Error(problem); }
+  const incomingFiles = [input.logoFile, input.bannerFile].filter(Boolean) as File[];
+  await assertUploadQuota(supabase, userId, {
+    count: incomingFiles.length + 1,
+    bytes: incomingFiles.reduce((sum, f) => sum + f.size, 0) + 16 * 1024,
+  });
   const uploaded: string[] = [];
   try {
     const logo = input.logoFile ? await uploadProfileImage(supabase, userId, input.logoFile, "logo") : null;

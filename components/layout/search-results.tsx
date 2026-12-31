@@ -43,7 +43,7 @@ export function SearchResults({
   const catalogFailed = Boolean(error) && !catalog;
   if (!tokens.length && !collections.length && !patternRoutes.length && !loading) {
     return (
-      <div id={id} role="listbox" aria-label="Search results" className={variant === "dropdown" ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)]" : "mb-3 border border-line bg-surface p-4"}>
+      <div id={id} role="listbox" aria-label="Search results" aria-busy={loading || undefined} className={variant === "dropdown" ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)]" : "mb-3 border border-line bg-surface p-4"}>
         {catalogFailed ? (
           <p role="alert" className="flex flex-wrap items-center gap-3 text-[12.5px] leading-6 text-mute">
             <span className="flex min-w-0 flex-1 items-start gap-2"><TriangleAlert size={14} aria-hidden="true" className="mt-1 shrink-0" />Collections could not be read right now, so collection search is unavailable — this is not an empty result. {error}</span>
@@ -63,6 +63,7 @@ export function SearchResults({
       id={id}
       role="listbox"
       aria-label="Search results"
+      aria-busy={loading || undefined}
       className={
         variant === "dropdown"
           ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] min-w-0 w-full max-w-[calc(100vw-24px)] max-h-[70dvh] overflow-y-auto border border-line bg-ink p-2 shadow-[0_24px_60px_rgba(0,0,0,.5)]"
@@ -71,15 +72,16 @@ export function SearchResults({
     >
       {patternRoutes.length ? (
         <ul role="group" aria-label="Direct link">
-          {patternRoutes.map((route) => (
+          {patternRoutes.map((route, index) => (
             <li key={route.kind + route.href} role="none">
               <Link
+                id={id + "-option-" + index}
                 role="option"
-                aria-selected={false}
+                aria-selected={activeIndex === index}
                 tabIndex={-1}
                 href={route.href}
                 onClick={onNavigate}
-                className="focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05]"
+                className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === patternRoutes.length + index ? "bg-paper/[.08]" : "")}
               >
                 {route.kind === "profile" ? <CircleUser size={16} aria-hidden="true" className="shrink-0 text-mute" /> : route.kind === "item" ? <Hash size={16} aria-hidden="true" className="shrink-0 text-mute" /> : <LayoutGrid size={16} aria-hidden="true" className="shrink-0 text-mute" />}
                 <span className="min-w-0 break-all text-[12.5px] font-medium text-paper">{route.label}</span>
@@ -103,9 +105,9 @@ export function SearchResults({
             {tokens.map((token, index) => (
               <li key={token.address} role="none">
                 <Link
-                  id={id + "-option-" + index}
+                  id={id + "-option-" + (patternRoutes.length + index)}
                   role="option"
-                  aria-selected={activeIndex === index}
+                  aria-selected={activeIndex === patternRoutes.length + index}
                   tabIndex={-1}
                   href={tokenPagePath(token)}
                   onClick={onNavigate}
@@ -134,13 +136,13 @@ export function SearchResults({
               {collections.map((collection, index) => (
                 <li key={collection.key} role="none">
                   <Link
-                    id={id + "-option-" + (tokens.length + index)}
+                    id={id + "-option-" + (patternRoutes.length + tokens.length + index)}
                     role="option"
-                    aria-selected={activeIndex === tokens.length + index}
+                    aria-selected={activeIndex === patternRoutes.length + tokens.length + index}
                     tabIndex={-1}
                     href={"/collections/" + collection.address + "/"}
                     onClick={onNavigate}
-                    className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === tokens.length + index ? "bg-paper/[.08]" : "")}
+                    className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === patternRoutes.length + tokens.length + index ? "bg-paper/[.08]" : "")}
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block break-words text-[13.5px] font-medium text-paper">

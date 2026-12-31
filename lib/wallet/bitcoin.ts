@@ -1291,6 +1291,8 @@ export function planBitcoinSend(input: {
   changeScript: Uint8Array;
   amountSats: bigint;
   feeRate: number;
+  /** "txid:vout" outpoints locked by a broadcast/unknown spend; never re-planned. */
+  lockedOutpoints?: ReadonlySet<string>;
 }): BitcoinSendPlan {
   const { utxos, recipientScript, changeScript, amountSats } = input;
   const feeRate = Math.round(input.feeRate);
@@ -1307,6 +1309,7 @@ export function planBitcoinSend(input: {
   const seen = new Set<string>();
   const spendable = utxos
     .filter((utxo) => utxo.confirmed && utxo.value > 0n)
+    .filter((utxo) => !input.lockedOutpoints?.has(utxo.txid.toLowerCase() + ":" + utxo.vout))
     .filter((utxo) => {
       const key = utxo.txid.toLowerCase() + ":" + utxo.vout;
       if (seen.has(key)) return false;
@@ -1317,7 +1320,9 @@ export function planBitcoinSend(input: {
     .sort((a, b) => (a.value === b.value ? 0 : a.value > b.value ? -1 : 1));
 
   if (!spendable.length) {
-    throw new Error("No confirmed Bitcoin balance is available to send. Wait for a confirmation or receive BTC first.");
+    throw new Error(input.lockedOutpoints?.size
+      ? "No unlocked confirmed Bitcoin balance is available to send — coins from a pending broadcast are locked until it confirms. Wait for a confirmation or receive BTC first."
+      : "No confirmed Bitcoin balance is available to send. Wait for a confirmation or receive BTC first.");
   }
   const totalAvailable = spendable.reduce((sum, utxo) => sum + utxo.value, 0n);
   const selected: BitcoinUtxo[] = [];

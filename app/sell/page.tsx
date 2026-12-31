@@ -7,6 +7,7 @@ import { ExternalLink, Loader2, Store, Tag, TriangleAlert } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
 import { Button } from "@/components/ui/button";
 import { useWallet } from "@/components/account/wallet-provider";
+import { trackWalletActivity } from "@/lib/wallet/activity";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isTokenId, loadChainConfig, short } from "@/lib/chain-config";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
@@ -14,6 +15,7 @@ import { marketplaceVersionFor, saleBreakdown, type MarketplaceVersion } from "@
 import { GatewayImg } from "@/components/ui/gateway-img";
 import { invalidateCatalog } from "@/lib/market/use-catalog";
 import { assertBaseAndAccount, classifyTxError } from "@/lib/tx-errors";
+import { ensureNftApproval, estimateGasWei, requireGasBalance, staticCallOrThrow } from "@/lib/market/trade-preflight";
 import { priceOutlier, loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE } from "@/components/creator/batch-c-core";
 import { useEthUsd, formatUsd } from "@/lib/eth-price";
 import { useCatalog } from "@/lib/market/use-catalog";
@@ -353,6 +355,11 @@ export default function SellPage() {
     try {
       const config = await loadChainConfig();
       if (!config.marketplace || config.chainId !== BASE_MAINNET) throw new Error("Marketplace is not correctly configured for Base.");
+      // Gated config first: a USDC listing without the unified
+      // marketplace must fail before any NFT approval is requested.
+      if (currency === "USDC" && !config.usdcEnabled) {
+        throw new Error("USDC listings need the unified marketplace, which is not configured for this deployment. Nothing was sent and no approval was requested.");
+      }
       await switchChain(BASE_MAINNET);
       const browser = new BrowserProvider(provider as never);
       const signer = await browser.getSigner();
@@ -413,39 +420,49 @@ export default function SellPage() {
           }
         }
       }
-      const [approvedToNow, approvedAllNow] = await Promise.all([
-        nft.getApproved(id).then(String).catch(() => null),
-        nft.isApprovedForAll(account, config.marketplace).then(Boolean).catch(() => null),
-      ]);
-      if (approvedToNow === null || approvedAllNow === null) {
-        throw new Error("The current marketplace approval could not be read from Base (unknown), so listing is blocked. Retry in a moment.");
-      }
-      alreadyApproved = approvedAllNow || approvedToNow.toLowerCase() === config.marketplace.toLowerCase();
-      approvalConfirmed = alreadyApproved;
-      if (!alreadyApproved) {
-        setStatus("Simulating approval…");
-        await nft.approve.staticCall(config.marketplace, id);
-        await assertNow();
-        setStatus("Approve the marketplace in your wallet. This approval is for this token only and stays in place until the token moves or you revoke it — including after a cancelled listing.");
-        const approval = await nft.approve(config.marketplace, id);
-        sentHash = approval.hash;
-        setTxHash(approval.hash);
-        setStatus("Approval submitted. Waiting for Base confirmation…");
-        const approvalReceipt = await waitForReceipt(approval, "Approval");
-        if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("Approval transaction was not confirmed successfully.");
-        approvalConfirmed = true;
-      } else {
+      // Gas balance preflight before requesting approval: listing needs
+      // ETH for the approval (when missing) plus the list transaction.
+      const ethBalance = await getBaseProvider().getBalance(account);
+      requireGasBalance(ethBalance, null, (wei) => formatEther(wei), "approve and list this token");
+      const approval = await ensureNftApproval({
+        nft: nft as never,
+        tokenId: id,
+        owner: account,
+        operator: config.marketplace,
+        purpose: "listing",
+        assertNow,
+        waitReceipt: (tx, label) => waitForReceipt(tx as never, label),
+        onNotice: (message) => setStatus(message + " Approve it in your wallet."),
+        onSubmitted: (hash) => {
+          sentHash = hash;
+          trackWalletActivity(account, "approval", "Approve marketplace to list on Base", hash);
+          setTxHash(hash);
+          setStatus("Approval submitted. Waiting for Base confirmation…");
+        },
+      });
+      alreadyApproved = !approval.approvedNow;
+      approvalConfirmed = true;
+      if (alreadyApproved) {
         setStatus("Marketplace already approved for this token; no new approval needed.");
-      }
-      if (currency === "USDC" && !config.usdcEnabled) {
-        throw new Error("USDC listings need the unified marketplace, which is not configured for this deployment. Nothing was sent.");
       }
       setStatus("Simulating listing…");
       const listFn = currency === "USDC"
         ? market.getFunction("list(address,uint256,uint256,address)")
         : market.getFunction("list(address,uint256,uint256)");
-      if (currency === "USDC") await listFn.staticCall(collection.trim(), id, priceWei, BASE_USDC_ADDRESS);
-      else await listFn.staticCall(collection.trim(), id, priceWei);
+      await staticCallOrThrow("Listing", () =>
+        currency === "USDC"
+          ? listFn.staticCall(collection.trim(), id, priceWei, BASE_USDC_ADDRESS)
+          : listFn.staticCall(collection.trim(), id, priceWei));
+      const [listBalance, listGasWei] = await Promise.all([
+        getBaseProvider().getBalance(account),
+        estimateGasWei(
+          () => currency === "USDC"
+            ? listFn.estimateGas(collection.trim(), id, priceWei, BASE_USDC_ADDRESS)
+            : listFn.estimateGas(collection.trim(), id, priceWei),
+          () => getBaseProvider().getFeeData()
+        ),
+      ]);
+      requireGasBalance(listBalance, listGasWei, (wei) => formatEther(wei), "list this token");
       await assertNow();
       setStatus("Confirm listing in your wallet for exactly " + formatPaymentAmount(priceWei, paymentToken) + "…");
       const tx = currency === "USDC"
@@ -453,6 +470,7 @@ export default function SellPage() {
         : await listFn(collection.trim(), id, priceWei);
       sentHash = tx.hash;
       setTxHash(tx.hash);
+      trackWalletActivity(account, "list", "List item for sale on Base", tx.hash);
       setStatus("Listing transaction submitted. Waiting for Base confirmation…");
       const listingReceipt = await waitForReceipt(tx, "Listing");
       if (!listingReceipt || listingReceipt.status !== 1) throw new Error("Listing transaction was not confirmed successfully.");
@@ -560,6 +578,8 @@ export default function SellPage() {
               <label htmlFor="sell-collection" className="block text-xs text-mute">Collection contract address</label>
               <input
                 id="sell-collection"
+                aria-invalid={/valid collection contract/i.test(status) || undefined}
+                aria-describedby={/valid collection contract/i.test(status) ? "sell-status" : undefined}
                 value={collection}
                 onChange={(e) => setCollection(e.target.value)}
                 placeholder="0x…"
@@ -570,6 +590,8 @@ export default function SellPage() {
               <label htmlFor="sell-token" className="mt-5 block text-xs text-mute">Token ID</label>
               <input
                 id="sell-token"
+                aria-invalid={/valid token id/i.test(status) || undefined}
+                aria-describedby={/valid token id/i.test(status) ? "sell-status" : undefined}
                 value={tokenId}
                 onChange={(e) => setTokenId(e.target.value)}
                 inputMode="numeric"
@@ -588,6 +610,8 @@ export default function SellPage() {
               ) : null}
               <input
                 id="sell-price"
+                aria-invalid={/valid .* price greater than zero/i.test(status) || undefined}
+                aria-describedby={/valid .* price greater than zero/i.test(status) ? "sell-status" : undefined}
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
                 inputMode="decimal"
@@ -684,7 +708,7 @@ export default function SellPage() {
             ) : null}
           </form>
           {status ? (
-            <p role="status" className="mt-4 break-all text-sm text-mute">
+            <p id="sell-status" role={/enter a valid|connect a wallet|wait for|unknown|failed|rejected|not |already|delisted|revert/i.test(status) ? "alert" : "status"} className="mt-4 break-all text-sm text-mute">
               {status}
               {txHash ? (
                 <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="link-underline ml-2 inline-flex items-center gap-1">

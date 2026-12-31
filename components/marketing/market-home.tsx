@@ -200,12 +200,12 @@ export function TrendingTable() {
       ) : (
         <div className="mt-6 grid gap-x-10 lg:grid-cols-2">
           {[rows.slice(0, 5), rows.slice(5, 10)].filter((half) => half.length > 0).map((half, halfIndex) => (
-            <div key={halfIndex} className="overflow-x-auto">
+            <div key={halfIndex} tabIndex={0} role="region" aria-label={"Trending collections, ranks " + (halfIndex * 5 + 1) + " to " + (halfIndex * 5 + half.length)} className="overflow-x-auto">
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b border-line text-[11px] text-faint">
-                    <th className="py-2.5 pr-2 font-medium">#</th>
-                    <th className="py-2.5 font-medium">Collection</th>
+                    <th scope="col" className="py-2.5 pr-2 font-medium"><span aria-hidden="true">#</span><span className="sr-only">Rank</span></th>
+                    <th scope="col" className="py-2.5 font-medium">Collection</th>
                     <th scope="col" className="py-2.5 text-right font-medium"><span className="inline-flex items-center gap-1"><STAT_ICONS.floor size={14} aria-hidden="true" />Floor</span></th>
                     <th scope="col" className="py-2.5 pl-3 text-right font-medium"><span className="inline-flex items-center gap-1"><STAT_ICONS.volume size={12} aria-hidden="true" />Volume</span></th>
                     <th scope="col" className="hidden py-2.5 pl-3 text-right font-medium sm:table-cell"><span className="inline-flex items-center gap-1"><STAT_ICONS.sales size={12} aria-hidden="true" />Sales</span></th>

@@ -4,9 +4,11 @@
  * Official chain mark (self-hosted SVG in public/chains, sourced from
  * the LI.FI chain list which republishes each chain's own brand mark).
  * Used wherever a chain is shown: portfolio, trading pair and badges.
+ * Decorative: the chain is always named in adjacent text (or the owning
+ * control's label), so the mark does not repeat it to assistive tech.
  */
 
-import { CHAIN_LOGOS, CHAIN_NAMES, type ChainKey } from "@/lib/chains";
+import { CHAIN_LOGOS, type ChainKey } from "@/lib/chains";
 
 export function ChainIcon({
   chain,
@@ -21,7 +23,8 @@ export function ChainIcon({
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src={CHAIN_LOGOS[chain]}
-      alt={CHAIN_NAMES[chain]}
+      alt=""
+      aria-hidden="true"
       width={size}
       height={size}
       className={"shrink-0 rounded-full object-cover " + className}

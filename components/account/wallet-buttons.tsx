@@ -45,7 +45,7 @@ export function WalletButtons({
         className={buttonClass}
       >
         <span className="grid w-5 shrink-0 place-items-center" aria-hidden="true">
-          {connecting && clicked === id ? <Loader2 size={15} className="animate-spin" /> : icon}
+          {connecting && clicked === id ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : icon}
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate">{label}</span>

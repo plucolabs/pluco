@@ -12,6 +12,7 @@ import { loadChainConfig } from "./chain-config";
 import { BASE_RPC_URL, getBaseProvider } from "./rpc";
 import { isTransientRpcError, mapBounded } from "./market/format";
 import { listingScanWindow } from "./market/listing-scan";
+import { classifyProbeFailure, collectionProbeVerdict, type ProbeResult } from "./market/probe-core";
 import {
   COLLECTION_ABI,
   REGISTRY_ABI,
@@ -43,21 +44,24 @@ export type MulticallRequest = { target: string; iface: Interface; fragment: str
 
 const MULTICALL_CHUNK = 100;
 
+export type MulticallOutcome = ProbeResult<unknown[]>;
+
 /**
- * Batch many view calls into Multicall3 eth_calls (chunked, bounded
- * concurrency). Returns decoded results in request order, null where a
- * call reverted. On a network/rate-limit failure there is NO fallback
- * burst of individual calls — results are null (unknown). Only a
+ * Typed multicall: each call resolves to ok / absent (the call reverted or
+ * returned undecodable data — the function/contract is not there) /
+ * rpc-error (the read never got an answer — unknown, never absent).
+ * A chunk-level RPC failure marks only that chunk rpc-error; there is no
+ * fallback burst of individual calls on transient failures. Only a
  * non-transient Multicall3 failure (e.g. aggregate3 unavailable) falls
- * back, and then with bounded concurrency.
+ * back, with bounded concurrency and the same typed outcomes.
  */
-export async function multicall(requests: MulticallRequest[]): Promise<(unknown[] | null)[]> {
+export async function multicallTyped(requests: MulticallRequest[]): Promise<MulticallOutcome[]> {
   if (!requests.length) return [];
   const provider = getProvider();
   const chunks: MulticallRequest[][] = [];
   for (let i = 0; i < requests.length; i += MULTICALL_CHUNK) chunks.push(requests.slice(i, i + MULTICALL_CHUNK));
-  try {
-    const perChunk = await mapBounded(chunks, 3, async (chunk) => {
+  const perChunk = await mapBounded(chunks, 3, async (chunk): Promise<MulticallOutcome[]> => {
+    try {
       const mc = new Contract(MULTICALL3, MULTICALL_ABI, provider);
       const calls = chunk.map((r) => ({
         target: r.target,
@@ -65,28 +69,41 @@ export async function multicall(requests: MulticallRequest[]): Promise<(unknown[
         callData: r.iface.encodeFunctionData(r.fragment, r.args),
       }));
       const rows = (await mc.aggregate3(calls)) as [boolean, string][];
-      return rows.map((row, i) => {
-        if (!row[0] || row[1] === "0x") return null;
+      return rows.map((row, i): MulticallOutcome => {
+        if (!row[0] || row[1] === "0x") {
+          return { status: "absent", error: "Call reverted or returned no data." };
+        }
         try {
-          return [...chunk[i].iface.decodeFunctionResult(chunk[i].fragment, row[1])] as unknown[];
-        } catch {
-          return null;
+          return { status: "ok", value: [...chunk[i].iface.decodeFunctionResult(chunk[i].fragment, row[1])] as unknown[] };
+        } catch (cause) {
+          return { status: "absent", error: cause instanceof Error ? cause.message : "Undecodable result data." };
         }
       });
-    });
-    return perChunk.flat();
-  } catch (error) {
-    if (isTransientRpcError(error)) return requests.map(() => null);
-    return mapBounded(requests, 4, async (r) => {
-      try {
-        const contract = new Contract(r.target, r.iface, provider);
-        const value = await contract.getFunction(r.fragment)(...r.args);
-        return Array.isArray(value) ? [...value] : [value];
-      } catch {
-        return null;
+    } catch (error) {
+      if (isTransientRpcError(error) || classifyProbeFailure(error) === "rpc-error") {
+        const message = error instanceof Error ? error.message : String(error);
+        return chunk.map((): MulticallOutcome => ({ status: "rpc-error", error: message }));
       }
-    });
-  }
+      return mapBounded(chunk, 4, async (r): Promise<MulticallOutcome> => {
+        try {
+          const contract = new Contract(r.target, r.iface, provider);
+          const value = await contract.getFunction(r.fragment)(...r.args);
+          return { status: "ok", value: Array.isArray(value) ? [...value] : [value] };
+        } catch (cause) {
+          const message = cause instanceof Error ? cause.message : String(cause);
+          return classifyProbeFailure(cause) === "absent"
+            ? { status: "absent", error: message }
+            : { status: "rpc-error", error: message };
+        }
+      });
+    }
+  });
+  return perChunk.flat();
+}
+
+export async function multicall(requests: MulticallRequest[]): Promise<(unknown[] | null)[]> {
+  const outcomes = await multicallTyped(requests);
+  return outcomes.map((outcome) => (outcome.status === "ok" ? outcome.value : null));
 }
 
 export type ChainCollection = {
@@ -136,9 +153,20 @@ export type ChainCollectionDetail = ChainCollection & {
   registered: boolean | null;
   /** Contract owner() when the contract exposes one; null otherwise. */
   contractOwner: string | null;
+  /**
+   * Set when the token probe RPC-failed: token fields above are unknown
+   * (null), not absent/zero. Null when the probe actually answered.
+   */
+  probeError: string | null;
 };
 
-export type ReadResult<T> = { data: T; error: string | null; configured: boolean };
+export type ReadResult<T> = {
+  data: T;
+  error: string | null;
+  configured: boolean;
+  /** Typed outcome: absent (answered: not there) vs rpc-error (unknown). */
+  status?: "ok" | "absent" | "rpc-error" | "unconfigured";
+};
 
 function toCollection(raw: {
   collection: string;
@@ -163,7 +191,7 @@ function toCollection(raw: {
 /** Read every registered collection in bounded pages for complete portfolio and gallery scans. */
 export async function readAllRegistry(pageSize = 48): Promise<ReadResult<ChainCollection[]>> {
   const config = await loadChainConfig();
-  if (!config.registry) return { data: [], error: null, configured: false };
+  if (!config.registry) return { data: [], error: null, configured: false, status: "unconfigured" };
   try {
     const registry = new Contract(config.registry, REGISTRY_ABI, getProvider());
     const totalRaw = BigInt(await registry.collectionCount());
@@ -183,17 +211,17 @@ export async function readAllRegistry(pageSize = 48): Promise<ReadResult<ChainCo
 /** One collection, straight from the registry. */
 export async function readCollection(address: string): Promise<ReadResult<ChainCollection | null>> {
   const config = await loadChainConfig();
-  if (!config.registry) return { data: null, error: null, configured: false };
+  if (!config.registry) return { data: null, error: null, configured: false, status: "unconfigured" };
 
   try {
     const registry = new Contract(config.registry, REGISTRY_ABI, getProvider());
     const raw = (await registry.get(address)) as Parameters<typeof toCollection>[0];
     if (raw.collection === ZERO_ADDRESS) {
-      return { data: null, error: null, configured: true };
+      return { data: null, error: null, configured: true, status: "absent" };
     }
-    return { data: toCollection(raw), error: null, configured: true };
+    return { data: toCollection(raw), error: null, configured: true, status: "ok" };
   } catch (err) {
-    return { data: null, error: explain(err), configured: true };
+    return { data: null, error: explain(err), configured: true, status: "rpc-error" };
   }
 }
 
@@ -216,21 +244,27 @@ const COLLECTION_PROBE_ABI = [
  */
 export async function readCollectionDetail(address: string): Promise<ReadResult<ChainCollectionDetail | null>> {
   // Registry row and the token probe read in parallel; the probe's
-  // eleven view calls batch into one Multicall3 eth_call (null per
-  // reverted call, exactly the old per-call catch semantics).
+  // eleven view calls batch into one Multicall3 eth_call with typed
+  // outcomes, so an RPC failure (unknown) is never read as a contract
+  // that answered "not a collection" (absent).
   const probeIface = new Interface(COLLECTION_PROBE_ABI);
   const probe = (fragment: string, args: unknown[] = []) => ({
     target: address, iface: probeIface, fragment, args,
   });
-  const [base, rows] = await Promise.all([
+  const [base, outcomes] = await Promise.all([
     readCollection(address),
-    multicall([
+    multicallTyped([
       probe("name"), probe("symbol"), probe("totalMinted"), probe("totalSupply"),
       probe("maxSupply"), probe("MAX_SUPPLY"), probe("mintPrice"), probe("saleOpen"),
       probe("royaltyInfo", [0, BigInt(10_000)]), probe("owner"),
       probe("supportsInterface", ["0x80ac58cd"]),
     ]),
   ]);
+  const rows = outcomes.map((outcome) => (outcome.status === "ok" ? outcome.value : null));
+  const probeRpcFailed = outcomes.some((outcome) => outcome.status === "rpc-error");
+  const probeError = probeRpcFailed
+    ? "Collection details (supply, mint price, royalty, owner) could not be read from Base right now, so they are unknown — not zero and not absent. Retry in a moment."
+    : null;
   const field = (index: number) => rows[index]?.[0] ?? null;
   const name = field(0);
   const symbol = field(1) ?? "";
@@ -256,13 +290,24 @@ export async function readCollectionDetail(address: string): Promise<ReadResult<
     saleOpen: saleOpen === null ? null : Boolean(saleOpen),
     royaltyPercent: royalty ? Number((royalty as [string, bigint])[1]) / 100 : null,
     contractOwner,
+    probeError,
   };
+
+  const readableName = typeof name === "string" && name.trim() ? name.trim() : null;
+  const verdict = collectionProbeVerdict({
+    registered: Boolean(base.data),
+    probeRpcFailed,
+    isErc721: isErc721 === null ? null : Boolean(isErc721),
+    name: readableName,
+    minted,
+  });
 
   if (base.data) {
     return {
       data: { ...base.data, ...tokenFields, registered: true },
       error: null,
       configured: true,
+      status: "ok",
     };
   }
 
@@ -270,12 +315,18 @@ export async function readCollectionDetail(address: string): Promise<ReadResult<
   // itself decides whether a collection page exists: it must answer as
   // an ERC-721 or at least report a name/supply like one. An address
   // with no contract, or a contract that is plainly not a collection,
-  // is a real not-found — never a soft page.
-  const readableName = typeof name === "string" && name.trim() ? name.trim() : null;
-  const looksLikeCollection =
-    isErc721 === true || (isErc721 === null && readableName !== null && minted !== null);
-  if (!looksLikeCollection) {
-    return { data: null, error: base.error, configured: base.configured };
+  // is a real not-found — never a soft page. An RPC-failed probe is
+  // unknown, never not-found.
+  if (verdict === "unknown") {
+    return {
+      data: null,
+      error: base.error ?? probeError,
+      configured: base.configured,
+      status: "rpc-error",
+    };
+  }
+  if (verdict === "absent") {
+    return { data: null, error: base.error, configured: base.configured, status: base.error ? "rpc-error" : "absent" };
   }
   return {
     data: {
@@ -293,6 +344,7 @@ export async function readCollectionDetail(address: string): Promise<ReadResult<
     },
     error: null,
     configured: base.configured,
+    status: "ok",
   };
 }
 

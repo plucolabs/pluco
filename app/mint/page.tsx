@@ -8,6 +8,7 @@ import { PageHero } from "@/components/layout/page-hero";
 import { ArtworkUploader } from "@/components/ui/artwork-uploader";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { useWallet } from "@/components/account/wallet-provider";
+import { trackWalletActivity } from "@/lib/wallet/activity";
 import { formatEth, isAddress, loadChainConfig, networkFor, short, type ChainConfig } from "@/lib/chain-config";
 import { collectionPageUrl } from "@/lib/artwork";
 import { verifyPublicTokenMetadata } from "@/lib/metadata-validation";
@@ -18,6 +19,8 @@ import { formatEthExact } from "@/lib/market/format";
 import { classifyTxError } from "@/lib/tx-errors";
 import { classifyCollection, uriAlreadyMinted, type CollectionCapabilities } from "@/components/creator/batch-c-core";
 import { COLLECTION_ARTIFACT } from "@/lib/contracts";
+import { probeCall } from "@/lib/market/probe-core";
+import { staticCallOrThrow } from "@/lib/market/trade-preflight";
 
 const FEE_INTERFACE = new Interface([
   "function feeBps() view returns (uint96)",
@@ -124,6 +127,40 @@ function encodeRead(contractInterface: Interface, functionName: typeof READS[num
   return contractInterface.encodeFunctionData(functionName);
 }
 
+/**
+ * Mint reads go through the explicit Base provider, never the wallet's
+ * provider: a wallet on another chain (or disconnected) must not change
+ * what Base reports about supply, price, fee split or receipts. The
+ * wallet provider is used only to sign/send and to assert chain+account.
+ */
+function baseCall(to: string, data: string, from?: string, value?: bigint): Promise<string> {
+  return getBaseProvider().call({ to, data, from, value });
+}
+
+async function baseReceipt(hash: string) {
+  const receipt = await getBaseProvider().getTransactionReceipt(hash);
+  if (!receipt) return null;
+  return {
+    status: receipt.status === 1 ? "0x1" : "0x0",
+    logs: receipt.logs.map((log) => ({ address: log.address, topics: [...log.topics], data: log.data })),
+  };
+}
+
+/** verifyMintReceipt's read interface, backed by the Base provider. */
+const baseRpcAdapter = {
+  async request(args: { method: string; params?: readonly unknown[] | object }): Promise<unknown> {
+    const params = (args.params ?? []) as unknown[];
+    if (args.method === "eth_call") {
+      const tx = params[0] as { to: string; data: string; from?: string; value?: string };
+      return baseCall(tx.to, tx.data, tx.from, tx.value ? BigInt(tx.value) : undefined);
+    }
+    if (args.method === "eth_getTransactionReceipt") {
+      return baseReceipt(String(params[0]));
+    }
+    throw new Error("Unsupported Base read: " + args.method);
+  },
+};
+
 export default function MintPage() {
   const { account, provider, switchChain, switchToBase, onBase, error } = useWallet();
   const [config, setConfig] = useState<ChainConfig | null>(null);
@@ -171,7 +208,7 @@ export default function MintPage() {
   const contract = selectedContract || config?.originals || "";
   useEffect(() => { queueMicrotask(() => { setOwnerPaidConfirmed(false); setLastCreated(null); }); }, [contract]);
   const net = config ? networkFor(config.chainId) : null;
-  const readContext = useMemo(() => ({ provider, contract, onBase, account }), [provider, contract, onBase, account]);
+  const readContext = useMemo(() => ({ contract, account }), [contract, account]);
   const [snapshot, setSnapshot] = useState<{
     context: typeof readContext;
     data: { minted: number; supply: number; open: boolean; priceWei: bigint; owner: string; name: string; maxPerWallet: number | null; mintedByYou: number | null; feeBps: number | null; treasury: string | null; caps: CollectionCapabilities } | null;
@@ -224,13 +261,12 @@ export default function MintPage() {
   }, []);
 
   useEffect(() => {
-    if (!pendingMints.length || !provider) return;
+    if (!pendingMints.length) return;
     let live = true;
     for (const record of pendingMints) {
       void (async () => {
         try {
-          const receipt = await provider.request({ method: "eth_getTransactionReceipt", params: [record.hash] }) as
-            { status?: string; logs?: Array<{ address?: string; topics?: string[]; data?: string }> } | null;
+          const receipt = await baseReceipt(record.hash);
           if (!live || !receipt) return;
           if (receipt.status !== "0x1") {
             removePendingMint(record);
@@ -246,7 +282,7 @@ export default function MintPage() {
             contract: record.contract,
             recipient: record.account,
             metadataUri: record.uri,
-            provider,
+            provider: baseRpcAdapter,
           });
           if (!live) return;
           removePendingMint(record);
@@ -259,7 +295,7 @@ export default function MintPage() {
       })();
     }
     return () => { live = false; };
-  }, [pendingMints, provider, contractInterface]);
+  }, [pendingMints, contractInterface]);
 
   // Registry verification for the selected collection (active? name? artist?).
   useEffect(() => {
@@ -337,39 +373,56 @@ export default function MintPage() {
   }, [account, config]);
 
   useEffect(() => {
-    const { provider, contract, onBase, account } = readContext;
-    if (!provider || !contract || !onBase || !contractInterface) return;
+    const { contract, account } = readContext;
+    if (!contract || !contractInterface) return;
     let active = true;
     const id = window.setTimeout(() => {
       setSnapshot({ context: readContext, data: null, error: null });
       void (async () => {
         try {
-          const call = (data: string) => provider.request({ method: "eth_call", params: [{ to: contract, data }, "latest"] }) as Promise<string>;
-          const probe = async (fn: string) => {
-            try { return await call(PROBE_INTERFACE.encodeFunctionData(fn)); }
-            catch { return null; }
-          };
+          // Explicit Base provider reads: mint details load whether or
+          // not a wallet is connected, and whatever chain it is on.
+          const call = (data: string) => baseCall(contract, data);
+          const probe = (fn: string) => probeCall(() => call(PROBE_INTERFACE.encodeFunctionData(fn)));
           const [totalMinted, totalSupply, maxSupply, maxSupplyConst, saleOpenRaw, mintPriceRaw, ownerRaw, nameRaw, maxPerWalletRaw, proceedsRaw] =
             await Promise.all(["totalMinted","totalSupply","maxSupply","MAX_SUPPLY","saleOpen","mintPrice","owner","name","maxPerWallet","proceedsBalance"].map(probe));
-          if (!ownerRaw) throw new Error("owner read failed");
-          const [feeBps, treasury] = await Promise.all([
-            call(FEE_INTERFACE.encodeFunctionData("feeBps")).then((v) => Number(BigInt(v))).catch(() => null),
-            call(FEE_INTERFACE.encodeFunctionData("treasury")).then((v) => "0x" + String(v).slice(-40)).catch(() => null),
+          // RPC failure is unknown, never absent: essential reads that
+          // RPC-failed block with a retry error instead of classifying
+          // the collection as a different kind.
+          if (ownerRaw.status === "rpc-error") throw new Error("owner unknown");
+          if (ownerRaw.status === "absent") throw new Error("owner absent");
+          if (saleOpenRaw.status === "rpc-error" || mintPriceRaw.status === "rpc-error") {
+            throw new Error("sale state unknown");
+          }
+          const [feeProbe, treasuryProbe] = await Promise.all([
+            probeCall(() => call(FEE_INTERFACE.encodeFunctionData("feeBps"))),
+            probeCall(() => call(FEE_INTERFACE.encodeFunctionData("treasury"))),
           ]);
+          if (feeProbe.status === "rpc-error" || treasuryProbe.status === "rpc-error") {
+            throw new Error("fee split unknown");
+          }
+          const feeBps = feeProbe.status === "ok" ? Number(BigInt(feeProbe.value)) : null;
+          const treasury = treasuryProbe.status === "ok" ? "0x" + String(treasuryProbe.value).slice(-40) : null;
+          // classifyCollection contract: true = present, false = absent
+          // (reverted), null = unknown (RPC failure).
+          const present = (result: { status: string }) =>
+            result.status === "ok" ? true : result.status === "absent" ? false : null;
           const caps = classifyCollection({
-            saleOpen: saleOpenRaw === null ? false : true,
-            mintPrice: mintPriceRaw === null ? false : true,
-            totalMinted: totalMinted === null ? false : true,
-            totalSupply: totalSupply === null ? false : true,
-            maxSupplyConst: maxSupplyConst === null ? false : true,
-            proceedsBalance: proceedsRaw === null ? false : true,
-            feeBps: feeBps === null ? false : true,
+            saleOpen: present(saleOpenRaw),
+            mintPrice: present(mintPriceRaw),
+            totalMinted: present(totalMinted),
+            totalSupply: present(totalSupply),
+            maxSupplyConst: present(maxSupplyConst),
+            proceedsBalance: present(proceedsRaw),
+            feeBps: present(feeProbe),
           });
-          const mintedRaw = totalMinted ?? totalSupply;
-          const supplyRaw = maxSupply ?? maxSupplyConst;
-          if (mintedRaw === null || supplyRaw === null) throw new Error("supply reads failed");
+          const okValue = (result: { status: string; value?: string }) =>
+            result.status === "ok" ? (result.value as string) : null;
+          const mintedRaw = okValue(totalMinted) ?? okValue(totalSupply);
+          const supplyRaw = okValue(maxSupply) ?? okValue(maxSupplyConst);
+          if (mintedRaw === null || supplyRaw === null) throw new Error("supply unknown or absent");
           let collectionName = "";
-          try { collectionName = nameRaw ? String(PROBE_INTERFACE.decodeFunctionResult("name", nameRaw)[0] ?? "") : ""; } catch { collectionName = ""; }
+          try { collectionName = nameRaw.status === "ok" ? String(PROBE_INTERFACE.decodeFunctionResult("name", nameRaw.value)[0] ?? "") : ""; } catch { collectionName = ""; }
           const mintedByYou = account && caps.paidMint
             ? await call(contractInterface.encodeFunctionData("mintedBy", [account]))
                 .then((value) => Number(BigInt(value))).catch(() => null)
@@ -377,16 +430,16 @@ export default function MintPage() {
           const data = {
             minted: Number(BigInt(mintedRaw)),
             supply: Number(BigInt(supplyRaw)),
-            open: saleOpenRaw !== null && BigInt(saleOpenRaw) === BigInt(1),
-            priceWei: mintPriceRaw === null ? BigInt(0) : BigInt(mintPriceRaw),
-            owner: "0x" + String(ownerRaw).slice(-40),
+            open: saleOpenRaw.status === "ok" && BigInt(saleOpenRaw.value) === BigInt(1),
+            priceWei: mintPriceRaw.status === "ok" ? BigInt(mintPriceRaw.value) : BigInt(0),
+            owner: "0x" + String(ownerRaw.value).slice(-40),
             name: collectionName,
-            maxPerWallet: maxPerWalletRaw === null ? null : Number(BigInt(maxPerWalletRaw)),
+            maxPerWallet: maxPerWalletRaw.status === "ok" ? Number(BigInt(maxPerWalletRaw.value)) : null,
             mintedByYou, feeBps, treasury, caps,
           };
           if (active) setSnapshot({ context: readContext, data, error: null });
         } catch {
-          if (active) setSnapshot({ context: readContext, data: null, error: "Could not load mint details from Base. Check your wallet connection and retry." });
+          if (active) setSnapshot({ context: readContext, data: null, error: "Could not load mint details from Base. The collection state is unknown, not absent — retry in a moment." });
         }
       })();
     }, 0);
@@ -424,10 +477,7 @@ export default function MintPage() {
   async function pollReceipt(hash: string) {
     for (let attempt = 0; attempt < 40; attempt++) {
       try {
-        const receipt = (await provider!.request({
-          method: "eth_getTransactionReceipt",
-          params: [hash],
-        })) as { status?: string; logs?: Array<{ address?: string; topics?: string[]; data?: string }> } | null;
+        const receipt = await baseReceipt(hash);
         if (receipt) return receipt;
       } catch {
         // Keep polling: the transaction was submitted, its state is unknown.
@@ -525,10 +575,7 @@ export default function MintPage() {
       await verifyPublicTokenMetadata(target);
       setStatus("Metadata and artwork are publicly reachable. Confirm the transaction in your wallet…");
       await switchChain(config.chainId);
-      const currentPrice = BigInt(await provider.request({
-        method: "eth_call",
-        params: [{ to: contract, data: encodeRead(contractInterface, "mintPrice") }, "latest"],
-      }) as string);
+      const currentPrice = BigInt(await baseCall(contract, encodeRead(contractInterface, "mintPrice")));
       if (currentPrice !== priceWei) {
         setSnapshot((previous) => previous?.context === readContext && previous.data
           ? { ...previous, data: { ...previous.data, priceWei: currentPrice } }
@@ -538,25 +585,36 @@ export default function MintPage() {
       }
       // Fresh fee-split read: if the split changed since it was shown,
       // stop and let the buyer review the new disclosure.
-      const [freshFee, freshTreasury] = await Promise.all([
-        provider.request({ method: "eth_call", params: [{ to: contract, data: FEE_INTERFACE.encodeFunctionData("feeBps") }, "latest"] })
-          .then((v) => Number(BigInt(v as string))).catch(() => null),
-        provider.request({ method: "eth_call", params: [{ to: contract, data: FEE_INTERFACE.encodeFunctionData("treasury") }, "latest"] })
-          .then((v) => "0x" + String(v).slice(-40)).catch(() => null),
+      const [feeProbe, treasuryProbe] = await Promise.all([
+        probeCall(() => baseCall(contract, FEE_INTERFACE.encodeFunctionData("feeBps"))),
+        probeCall(() => baseCall(contract, FEE_INTERFACE.encodeFunctionData("treasury"))),
       ]);
+      if (feeProbe.status === "rpc-error" || treasuryProbe.status === "rpc-error") {
+        setStatus("The mint fee split could not be re-read from Base, so it is unknown — not assumed unchanged. Nothing was sent; retry in a moment.");
+        return;
+      }
+      const freshFee = feeProbe.status === "ok" ? Number(BigInt(feeProbe.value)) : null;
+      const freshTreasury = treasuryProbe.status === "ok" ? "0x" + String(treasuryProbe.value).slice(-40) : null;
       if (freshFee !== (current?.data?.feeBps ?? null) || (freshTreasury ?? "").toLowerCase() !== (current?.data?.treasury ?? "").toLowerCase()) {
         setRefresh((value) => value + 1);
         setStatus("The mint fee split changed since it was shown. Review the updated fee disclosure below before trying again — nothing was sent.");
         return;
       }
+      const balanceWei = await getBaseProvider().getBalance(account);
+      if (balanceWei < currentPrice) {
+        setStatus("Insufficient balance: this mint costs " + formatEthExact(currentPrice) + " ETH plus Base gas, and your wallet holds " + formatEthExact(balanceWei) + " ETH on Base. Nothing was sent.");
+        return;
+      }
       const transaction = { from: account, to: contract, data: contractInterface.encodeFunctionData("mint", [target]), value: "0x" + currentPrice.toString(16) };
-      await provider.request({ method: "eth_call", params: [transaction, "latest"] });
+      await staticCallOrThrow("Mint", () =>
+        baseCall(contract, transaction.data, account, currentPrice));
       await assertChainAndAccount(config.chainId);
       const hash = (await provider.request({
         method: "eth_sendTransaction",
         params: [transaction],
       })) as string;
       setTxHash(hash);
+      trackWalletActivity(account, "mint", "Mint piece on Base", hash);
       const pendingRecord: PendingMint = { hash, contract, uri: target, account, kind: "mint", createdAt: Date.now() };
       upsertPendingMint(pendingRecord);
       setStatus("Transaction submitted. Waiting for confirmation…");
@@ -573,7 +631,7 @@ export default function MintPage() {
           contract,
           recipient: account,
           metadataUri: target,
-          provider,
+          provider: baseRpcAdapter,
         });
       } catch (verifyError) {
         // Receipt arrived but verification failed: keep the record so the
@@ -624,13 +682,20 @@ export default function MintPage() {
       await verifyPublicTokenMetadata(uri.trim());
       setStatus("Metadata and artwork are publicly reachable. Confirm the creator mint in your wallet…");
       await switchChain(config?.chainId ?? 8453);
+      const balanceWei = await getBaseProvider().getBalance(account);
+      if (balanceWei <= BigInt(0)) {
+        setStatus("Insufficient ETH for Base gas: this wallet holds 0 ETH on Base, so it cannot pay gas for the creator mint. Nothing was sent.");
+        return;
+      }
       const transaction = { from: account, to: contract, data: caps?.ownerOnlyMint
         ? PROBE_INTERFACE.encodeFunctionData("mint", [uri.trim()])
         : contractInterface.encodeFunctionData("ownerMint", [account, uri.trim()]) };
-      await provider.request({ method: "eth_call", params: [transaction, "latest"] });
+      await staticCallOrThrow("Creator mint", () =>
+        baseCall(contract, transaction.data, account));
       await assertChainAndAccount(config?.chainId ?? 8453);
       const hash = String(await provider.request({ method: "eth_sendTransaction", params: [transaction] }));
       setTxHash(hash);
+      trackWalletActivity(account, "mint", "Creator reserve mint on Base", hash);
       const pendingRecord: PendingMint = { hash, contract, uri: uri.trim(), account, kind: "reserve", createdAt: Date.now() };
       upsertPendingMint(pendingRecord);
       setStatus("Creator mint submitted. Waiting for confirmation…");
@@ -647,7 +712,7 @@ export default function MintPage() {
         contract,
         recipient: account,
           metadataUri: uri.trim(),
-          provider,
+          provider: baseRpcAdapter,
         });
       } catch (verifyError) {
         setStatus("The creator mint was submitted (" + hash.slice(0, 10) + "…) but could not be verified yet: " + (verifyError instanceof Error ? verifyError.message : "verification failed") + " The pending record is kept and this URI stays blocked from a duplicate mint.");
@@ -780,6 +845,8 @@ export default function MintPage() {
             </label>
             <div className="mb-5 flex gap-2">
               <input
+                aria-invalid={/not a valid contract address/i.test(status) || undefined}
+                aria-describedby={/not a valid contract address/i.test(status) ? "mint-status" : undefined}
                 value={manualContract}
                 disabled={busy}
                 onChange={(event) => setManualContract(event.target.value)}
@@ -895,6 +962,9 @@ export default function MintPage() {
                 <label className="mt-5 block">
                   <span className="text-xs text-body">Metadata JSON URI <span className="text-faint">(or paste an existing public URI)</span></span>
                   <input
+                    id="mint-metadata-uri"
+                    aria-invalid={/metadata uri/i.test(status) && /add|already minted|duplicate/i.test(status) ? true : undefined}
+                    aria-describedby={/metadata uri/i.test(status) && /add|already minted|duplicate/i.test(status) ? "mint-status" : undefined}
                     value={uri}
                     disabled={busy}
                     onChange={(e) => setUri(e.target.value)}
@@ -979,7 +1049,7 @@ export default function MintPage() {
               <p role="alert">{current.error}</p>
               <button type="button" onClick={() => setRefresh((value) => value + 1)} className="focus-ring mt-2 inline-flex items-center gap-1.5 underline"><RefreshCw size={12} aria-hidden="true" /> Retry loading mint details</button>
             </div> : null}
-            {status ? <p role="status" className="mt-4 text-sm leading-6 text-paper">{status}</p> : null}
+            {status ? <p id="mint-status" role={/add the|not a valid|sold out|not active|already|duplicate|failed|rejected|unknown|could not|only the|connect|no collection|still loading|changed|warning/i.test(status) ? "alert" : "status"} className="mt-4 text-sm leading-6 text-paper">{status}</p> : null}
             {txHash && net ? (
               <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-3 text-[13px]">
                 <a className="link-underline text-body hover:text-paper" href={net.explorer + "/tx/" + txHash} target="_blank" rel="noreferrer">

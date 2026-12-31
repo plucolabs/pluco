@@ -1,6 +1,87 @@
 export const ARTWORK_BUCKET = "pluco-artwork";
 export const MAX_ARTWORK_BYTES = 10 * 1024 * 1024;
 
+/**
+ * Per-account upload quota (client-enforced before upload; the matching
+ * server-side limits live in
+ * supabase/migrations/20261231000100_upload_quota_moderation.sql, which
+ * must be applied in Supabase for enforcement a direct Storage API
+ * caller cannot bypass). Counts every object in the account folder
+ * (artwork, metadata JSON, profile images/JSON).
+ */
+export const UPLOAD_QUOTA = {
+  maxObjects: 500,
+  maxTotalBytes: 250 * 1024 * 1024,
+  maxObjectsPerDay: 60,
+  maxBytesPerDay: 100 * 1024 * 1024,
+} as const;
+
+export type ExistingUpload = { size: number; createdAt: number | null };
+
+/** Null when the incoming objects fit the quota, else the blocking reason. */
+export function evaluateUploadQuota(
+  existing: readonly ExistingUpload[],
+  incoming: { count: number; bytes: number },
+  now = Date.now(),
+): string | null {
+  const totalBytes = existing.reduce((sum, row) => sum + Math.max(0, row.size || 0), 0);
+  const dayAgo = now - 24 * 60 * 60 * 1000;
+  const recent = existing.filter((row) => row.createdAt !== null && row.createdAt >= dayAgo);
+  const recentBytes = recent.reduce((sum, row) => sum + Math.max(0, row.size || 0), 0);
+  if (existing.length + incoming.count > UPLOAD_QUOTA.maxObjects) {
+    return "Upload quota reached: this account already stores " + existing.length +
+      " files (limit " + UPLOAD_QUOTA.maxObjects + "). Delete unused uploads before adding more.";
+  }
+  if (totalBytes + incoming.bytes > UPLOAD_QUOTA.maxTotalBytes) {
+    return "Upload quota reached: this account already stores " +
+      Math.round(totalBytes / (1024 * 1024)) + " MB (limit " +
+      Math.round(UPLOAD_QUOTA.maxTotalBytes / (1024 * 1024)) + " MB). Delete unused uploads before adding more.";
+  }
+  if (recent.length + incoming.count > UPLOAD_QUOTA.maxObjectsPerDay) {
+    return "Daily upload limit reached (" + UPLOAD_QUOTA.maxObjectsPerDay +
+      " files per 24 hours). Try again later.";
+  }
+  if (recentBytes + incoming.bytes > UPLOAD_QUOTA.maxBytesPerDay) {
+    return "Daily upload limit reached (" +
+      Math.round(UPLOAD_QUOTA.maxBytesPerDay / (1024 * 1024)) + " MB per 24 hours). Try again later.";
+  }
+  return null;
+}
+
+/**
+ * Moderation sniff: executables and script-bearing markup are blocked
+ * by magic bytes / leading content whatever the declared MIME type is.
+ * Returns a short reason, or null when nothing blocked is detected in
+ * the sampled header. This is a client-side gate, not malware scanning.
+ */
+export function blockedUploadContentReason(header: Uint8Array): string | null {
+  const starts = (bytes: number[]) => bytes.every((b, i) => header[i] === b);
+  if (starts([0x4d, 0x5a])) return "a Windows executable (MZ header)";
+  if (starts([0x7f, 0x45, 0x4c, 0x46])) return "a Linux executable (ELF header)";
+  if (starts([0xfe, 0xed, 0xfa, 0xce]) || starts([0xfe, 0xed, 0xfa, 0xcf]) ||
+      starts([0xce, 0xfa, 0xed, 0xfe]) || starts([0xcf, 0xfa, 0xed, 0xfe]) ||
+      starts([0xca, 0xfe, 0xba, 0xbe])) return "a macOS/Java executable (Mach-O/class header)";
+  if (starts([0x23, 0x21])) return "a script (shebang header)";
+  if (starts([0x50, 0x4b, 0x03, 0x04])) return "an archive (ZIP header), not an image";
+  // Markup: decode the sample leniently and look for SVG/HTML/script.
+  const text = new TextDecoder("utf-8", { fatal: false }).decode(header).toLowerCase();
+  const trimmed = text.replace(/^\uFEFF/, "").trimStart();
+  if (trimmed.startsWith("<")) {
+    if (/<svg[\s>]/.test(trimmed)) {
+      return /<script|on\w+\s*=|javascript:/.test(trimmed)
+        ? "an SVG containing script or event handlers"
+        : "an SVG image (SVG uploads are not accepted)";
+    }
+    if (/<script|<!doctype\s+html|<html[\s>]|<body[\s>]|<iframe|<object|<embed/.test(trimmed)) {
+      return "HTML/script markup, not an image";
+    }
+    return "markup/text, not an image";
+  }
+  // Polyglot guard: script markup embedded right after an image header.
+  if (/<script[\s>]|<svg[\s>]/.test(text)) return "embedded script/SVG markup inside the file";
+  return null;
+}
+
 const IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -223,6 +304,11 @@ export function validateArtworkFile(
   if (file.size <= 0) return "The selected image is empty.";
   if (file.size > MAX_ARTWORK_BYTES) return "The image must be 10 MB or smaller.";
   if (header !== undefined && header !== null) {
+    const blocked = blockedUploadContentReason(header);
+    if (blocked) {
+      return "This file was blocked by upload moderation: its contents look like " + blocked +
+        ". Choose a real PNG, JPEG, WebP or GIF image.";
+    }
     const sniffed = sniffArtworkImageType(header);
     if (sniffed !== file.type) {
       return "The selected file's contents do not match its declared image type, so it was not uploaded. Choose a real PNG, JPEG, WebP or GIF image.";
@@ -246,7 +332,7 @@ export async function validateArtworkFileContents(
   if (basic) return basic;
   let header: Uint8Array;
   try {
-    header = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    header = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
   } catch {
     return "The selected image could not be read. Choose it again.";
   }

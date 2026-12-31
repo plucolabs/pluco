@@ -17,13 +17,13 @@ export default function AppHome() {
 
       <div className="mt-6 flex gap-2">
         <Link href="/app/explore" className="glass flex min-h-11 items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-paper">
-          <Compass size={16} strokeWidth={1.6} /> Explore
+          <Compass size={16} strokeWidth={1.6} aria-hidden="true" /> Explore
         </Link>
         <Link href="/app/feed" className="glass flex min-h-11 items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-paper">
-          <Users size={16} strokeWidth={1.6} /> Feed
+          <Users size={16} strokeWidth={1.6} aria-hidden="true" /> Feed
         </Link>
         <Link href="/app/wallet" className="glass flex min-h-11 items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-paper">
-          <Wallet size={16} strokeWidth={1.6} /> Portfolio
+          <Wallet size={16} strokeWidth={1.6} aria-hidden="true" /> Portfolio
         </Link>
       </div>
 
@@ -50,7 +50,7 @@ export default function AppHome() {
                   <p className="truncate text-[12.5px] font-medium text-paper">{item.name}</p>
                   {item.priceEth !== null ? (
                     <span className="flex shrink-0 items-center gap-1 text-[12px] text-body">
-                      <EthIcon size={11} />
+                      <EthIcon size={11} /><span className="sr-only">ETH</span>
                       {formatEth(item.priceEth)}
                     </span>
                   ) : null}

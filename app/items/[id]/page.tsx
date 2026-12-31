@@ -6,6 +6,45 @@ import { loadItemById } from "@/lib/market/catalog";
 import type { MarketItem } from "@/lib/market/types";
 import { notFound } from "next/navigation";
 import { absoluteUrl, canonicalItemId, guardedRead, serializeJsonLd, socialImage, truncateMetadataText } from "@/lib/seo";
+import { createTtlCache } from "@/lib/server-guard";
+
+/**
+ * ISR: the server-rendered shell + metadata revalidate at most once a
+ * minute per item instead of RPC + metadata-host reads on every hit.
+ * The client detail view re-reads the live listing before purchase,
+ * so a minute of metadata staleness is never a stale price to buy at.
+ */
+export const revalidate = 60;
+/**
+ * On-demand ISR for arbitrary ids: no paths are prerendered at
+ * build time, each id is generated on first hit and then served
+ * from cache for the revalidate window. force-static is required for
+ * that cache to exist at all — the metadata read chain contains
+ * `cache: "no-store"` fetches (creator metadata hosts, runtime
+ * config), which otherwise opt the whole route into per-request
+ * dynamic rendering and silently ignore `revalidate`. Nothing on
+ * this route reads request headers/cookies server-side, so forcing
+ * static loses nothing; live data is read client-side.
+ */
+export const dynamic = "force-static";
+export const dynamicParams = true;
+export function generateStaticParams(): { id: string }[] {
+  return [];
+}
+
+/**
+ * Cross-request cache for the SEO read (per Worker isolate): a read
+ * token is reused for the ISR window; a negative read (nonexistent
+ * token or unreadable upstream) only for 30s, so a just-minted token
+ * or a recovered RPC appears quickly while repeat hits on a dead
+ * upstream do not re-hammer it. In-flight reads are deduped.
+ */
+const itemSeoCache = createTtlCache<MarketItem | null>({
+  positiveTtlMs: 60_000,
+  negativeTtlMs: 30_000,
+  isNegative: (item) => item === null,
+  maxEntries: 500,
+});
 
 /**
  * The token's own metadata for the title, social card and JSON-LD. The read
@@ -14,7 +53,11 @@ import { absoluteUrl, canonicalItemId, guardedRead, serializeJsonLd, socialImage
  * card. Cached per request so generateMetadata and the page share one read.
  */
 const loadItemSeo = cache(async (id: string): Promise<MarketItem | null> =>
-  guardedRead(loadItemById(id), 3000)
+  itemSeoCache.getOrLoad(id, () =>
+    // AbortController deadline: at 3s the signal fires and the
+    // metadata fetch leg is cancelled, not merely raced.
+    guardedRead((signal) => loadItemById(id, signal), 3000)
+  )
 );
 
 function itemTitleDescription(id: string, item: MarketItem | null) {

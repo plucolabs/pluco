@@ -25,6 +25,7 @@ import {
   Wallet,
   ChevronRight, X, ArrowRightLeft } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
+import { useDialog } from "@/components/ui/use-dialog";
 import { WalletButton } from "../account/wallet-button";
 // Alerts (activity polling) and search results (catalog reads) are
 // split out of the header bundle: search loads on first focus/query,
@@ -109,16 +110,20 @@ export function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
+  // Escape dismisses the results list without closing the mobile menu
+  // dialog around it; typing or arrowing reopens it. Desktop and mobile
+  // share the query, so they share the dismissal too.
+  const [searchDismissed, setSearchDismissed] = useState(false);
   const [activeOption, setActiveOption] = useState(-1);
+  const desktopSearchRef = useRef<HTMLInputElement>(null);
+  const mobileSearchRef = useRef<HTMLInputElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLElement>(null);
-  const menuOpenerRef = useRef<HTMLElement | null>(null);
   const { account, activeName, onBase, chainId, error: walletError, switchToBase, disconnect } = useWallet();
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
   const drawerRef = useRef<HTMLElement>(null);
-  const drawerOpenerRef = useRef<HTMLElement | null>(null);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -153,14 +158,17 @@ export function Navbar() {
   }
 
   /** Combobox keys for both search inputs: arrows move the highlighted
-   *  option, Enter opens it, Escape closes the list (focus stays). */
+   *  option, Enter opens it, Escape dismisses the list (focus stays in
+   *  the input, and the surrounding menu dialog stays open). */
   function searchKeyDown(listId: string) {
     return (event: React.KeyboardEvent<HTMLInputElement>) => {
       const options = Array.from(document.querySelectorAll<HTMLElement>("#" + listId + ' [role="option"]'));
+      const listOpen = !searchDismissed && query.trim().length >= 2;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (!options.length) return;
         event.preventDefault();
         setSearchFocused(true);
+        setSearchDismissed(false);
         setActiveOption((current) => {
           const next = event.key === "ArrowDown"
             ? Math.min(options.length - 1, current + 1)
@@ -168,88 +176,33 @@ export function Navbar() {
           options[next]?.scrollIntoView({ block: "nearest" });
           return next;
         });
-      } else if (event.key === "Enter" && activeOption >= 0 && options[activeOption]) {
+      } else if (event.key === "Enter" && listOpen && activeOption >= 0 && options[activeOption]) {
         event.preventDefault();
         options[activeOption].click();
-      } else if (event.key === "Escape") {
-        setSearchFocused(false);
+      } else if (event.key === "Escape" && listOpen) {
+        // Dismiss only the listbox: stop the event reaching the menu
+        // dialog's Escape handler, which would close the whole drawer.
+        event.preventDefault();
+        event.stopPropagation();
+        setSearchDismissed(true);
         setActiveOption(-1);
       }
     };
   }
 
-  useEffect(() => {
-    if (!open) return;
-    drawerOpenerRef.current = document.activeElement as HTMLElement | null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const drawer = drawerRef.current;
-    drawer?.querySelector<HTMLElement>("button, a[href]")?.focus();
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-      if (event.key === "Tab" && drawer) {
-        const focusable = Array.from(
-          drawer.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"),
-        ).filter((el) => el.offsetParent !== null);
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      document.removeEventListener("keydown", onKeyDown);
-      if (drawerOpenerRef.current?.isConnected) drawerOpenerRef.current.focus();
-    };
-  }, [open]);
+  const searchQueryReady = query.trim().length >= 2;
+  const desktopSearchOpen = searchFocused && searchQueryReady && !searchDismissed;
+  const mobileSearchOpen = searchQueryReady && !searchDismissed;
 
-      useEffect(() => {
-        if (!menuOpen) return;
-        // Slide-over drawer: lock body scroll, move focus inside, trap Tab,
-        // close on Escape, and return focus to the menu button on close.
-        menuOpenerRef.current = document.activeElement as HTMLElement | null;
-        const menuButton = menuButtonRef.current;
-        const previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = "hidden";
-        const drawer = menuRef.current;
-        drawer?.querySelector<HTMLElement>("[data-menu-close]")?.focus();
-        function onKeyDown(event: KeyboardEvent) {
-          if (event.key === "Escape") {
-            setMenuOpen(false);
-            return;
-          }
-          if (event.key === "Tab" && drawer) {
-            const focusable = Array.from(
-              drawer.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"),
-            ).filter((el) => el.offsetParent !== null);
-            if (focusable.length === 0) return;
-            const first = focusable[0];
-            const last = focusable[focusable.length - 1];
-            if (event.shiftKey && document.activeElement === first) {
-              event.preventDefault();
-              last.focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
-              event.preventDefault();
-              first.focus();
-            }
-          }
-        }
-        document.addEventListener("keydown", onKeyDown);
-        return () => {
-          document.body.style.overflow = previousOverflow;
-          document.removeEventListener("keydown", onKeyDown);
-          if (menuOpenerRef.current?.isConnected) menuOpenerRef.current.focus();
-          else menuButton?.focus();
-        };
-      }, [menuOpen]);
+  // Both drawers are modal dialogs: shared focus trap, Escape, scroll
+  // lock and focus restore (components/ui/use-dialog.ts).
+  useDialog({ open, onClose: () => setOpen(false), containerRef: drawerRef });
+  useDialog({
+    open: menuOpen,
+    onClose: () => setMenuOpen(false),
+    containerRef: menuRef,
+    initialFocus: "[data-menu-close]",
+  });
 
       async function copyAddress() {
         if (!address) return;
@@ -287,17 +240,18 @@ export function Navbar() {
             className="glass relative hidden min-w-[220px] flex-1 items-center rounded-xl border border-line md:flex" role="search">
             <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
             <input
+              ref={desktopSearchRef}
               data-bare
               value={query}
-              onChange={(event) => { setQuery(event.target.value); setActiveOption(-1); }}
-              onFocus={() => setSearchFocused(true)}
+              onChange={(event) => { setQuery(event.target.value); setActiveOption(-1); setSearchDismissed(false); }}
+              onFocus={() => { setSearchFocused(true); setSearchDismissed(false); }}
               onKeyDown={searchKeyDown("navbar-search-results")}
               placeholder="Search tokens, collections and items"
               aria-label="Search tokens, collections and items"
               role="combobox"
-              aria-expanded={searchFocused && query.trim().length >= 2}
+              aria-expanded={desktopSearchOpen}
               aria-controls="navbar-search-results"
-              aria-activedescendant={activeOption >= 0 ? "navbar-search-results-option-" + activeOption : undefined}
+              aria-activedescendant={desktopSearchOpen && activeOption >= 0 ? "navbar-search-results-option-" + activeOption : undefined}
               aria-autocomplete="list"
               className="h-11 w-full rounded-xl pl-11 pr-11 text-[13.5px] text-paper outline-none placeholder:text-mute"
             />
@@ -305,13 +259,13 @@ export function Navbar() {
               <button
                 type="button"
                 aria-label="Clear search"
-                onClick={() => setQuery("")}
+                onClick={() => { setQuery(""); setActiveOption(-1); desktopSearchRef.current?.focus(); }}
                 className="touch-target focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint transition hover:text-paper"
               >
                 <X size={14} aria-hidden="true" />
               </button>
             ) : null}
-            {searchFocused && query.trim().length >= 2 ? (
+            {desktopSearchOpen ? (
               <SearchResults id="navbar-search-results" activeIndex={activeOption} query={query} onNavigate={() => { setSearchFocused(false); setActiveOption(-1); setQuery(""); }} />
             ) : null}
           </form>
@@ -355,7 +309,8 @@ export function Navbar() {
               <button
                 type="button"
                 aria-label="Account menu"
-                aria-haspopup="true"
+                aria-haspopup="dialog"
+                aria-controls="navbar-account-drawer"
                 aria-expanded={open}
                 onClick={() => { setMenuOpen(false); setOpen((value) => !value); }}
                 className="focus-ring inline-flex h-11 min-w-11 items-center justify-center rounded-full transition hover:opacity-90"
@@ -401,10 +356,10 @@ export function Navbar() {
                 </div>
                 <form onSubmit={search} className="glass relative mt-4 flex items-center rounded-xl border border-line md:hidden" role="search">
                   <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
-                  <input data-bare value={query} onChange={(e) => { setQuery(e.target.value); setActiveOption(-1); }} onKeyDown={searchKeyDown("navbar-mobile-search-results")} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" role="combobox" aria-expanded={query.trim().length >= 2} aria-controls="navbar-mobile-search-results" aria-activedescendant={activeOption >= 0 ? "navbar-mobile-search-results-option-" + activeOption : undefined} aria-autocomplete="list" className="h-11 w-full rounded-xl pl-11 pr-11 text-[14px] text-paper outline-none placeholder:text-mute" />
-                  {query ? <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="touch-target focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint hover:text-paper"><X size={14} aria-hidden="true" /></button> : null}
+                  <input ref={mobileSearchRef} data-bare value={query} onChange={(e) => { setQuery(e.target.value); setActiveOption(-1); setSearchDismissed(false); }} onFocus={() => setSearchDismissed(false)} onKeyDown={searchKeyDown("navbar-mobile-search-results")} placeholder="Search tokens, collections and items" aria-label="Search tokens, collections and items" role="combobox" aria-expanded={mobileSearchOpen} aria-controls="navbar-mobile-search-results" aria-activedescendant={mobileSearchOpen && activeOption >= 0 ? "navbar-mobile-search-results-option-" + activeOption : undefined} aria-autocomplete="list" className="h-11 w-full rounded-xl pl-11 pr-11 text-[14px] text-paper outline-none placeholder:text-mute" />
+                  {query ? <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); setActiveOption(-1); mobileSearchRef.current?.focus(); }} className="touch-target focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint hover:text-paper"><X size={14} aria-hidden="true" /></button> : null}
                 </form>
-                {query.trim().length >= 2 ? (
+                {mobileSearchOpen ? (
                   <SearchResults id="navbar-mobile-search-results" activeIndex={activeOption} query={query} variant="inline" onNavigate={() => { setMenuOpen(false); setActiveOption(-1); setQuery(""); }} />
                 ) : null}
                 <nav className="mt-2 flex-1" aria-label="Menu">
@@ -451,11 +406,14 @@ export function Navbar() {
           <button
             type="button"
             aria-label="Close account drawer"
+            tabIndex={-1}
             onClick={() => setOpen(false)}
             className="absolute inset-0 cursor-default bg-black/65 backdrop-blur-[2px]"
           />
           <aside
             ref={drawerRef}
+            id="navbar-account-drawer"
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="Account"

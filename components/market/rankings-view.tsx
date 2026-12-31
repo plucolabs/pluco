@@ -143,7 +143,7 @@ export function RankingsView() {
           <button type="button" onClick={reload} className="btn-secondary px-3 text-[12px]">Retry</button>
         </p>
       ) : null}
-    <div className="overflow-x-auto rounded-2xl border border-line bg-surface [mask-image:linear-gradient(90deg,#000_96%,transparent)] lg:[mask-image:none]">
+    <div tabIndex={0} role="region" aria-label="Collection rankings" className="overflow-x-auto rounded-2xl border border-line bg-surface [mask-image:linear-gradient(90deg,#000_96%,transparent)] lg:[mask-image:none]">
       <table className="w-full min-w-[860px] border-collapse text-left">
         <thead>
           <tr className="border-b border-line text-[11px] text-faint">

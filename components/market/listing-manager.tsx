@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BrowserProvider, Contract } from "ethers";
+import { BrowserProvider, Contract, formatEther } from "ethers";
 import { Ban, ExternalLink, Loader2, Pencil, RefreshCw, ShieldOff, Tag } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
+import { trackWalletActivity } from "@/lib/wallet/activity";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { waitForReceipt } from "@/lib/rpc";
 import { invalidateCatalog } from "@/lib/market/use-catalog";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace } from "@/lib/tx-errors";
+import { requireGasBalance, staticCallOrThrow } from "@/lib/market/trade-preflight";
 import { marketplaceVersionFor, saleBreakdown } from "@/lib/market/sale-math";
 import {
   decodeListingTuple,
@@ -170,11 +172,13 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
       if (fresh.paymentToken.toLowerCase() !== (paymentToken ?? ZERO).toLowerCase()) throw new Error("This listing's payment token changed since the page loaded. Refresh before acting.");
       setFreshPriceWei(fresh.price.toString());
       if (action === "price") {
-        await market.updatePrice.staticCall(listingId, nextPrice);
+        requireGasBalance(await getBaseProvider().getBalance(seller), null, (wei) => formatEther(wei), "update this listing price");
+        await staticCallOrThrow("Price update", () => market.updatePrice.staticCall(listingId, nextPrice));
         await assertNow();
         setNotice("Confirm updating the listing price to exactly " + formatPaymentAmount(nextPrice, paymentToken) + " in your wallet…");
         const tx = await market.updatePrice(listingId, nextPrice);
         sentHash = tx.hash;
+        trackWalletActivity(account, "list", "Update listing price on Base", tx.hash);
         setTxHash(tx.hash);
         setNotice("Price update submitted. Waiting for Base confirmation…");
         const receipt = await waitForReceipt(tx);
@@ -182,10 +186,12 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
         invalidateCatalog();
         setNotice("Listing price updated on Base. The catalog will re-read on the next view.");
       } else {
-        await market.cancel.staticCall(listingId);
+        requireGasBalance(await getBaseProvider().getBalance(seller), null, (wei) => formatEther(wei), "cancel this listing");
+        await staticCallOrThrow("Listing cancellation", () => market.cancel.staticCall(listingId));
         await assertNow();
         const tx = await market.cancel(listingId);
         sentHash = tx.hash;
+        trackWalletActivity(account, "list", "Delist item on Base", tx.hash);
         setTxHash(tx.hash);
         setNotice("Delisting submitted. Waiting for Base confirmation…");
         const receipt = await waitForReceipt(tx);
@@ -241,20 +247,23 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
       // Revoke BOTH approvals when both exist; revoking only one would
       // leave the marketplace able to transfer the token.
       if (perToken) {
-        await nft.approve.staticCall(ZERO, tokenId);
+        requireGasBalance(await getBaseProvider().getBalance(seller), null, (wei) => formatEther(wei), "revoke this approval");
+        await staticCallOrThrow("Approval revoke", () => nft.approve.staticCall(ZERO, tokenId));
         await assertNow();
         const tx = await nft.approve(ZERO, tokenId);
         sentHash = tx.hash;
+        trackWalletActivity(account, "approval-revoke", "Revoke per-token marketplace approval on Base", tx.hash);
         setTxHash(tx.hash);
         setNotice("Per-token approval revoke submitted. Waiting for Base confirmation…" + (approvedAll ? " A second transaction will revoke the approval-for-all." : ""));
         const receipt = await waitForReceipt(tx);
         if (!receipt || receipt.status !== 1) throw new Error("Per-token approval revoke did not confirm.");
       }
       if (approvedAll) {
-        await nft.setApprovalForAll.staticCall(marketplaceAddress, false);
+        await staticCallOrThrow("Approval-for-all revoke", () => nft.setApprovalForAll.staticCall(marketplaceAddress, false));
         await assertNow();
         const tx = await nft.setApprovalForAll(marketplaceAddress, false);
         sentHash = tx.hash;
+        trackWalletActivity(account, "approval-revoke", "Revoke marketplace approval-for-all on Base", tx.hash);
         setTxHash(tx.hash);
         setNotice("Approval-for-all revoke submitted. Waiting for Base confirmation…");
         const receipt = await waitForReceipt(tx);
@@ -296,7 +305,7 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
         <>
           <label className="mt-3 flex items-center gap-1.5 text-[11px] text-mute" htmlFor="pluco-listing-price"><Tag size={14} aria-hidden="true" />Price in {symbol}</label>
           <div className="mt-1 flex gap-2">
-            <input id="pluco-listing-price" inputMode="decimal" value={price} disabled={busy !== "" || unknownOutcome !== null}
+            <input id="pluco-listing-price" inputMode="decimal" value={price} aria-invalid={/enter a (valid|price)|sale would revert/i.test(notice) || undefined} aria-describedby={/enter a (valid|price)|sale would revert/i.test(notice) ? "listing-notice" : undefined} disabled={busy !== "" || unknownOutcome !== null}
               onChange={(event) => setPrice(event.target.value)}
               className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper outline-none focus:border-paper/40 disabled:opacity-50" />
             <button type="button" onClick={() => void submit("price")} disabled={busy !== "" || unknownOutcome !== null || Boolean(breakdown?.wouldRevert)} className="btn-secondary disabled:opacity-50">
@@ -373,7 +382,7 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
           <button type="button" onClick={() => { clearUnknownLock(lockScope); setUnknownOutcome(null); }} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button>
         </p>
       ) : null}
-      {notice ? <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">{notice}{txHash ? <a className="ml-1 inline-flex items-center gap-1 underline text-paper" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}</p> : null}
+      {notice ? <p id="listing-notice" role={/failed|rejected|could not|still in place|unknown/i.test(notice) ? "alert" : "status"} className="mt-3 break-all text-[11px] leading-5 text-mute">{notice}{txHash ? <a className="ml-1 inline-flex items-center gap-1 underline text-paper" href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}</p> : null}
     </section>
   );
 }

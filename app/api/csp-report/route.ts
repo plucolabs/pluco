@@ -1,7 +1,7 @@
 /**
  * CSP violation report sink (Reporting API + legacy report-uri).
  *
- * The policy in next.config.ts is Report-Only while wallet sign-in flows
+ * The policy from proxy.ts/lib/csp.ts is Report-Only while wallet sign-in flows
  * are checked against it; reports land here so violations are visible in
  * Worker logs before any enforcement. Only the violated directive and
  * disposition are logged (sampled, so a report flood cannot flood the
@@ -9,7 +9,21 @@
  * query strings. Bodies are capped by declared length and while
  * streaming. Always 204: a report endpoint must not become an oracle
  * or an error surface, whatever it is sent.
+ *
+ * Rate limited per client (lib/server-guard token bucket): over-limit
+ * reports are dropped before the body is even read, still with a 204,
+ * so a report flood costs no body parsing, JSON work or log volume.
+ * The bucket is per Worker isolate, not a distributed quota.
  */
+
+import { clientKey, createRateLimiter } from "../../../lib/server-guard.ts";
+
+/** Burst 30, then 1 report/second sustained, per client key. */
+const reportLimiter = createRateLimiter({
+  capacity: 30,
+  refillPerSecond: 1,
+  maxKeys: 10_000,
+});
 
 const MAX_BODY_BYTES = 16_384;
 const SAFE_TOKEN = /^[a-z][a-z0-9-]{0,63}$/;
@@ -135,6 +149,11 @@ async function readBodyCapped(request: Request): Promise<string | null> {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // Drop over-limit reports silently (still 204, see header comment):
+  // no body read, no parse, no log.
+  if (!reportLimiter.consume(clientKey(request.headers)).allowed) {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
   try {
     const text = await readBodyCapped(request);
     if (text !== null) {

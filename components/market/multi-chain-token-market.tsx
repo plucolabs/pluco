@@ -61,11 +61,13 @@ import { LivePrice } from "@/components/market/live-price";
 import { formatBtc, readBitcoinBalance } from "@/lib/wallet/multichain";
 import {
   bitcoinKeyMatchesAddress,
+  parsePsbt,
   signPsbtP2wpkh,
   validateLifiBitcoinPsbt,
   type BitcoinPsbtSummary,
 } from "@/lib/wallet/bitcoin";
 import { broadcastBitcoinTransaction } from "@/lib/wallet/bitcoin-actions";
+import { conflictingLock, loadUtxoLocks, lockUtxos } from "@/lib/wallet/bitcoin-utxo-locks";
 import { recordWalletActivity, updateWalletActivity } from "@/lib/wallet/activity";
 import { loadChainConfig } from "@/lib/chain-config";
 import {
@@ -821,6 +823,12 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           throw new Error("The Bitcoin transaction changed since you reviewed the quote. Request a fresh quote and review it before signing.");
         }
         if (Date.now() - quoteAt > 30_000) throw new Error("The quote expired before signing. Request a fresh quote; no Bitcoin was sent.");
+        const psbtInputs = parsePsbt(psbtHex).tx.inputs;
+        const conflict = conflictingLock(loadUtxoLocks(bitcoinAddress), psbtInputs);
+        if (conflict) {
+          throw new Error("This quote spends Bitcoin already locked by a pending broadcast (" +
+            (conflict.spentBy ?? "unknown tx") + "). Wait for it to confirm, then request a fresh quote; nothing was signed.");
+        }
         setNotice(
           "Confirm the Bitcoin transaction in your wallet (Privy signs each input hash). " +
           "Total debit: " + formatBtc(summary.netDebitSats) + " BTC (" + summary.netDebitSats.toString() + " sats = quote " +
@@ -842,6 +850,17 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         } catch (broadcastError) {
           const message = broadcastError instanceof Error ? broadcastError.message : String(broadcastError);
           if (/rejected/i.test(message)) throw broadcastError;
+          lockUtxos(bitcoinAddress, psbtInputs, signed.txid);
+          recordWalletActivity(account, {
+            kind: "swap",
+            label: "Swap BTC to " + to.symbol + " on " + chainNameForId(to.chainId),
+            chainId: BITCOIN_CHAIN_ID,
+            toChainId: to.chainId,
+            txHash: signed.txid,
+            bridge: quote.toolDetails?.name,
+            status: "unknown",
+            settlement: "Bitcoin broadcast reply lost — check mempool.space.",
+          });
           setUnknownOutcome({ hash: signed.txid });
           setTxHash(signed.txid);
           throw new Error(
@@ -849,6 +868,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             signed.txid + " on mempool.space before retrying; signing stays locked until you confirm you checked."
           );
         }
+        lockUtxos(bitcoinAddress, psbtInputs, txid);
         recordWalletActivity(account, {
           kind: "swap",
           label: "Swap BTC to " + to.symbol + " on " + chainNameForId(to.chainId),
@@ -1182,7 +1202,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         <div className="mt-6 rounded-xl border border-line bg-ink p-4">
           <div className="flex items-center justify-between text-[11px] text-mute"><label htmlFor="swap-amount" className="inline-flex items-center gap-1.5">You pay</label><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />Balance: {fromBalance} {from.symbol}</span></div>
           <div className="mt-3 flex items-center gap-3">
-            <input id="swap-amount" inputMode="decimal" value={amount} onChange={(event) => { setAmount(event.target.value); invalidateQuote(); }} placeholder="0.0" className="min-w-0 flex-1 bg-transparent text-[26px] font-medium tracking-tight text-paper outline-none placeholder:text-mute" />
+            <input id="swap-amount" inputMode="decimal" aria-invalid={/valid amount|amount must|amount greater than zero/i.test(failure) || undefined} aria-describedby={/valid amount|amount must|amount greater than zero/i.test(failure) ? "swap-failure" : undefined} value={amount} onChange={(event) => { setAmount(event.target.value); invalidateQuote(); }} placeholder="0.0" className="min-w-0 flex-1 bg-transparent text-[26px] font-medium tracking-tight text-paper outline-none placeholder:text-mute" />
             <button type="button" onClick={() => { setPicker("from"); setPickerChainId(from.chainId); setQuery(""); }} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
               <TokenIcon symbol={from.symbol} address={from.address} size={24} logoUrl={isExplicitlyVerified(from.verificationStatus) ? from.logoURI : undefined} unverified={!isExplicitlyVerified(from.verificationStatus)} chain={chainKeyForId(from.chainId) ?? undefined} />{from.symbol}<ChevronDown size={14} aria-hidden="true" />
             </button>
@@ -1218,8 +1238,8 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           </select>
         </div>
 
-        {unverified && <div className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[11px] leading-5 text-amber-100"><div className="flex gap-2"><TriangleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" />A selected token is not explicitly verified (anything not verified is treated as unverified). Confirm the full contract address and understand the risk before trading. Its logo is not shown; a copied logo proves nothing.</div><label className="mt-3 flex min-h-11 items-start gap-2 py-2 text-amber-50"><input type="checkbox" checked={acknowledgeUnverified} onChange={(event) => { setAcknowledgeUnverified(event.target.checked); invalidateQuote(); }} className="mt-0.5 accent-white" /><span>I understand this token is unverified and may be unsafe or illiquid.</span></label></div>}
-        {failure && <p role="alert" className="mt-4 flex items-start gap-2.5 rounded-lg border border-red-400/25 bg-red-400/[.06] p-3 text-[12px] leading-5 text-red-200"><CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{failure}</span></p>}
+        {unverified && <div className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[11px] leading-5 text-amber-100"><div className="flex gap-2"><TriangleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" />A selected token is not explicitly verified (anything not verified is treated as unverified). Confirm the full contract address and understand the risk before trading. Its logo is not shown; a copied logo proves nothing.</div><label className="mt-3 flex min-h-11 items-start gap-2 py-2 text-amber-50"><input type="checkbox" aria-invalid={/acknowledge the unverified/i.test(failure) || undefined} aria-describedby={/acknowledge the unverified/i.test(failure) ? "swap-failure" : undefined} checked={acknowledgeUnverified} onChange={(event) => { setAcknowledgeUnverified(event.target.checked); invalidateQuote(); }} className="mt-0.5 accent-white" /><span>I understand this token is unverified and may be unsafe or illiquid.</span></label></div>}
+        {failure && <p id="swap-failure" role="alert" className="mt-4 flex items-start gap-2.5 rounded-lg border border-red-400/25 bg-red-400/[.06] p-3 text-[12px] leading-5 text-red-200"><CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{failure}</span></p>}
         {txHash && <p className="mt-3 text-[11px]"><a href={explorerTxUrl(from.chainId, txHash)} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1 text-mute underline underline-offset-4">View transaction on {fromChainName} explorer<ExternalLink size={14} aria-hidden="true" /></a></p>}
         {notice && <p role="status" className="mt-4 flex items-start gap-2.5 rounded-lg border border-line bg-paper/[.04] p-3 text-[12px] leading-5 text-body"><Check size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{notice}</span></p>}
         {pendingApproval && <div role="alert" className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[12px] leading-5 text-amber-100">
@@ -1348,7 +1368,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             {filtered.map((token) => <button key={token.chainId + ":" + token.address} type="button" onClick={() => selectToken(token)} className="flex min-w-0 w-full items-center justify-between gap-3 py-3 text-left hover:bg-paper/[.04]"><span className="min-w-0"><span className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-paper"><TokenIcon symbol={token.symbol} address={token.address} size={32} logoUrl={isExplicitlyVerified(token.verificationStatus) ? token.logoURI : undefined} unverified={!isExplicitlyVerified(token.verificationStatus)} chain={chainKeyForId(token.chainId) ?? undefined} /><span className="shrink-0">{token.symbol}</span> <span title={token.name} className="min-w-0 truncate font-normal text-mute">{token.name}</span></span><span className="mt-1 block break-all text-[9px] leading-4 text-faint">{isNativeAsset(token.chainId, token.address) ? "Native " + chainNameForId(token.chainId) + " token · " + token.symbol : token.address === BITCOIN_TOKEN_ADDRESS ? "Native Bitcoin · BTC" : token.address}</span></span><span className="shrink-0 text-right"><span className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-mute">{isExplicitlyVerified(token.verificationStatus) ? "Verified" : "Unverified"}</span></span></button>)}
             {!filtered.length && <p className="flex flex-col items-center gap-2 py-5 text-center text-[11px] text-mute">{loadingTokens ? "Loading the token list from " + chainNameForId(pickerChainId) + "…" : failure ? "Token list could not be loaded. " + failure : "No curated token matched. Add a contract address below."}</p>}
           </div>
-          <div className="mt-4 border-t border-line pt-4"><label htmlFor="custom-token-address" className="text-[11px] text-mute">Custom {chainNameForId(pickerChainId)} token address</label><div className="mt-2 flex gap-2"><input id="custom-token-address" value={customAddress} onChange={(event) => setCustomAddress(event.target.value)} placeholder="0x…" disabled={pickerChainId === BITCOIN_CHAIN_ID} className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 text-[11px] outline-none disabled:opacity-50" /><button type="button" disabled={pickerChainId === BITCOIN_CHAIN_ID} onClick={() => void addCustomToken()} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-line px-3 text-[11px] hover:bg-paper/[.06] disabled:opacity-50">Inspect &amp; select</button></div><p className="mt-2 text-[9px] leading-4 text-faint">Custom tokens are marked unverified, show no remote logo, and are selected directly by full address. Inspection reads metadata from the {chainNameForId(pickerChainId)} RPC (no wallet needed); it does not certify safety or liquidity. Confirm the full address before trading.</p></div>
+          <div className="mt-4 border-t border-line pt-4"><label htmlFor="custom-token-address" className="text-[11px] text-mute">Custom {chainNameForId(pickerChainId)} token address</label><div className="mt-2 flex gap-2"><input id="custom-token-address" aria-invalid={/valid .* token contract address/i.test(failure) || undefined} aria-describedby={/valid .* token contract address/i.test(failure) ? "custom-token-error" : undefined} value={customAddress} onChange={(event) => setCustomAddress(event.target.value)} placeholder="0x…" disabled={pickerChainId === BITCOIN_CHAIN_ID} className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 text-[11px] outline-none disabled:opacity-50" /><button type="button" disabled={pickerChainId === BITCOIN_CHAIN_ID} onClick={() => void addCustomToken()} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-line px-3 text-[11px] hover:bg-paper/[.06] disabled:opacity-50">Inspect &amp; select</button></div>{failure && /valid .* token contract address/i.test(failure) ? <p id="custom-token-error" role="alert" className="mt-2 text-[11px] leading-5 text-red-200">{failure}</p> : null}<p className="mt-2 text-[9px] leading-4 text-faint">Custom tokens are marked unverified, show no remote logo, and are selected directly by full address. Inspection reads metadata from the {chainNameForId(pickerChainId)} RPC (no wallet needed); it does not certify safety or liquidity. Confirm the full address before trading.</p></div>
         </div>
       </div>}
     </div>

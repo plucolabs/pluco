@@ -26,6 +26,16 @@ type Step = "intro" | "backup" | "passphrase" | "restore" | "done" | "restored";
 
 const inputClass = "focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper";
 
+/** Which field a validation error belongs to, for aria-invalid/describedby.
+ * Form-level failures (save/restore) return null and stay plain alerts. */
+function errorField(error: string | null): "seed" | "passphrase" | "confirm" | null {
+  if (!error) return null;
+  if (/seed phrase/i.test(error)) return "seed";
+  if (/do not match/i.test(error)) return "confirm";
+  if (/at least/i.test(error)) return "passphrase";
+  return null;
+}
+
 export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => void }) {
   const [step, setStep] = useState<Step>("intro");
   const [mnemonic, setMnemonic] = useState("");
@@ -309,7 +319,10 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
             <label className="grid gap-1 text-[12px] text-mute">
               Passphrase
               <input
+                id="embedded-passphrase"
                 type="password"
+                aria-invalid={errorField(error) === "passphrase" || undefined}
+                aria-describedby={errorField(error) === "passphrase" ? "embedded-wallet-error" : undefined}
                 value={passphrase}
                 onChange={(event) => setPassphrase(event.target.value)}
                 placeholder={`Passphrase (${MIN_PASSPHRASE_LENGTH}+ characters)`}
@@ -322,7 +335,10 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
             <label className="grid gap-1 text-[12px] text-mute">
               Repeat passphrase
               <input
+                id="embedded-passphrase-confirm"
                 type="password"
+                aria-invalid={errorField(error) === "confirm" || undefined}
+                aria-describedby={errorField(error) === "confirm" ? "embedded-wallet-error" : undefined}
                 value={confirm}
                 onChange={(event) => setConfirm(event.target.value)}
                 placeholder="Repeat passphrase"
@@ -333,7 +349,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
               />
             </label>
           </div>
-          {error ? <p role="alert" className="mt-3 text-[12.5px] text-gold">{error}</p> : null}
+          {error ? <p id="embedded-wallet-error" role="alert" className="mt-3 text-[12.5px] text-gold">{error}</p> : null}
           <div className="mt-4 flex flex-wrap gap-3">
             <button type="button" onClick={() => { setError(null); setStep("backup"); }} className="btn btn-secondary inline-flex items-center gap-1.5 text-[12px]">
               <ArrowLeft size={13} aria-hidden="true" /> Back
@@ -372,6 +388,9 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
           <label className="grid max-w-[480px] gap-1 text-[12px] text-mute">
             Seed phrase (12 or 24 words)
             <textarea
+              id="embedded-seed-phrase"
+              aria-invalid={errorField(error) === "seed" || undefined}
+              aria-describedby={errorField(error) === "seed" ? "embedded-wallet-error" : undefined}
               value={restorePhrase}
               onChange={(event) => setRestorePhrase(event.target.value)}
               rows={3}
@@ -387,7 +406,10 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
             <label className="grid gap-1 text-[12px] text-mute">
               New passphrase for this device
               <input
+                id="embedded-passphrase"
                 type="password"
+                aria-invalid={errorField(error) === "passphrase" || undefined}
+                aria-describedby={errorField(error) === "passphrase" ? "embedded-wallet-error" : undefined}
                 value={passphrase}
                 onChange={(event) => setPassphrase(event.target.value)}
                 placeholder={`New passphrase for this device (${MIN_PASSPHRASE_LENGTH}+ characters)`}
@@ -400,7 +422,10 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
             <label className="grid gap-1 text-[12px] text-mute">
               Repeat passphrase
               <input
+                id="embedded-passphrase-confirm"
                 type="password"
+                aria-invalid={errorField(error) === "confirm" || undefined}
+                aria-describedby={errorField(error) === "confirm" ? "embedded-wallet-error" : undefined}
                 value={confirm}
                 onChange={(event) => setConfirm(event.target.value)}
                 placeholder="Repeat passphrase"
@@ -411,7 +436,7 @@ export function EmbeddedWalletSetup({ onDone }: { onDone?: (address: string) => 
               />
             </label>
           </div>
-          {error ? <p role="alert" className="mt-3 text-[12.5px] text-gold">{error}</p> : null}
+          {error ? <p id="embedded-wallet-error" role="alert" className="mt-3 text-[12.5px] text-gold">{error}</p> : null}
           <div className="mt-4 flex flex-wrap gap-3">
             <button type="submit" disabled={busy} className="btn inline-flex items-center gap-2 text-[12px] disabled:opacity-50">
               {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <KeyRound size={13} aria-hidden="true" />} Restore wallet

@@ -784,6 +784,8 @@ export function WalletPanel() {
           <label className="sr-only" htmlFor="wallet-passphrase">Wallet passphrase</label>
           <input
             id="wallet-passphrase"
+            aria-invalid={/passphrase/i.test(error ?? "") || undefined}
+            aria-describedby={/passphrase/i.test(error ?? "") ? "wallet-panel-error" : undefined}
             type="password"
             value={passphrase}
             onChange={(event) => setPassphrase(event.target.value)}
@@ -795,7 +797,7 @@ export function WalletPanel() {
             {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <KeyRound size={13} aria-hidden="true" />} Unlock
           </button>
         </form>
-        {error ? <p role="alert" className="mt-3 text-[12.5px] text-gold">{error}</p> : null}
+        {error ? <p id="wallet-panel-error" role="alert" className="mt-3 text-[12.5px] text-gold">{error}</p> : null}
       </div>
     );
   }
@@ -1015,6 +1017,8 @@ export function WalletPanel() {
           <label className="sr-only" htmlFor="wallet-token-address">Token contract address</label>
           <input
             id="wallet-token-address"
+            aria-invalid={/token contract address|already in your balances|did not answer as an ERC-20/i.test(error ?? "") || undefined}
+            aria-describedby={/token contract address|already in your balances|did not answer as an ERC-20/i.test(error ?? "") ? "wallet-panel-error" : undefined}
             value={tokenAddress}
             onChange={(event) => setTokenAddress(event.target.value)}
             placeholder="Token contract address"
@@ -1395,7 +1399,7 @@ export function WalletPanel() {
           ) : null}
         </p>
       ) : null}
-      {error ? <p role="alert" className="sticky bottom-4 z-30 rounded-2xl border border-line bg-surface/95 px-4 py-3 text-[12.5px] text-gold shadow-lg backdrop-blur">{error}</p> : null}
+      {error ? <p id="wallet-panel-error" role="alert" className="sticky bottom-4 z-30 rounded-2xl border border-line bg-surface/95 px-4 py-3 text-[12.5px] text-gold shadow-lg backdrop-blur">{error}</p> : null}
     </div>
   );
 }

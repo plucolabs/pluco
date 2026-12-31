@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { BookOpen, CheckCircle2, ImagePlus, Loader2, TriangleAlert, UploadCloud } from "lucide-react";
 import { uploadArtworkAndMetadata } from "@/lib/artwork-storage";
-import { parseTraitsWithWarnings, validateArtworkFile, validateArtworkFileContents } from "@/lib/artwork";
+import { parseTraitsWithWarnings, UPLOAD_QUOTA, validateArtworkFile, validateArtworkFileContents } from "@/lib/artwork";
 import { useWallet } from "@/components/account/wallet-provider";
 import { ensureWalletSupabaseSession } from "@/lib/wallet-session";
 
@@ -49,6 +49,13 @@ export function ArtworkUploader({
   const [uploaded, setUploaded] = useState<UploadedSummary | null>(null);
 
   const parsedTraits = useMemo(() => parseTraitsWithWarnings(traits), [traits]);
+  const formId = useId();
+  const traitsWarningId = formId + "-traits-warning";
+  const statusId = formId + "-status";
+  // File-choice failures belong to the file picker; progress, success and
+  // wallet-level messages stay a plain status.
+  const statusIsFileError = /choose|selected image|selected file|must be 10 MB|empty\./i.test(status);
+  const statusIsError = statusIsFileError || /failed|connect your wallet/i.test(status);
   const locked = busy || disabled;
 
   useEffect(() => {
@@ -71,7 +78,14 @@ export function ArtworkUploader({
     if (next) {
       const issue = validateArtworkFile(next);
       if (issue) setStatus(issue);
-      else if (!uploaded) setStatus("");
+      else {
+        if (!uploaded) setStatus("");
+        // Magic-byte moderation as soon as the file is chosen, so a
+        // blocked executable/SVG/script is named before any signing.
+        void validateArtworkFileContents(next).then((contentIssue) => {
+          if (contentIssue) setStatus((current) => current || contentIssue);
+        });
+      }
     }
   }
 
@@ -142,10 +156,10 @@ export function ArtworkUploader({
 
       <label className="mt-3 block">
         <span className="text-xs text-body">Traits <span className="text-faint">(optional, one per line as Type: Value)</span></span>
-        <textarea value={traits} disabled={locked} onChange={(event) => { invalidateUploaded(); setTraits(event.target.value); }} rows={3} placeholder={"Background: Obsidian\nFinish: Matte"} className="focus-ring mt-2 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper disabled:opacity-50" />
+        <textarea value={traits} disabled={locked} aria-invalid={parsedTraits.warnings.length > 0 || undefined} aria-describedby={parsedTraits.warnings.length ? traitsWarningId : undefined} onChange={(event) => { invalidateUploaded(); setTraits(event.target.value); }} rows={3} placeholder={"Background: Obsidian\nFinish: Matte"} className="focus-ring mt-2 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper disabled:opacity-50" />
       </label>
       {parsedTraits.warnings.length ? (
-        <div role="alert" className="mt-2 border border-line bg-surface p-3">
+        <div id={traitsWarningId} role="alert" className="mt-2 border border-line bg-surface p-3">
           <p className="flex items-center gap-1.5 text-[11px] font-medium text-gold"><TriangleAlert size={13} aria-hidden="true" />These trait lines will not be included:</p>
           <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] leading-5 text-body">
             {parsedTraits.warnings.map((warning) => <li key={warning}>{warning}</li>)}
@@ -159,6 +173,9 @@ export function ArtworkUploader({
       <input
         ref={inputRef}
         type="file"
+        aria-label="Artwork image"
+        aria-invalid={statusIsFileError || undefined}
+        aria-describedby={statusIsFileError ? statusId : undefined}
         accept="image/png,image/jpeg,image/webp,image/gif"
         className="sr-only"
         disabled={locked}
@@ -167,7 +184,7 @@ export function ArtworkUploader({
           event.currentTarget.value = "";
         }}
       />
-      <button type="button" disabled={locked} onClick={() => inputRef.current?.click()} className="focus-ring mt-3 flex w-full items-center gap-3 rounded-lg border border-dashed border-line-strong p-3 text-left transition hover:border-paper/50 disabled:opacity-50">
+      <button type="button" disabled={locked} aria-describedby={statusIsFileError ? statusId : undefined} onClick={() => inputRef.current?.click()} className="focus-ring mt-3 flex w-full items-center gap-3 rounded-lg border border-dashed border-line-strong p-3 text-left transition hover:border-paper/50 disabled:opacity-50">
         {preview ? (
           <Image src={preview} alt="Artwork preview" width={64} height={64} unoptimized className="h-16 w-16 rounded-md object-cover" />
         ) : (
@@ -175,7 +192,7 @@ export function ArtworkUploader({
         )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs font-medium text-paper">{file?.name || "Choose artwork image"}</span>
-          <span className="mt-1 block text-[11px] text-faint">PNG, JPEG, WebP or GIF · maximum 10 MB</span>
+          <span className="mt-1 block text-[11px] text-faint">PNG, JPEG, WebP or GIF · maximum 10 MB · executables and script-bearing files are blocked · account quota {UPLOAD_QUOTA.maxObjects} files / {Math.round(UPLOAD_QUOTA.maxTotalBytes / (1024 * 1024))} MB, {UPLOAD_QUOTA.maxObjectsPerDay} files per day</span>
         </span>
         <UploadCloud size={16} aria-hidden="true" className="shrink-0 text-body" />
       </button>
@@ -199,7 +216,7 @@ export function ArtworkUploader({
         </div>
       ) : null}
 
-      {status ? <p role="status" aria-live="polite" className="mt-3 text-xs leading-5 text-body">{status}</p> : null}
+      {status ? <p id={statusId} role={statusIsError ? "alert" : "status"} className="mt-3 text-xs leading-5 text-body">{status}</p> : null}
       <p className="mt-3 text-[11px] leading-5 text-faint">Files are stored in PLUCO’s public artwork bucket, under your wallet account (the first upload asks for one free sign-in signature); your connected wallet separately approves the mint transaction. See the <a href="/docs" className="link-underline inline-flex items-center gap-1 text-body"><BookOpen size={14} aria-hidden="true" />documentation</a> for details.</p>
     </div>
   );

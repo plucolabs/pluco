@@ -29,6 +29,12 @@
   --glass-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));
 }
 
+/* Component rules are layered so Tailwind utilities at the call site
+   win over them (unlayered, e.g. .wrap padding and .text-gold weight
+   silently beat padding/font utilities). Rules that must override
+   utilities carry !important; the 44px touch floor below stays
+   unlayered for the same reason. */
+@layer components {
 header {
   /* 0.86 keeps --body and --mute at AA over a white image behind the blurred
      glass (0.58 measured 3.16:1 for --body); prefers-reduced-transparency
@@ -89,7 +95,10 @@ form[role="search"] button {
 .btn-secondary {
   min-height: 44px;
 }
+}
 
+/* Deliberately UNLAYERED (see header note): this floor must beat the
+   layered size utilities it corrects. */
 /* The compact spacing unit (3.5px) would shrink h-11/w-11 utilities to
    38.5px; re-assert the 44px tap floor in px for the size utilities
    components use as touch targets. Visual padding/type still shrink. */
@@ -100,6 +109,7 @@ form[role="search"] button {
   min-width: 44px;
 }
 
+@layer components {
 /* Secondary buttons keep the dark lens body so paper text stays legible over
    bright artwork (the white-over-white wash measured 1.1:1 on white). */
 .btn-secondary {
@@ -224,4 +234,5 @@ form[role="search"] button::after {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
+}
 }

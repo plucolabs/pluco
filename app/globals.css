@@ -77,39 +77,43 @@
   --color-danger: var(--danger);
 }
 
-* { box-sizing: border-box; }
-
-html {
-  scroll-behavior: smooth;
-  background: var(--ink);
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  color-scheme: dark;
-}
-
-body {
-  margin: 0;
-  background: var(--ink);
-  color: var(--paper);
-  font-family: var(--font-body), system-ui, Arial, sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
-  overflow-x: hidden;
-}
-
-h1, h2, h3, h4 {
-  font-family: var(--font-heading), system-ui, Arial, sans-serif;
-  letter-spacing: -0.035em;
-  font-weight: 600;
-  margin: 0;
-}
-
-p { margin: 0; }
-button, input, select, textarea { font: inherit; }
-img { display: block; }
-::selection { background: #f5f5f3; color: #050505; }
-
+/* Base element rules live in @layer base: unlayered, the h1-h4 margin
+   and weight (and p/img rules) would beat every Tailwind utility, so
+   e.g. an h2 with mt-2/font-bold silently lost both. Layered, utilities
+   win exactly as written at the call site. */
 @layer base {
+  * { box-sizing: border-box; }
+
+  html {
+    scroll-behavior: smooth;
+    background: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    background: var(--ink);
+    color: var(--paper);
+    font-family: var(--font-body), system-ui, Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-heading), system-ui, Arial, sans-serif;
+    letter-spacing: -0.035em;
+    font-weight: 600;
+    margin: 0;
+  }
+
+  p { margin: 0; }
+  button, input, select, textarea { font: inherit; }
+  img { display: block; }
+  ::selection { background: #f5f5f3; color: #050505; }
+
   main {
     display: block;
     width: 100%;
@@ -120,6 +124,7 @@ img { display: block; }
   }
 }
 
+@layer components {
 .wrap { width: 100%; max-width: 1440px; margin-inline: auto; padding-inline: 20px; }
 
 /* Compact marketplace rhythm and restrained, accessible motion. */
@@ -183,6 +188,7 @@ img { display: block; }
 }
 .grid-noise { background-image: radial-gradient(var(--grain) 1px, transparent 1px); background-size: 26px 26px; }
 .edge-fade { background: linear-gradient(to bottom, var(--edge), transparent); }
+}
 
 @layer components {
   /* Liquid Glass surface: used by buttons, nav pills, chips and floating bars. */
@@ -244,6 +250,7 @@ img { display: block; }
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: 0.875rem; }
 }
 
+@layer components {
 /* ---- Landing and editorial polish ---- */
 @keyframes pluco-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
 .rise { animation: pluco-rise .7s cubic-bezier(.2,.8,.2,1) both; }
@@ -449,3 +456,4 @@ img { display: block; }
 }
 .skip-link:focus-visible { top: 14px; }
 table th { letter-spacing: .01em; }
+}

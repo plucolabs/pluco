@@ -18,6 +18,7 @@ import { OwnershipHistory } from "@/components/market/ownership-history";
 import { ActivityTable } from "@/components/market/activity-table";
 import { PriceSpark } from "@/components/market/price-chart";
 import { useWallet } from "@/components/account/wallet-provider";
+import { trackWalletActivity } from "@/lib/wallet/activity";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { basescanAddress, readMarketFee } from "@/lib/onchain";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
@@ -33,6 +34,7 @@ import {
 import { metadataMutabilityWarning } from "@/lib/market/uri";
 import { GatewayImg } from "@/components/ui/gateway-img";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace } from "@/lib/tx-errors";
+import { ensureTokenApproval, estimateGasWei, readNftApproval, requireGasBalance, staticCallOrThrow } from "@/lib/market/trade-preflight";
 import { ACTIVITY_WINDOW_LABEL, CATALOG_SCAN_NOTE } from "@/lib/market/collection-stats";
 import { ArtworkUnavailable } from "@/components/market/generative-tile";
 import { ListingManager } from "@/components/market/listing-manager";
@@ -45,6 +47,12 @@ import { XIcon } from "@/components/ui/brand-icons";
 import { SITE_ORIGIN } from "@/lib/seo";
 
 const marketInterface = new Interface(["function buy(uint256 listingId)"]);
+const NFT_PREFLIGHT_ABI = [
+  "function ownerOf(uint256 tokenId) view returns (address)",
+  "function getApproved(uint256 tokenId) view returns (address)",
+  "function isApprovedForAll(address owner, address operator) view returns (bool)",
+  "function approve(address to, uint256 tokenId)",
+];
 
 function TraitGrid({ item, siblings }: { item: MarketItem; siblings: MarketItem[] }) {
   if (!item.traits.length) {
@@ -302,7 +310,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         throw new Error("This listing no longer matches the item shown. Purchase aborted.");
       }
       if (config.registry) {
-        const registry = new Contract(config.registry, ["function isActive(address) view returns (bool)"], wallet);
+        const registry = new Contract(config.registry, ["function isActive(address) view returns (bool)"], getBaseProvider());
         const active = await registry.isActive(item.collectionKey);
         if (!active) throw new Error("Collection is delisted in the registry. Purchase aborted.");
       }
@@ -314,26 +322,41 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         data,
         value: ethPayment ? "0x" + BigInt(priceAmount).toString(16) : "0x0",
       };
+      // NFT-side preflight before any token approval is requested: the
+      // seller must still own the token and the marketplace must still
+      // be approved to transfer it, or buy() would revert after the
+      // buyer already granted an ERC-20 allowance.
+      const nftRead = new Contract(item.collectionKey, NFT_PREFLIGHT_ABI, getBaseProvider());
+      const currentOwner = String(await nftRead.ownerOf(BigInt(item.tokenId)));
+      if (currentOwner.toLowerCase() !== freshSeller.toLowerCase()) {
+        throw new Error("The seller no longer owns this token (owner is now " + currentOwner + "), so this listing cannot settle. Purchase aborted — nothing was sent.");
+      }
+      const marketplaceApproved = await readNftApproval({
+        nft: nftRead as never, tokenId: BigInt(item.tokenId),
+        owner: freshSeller, operator: settlementMarketplace,
+      });
+      if (!marketplaceApproved) {
+        throw new Error("The seller has not approved the marketplace to transfer this token, so a purchase would revert onchain. Purchase aborted — nothing was sent and no token approval was requested. The seller needs to re-approve or relist.");
+      }
       if (!ethPayment) {
-        // ERC-20 settlement: exact-amount approval first (persists until
-        // spent/revoked), then re-verify the listing before buying.
+        // ERC-20 settlement: balance + allowance preflight, exact-amount
+        // approval when short (simulated, false-return checked,
+        // allowance re-read), then re-verify the listing before buying.
         const token = new Contract(freshDecoded.paymentToken, [...ERC20_ABI], signer);
-        const [tokenBalance, allowance] = await Promise.all([
-          token.balanceOf(account).then((v: bigint) => BigInt(v)),
-          token.allowance(account, settlementMarketplace).then((v: bigint) => BigInt(v)),
-        ]);
-        if (tokenBalance < BigInt(priceAmount)) {
-          throw new Error("Insufficient balance: this piece costs " + formatPaymentAmount(BigInt(priceAmount), freshDecoded.paymentToken) + " and your wallet holds " + formatPaymentAmount(tokenBalance, freshDecoded.paymentToken) + ". Nothing was sent.");
-        }
-        if (allowance < BigInt(priceAmount)) {
-          setNotice("Approving exactly " + formatPaymentAmount(BigInt(priceAmount), freshDecoded.paymentToken) + " for the marketplace. That approval persists until spent or revoked, including if the purchase then fails.");
-          await token.approve.staticCall(settlementMarketplace, BigInt(priceAmount));
-          await assertNow();
-          const approval = await token.approve(settlementMarketplace, BigInt(priceAmount));
-          sentHash = approval.hash;
-          setTransactionHash(approval.hash);
-          const approvalReceipt = await waitForReceipt(approval, "Token approval");
-          if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("Token approval did not confirm.");
+        const approval = await ensureTokenApproval({
+          token: token as never,
+          account,
+          spender: settlementMarketplace,
+          amount: BigInt(priceAmount),
+          amountText: formatPaymentAmount(BigInt(priceAmount), freshDecoded.paymentToken),
+          formatAmount: (value) => formatPaymentAmount(value, freshDecoded.paymentToken),
+          purpose: "purchase",
+          assertNow,
+          waitReceipt: (tx, label) => waitForReceipt(tx as never, label),
+          onNotice: setNotice,
+          onSubmitted: (hash) => { sentHash = hash; setTransactionHash(hash); trackWalletActivity(account, "approval", "Approve payment token on Base", hash); },
+        });
+        if (approval.approvedNow) {
           const after = decodeListingTuple(await marketRead.listings(item.listingId));
           if (!after || !after.active || after.price !== BigInt(priceAmount) ||
               after.paymentToken.toLowerCase() !== freshDecoded.paymentToken.toLowerCase()) {
@@ -351,27 +374,26 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
         setShortfall({ neededWei: check.neededWei.toString(), balanceWei: balanceWei.toString(), gasWei: null, shortfallWei: check.shortfallWei.toString() });
         throw new Error("Insufficient balance: this piece costs " + formatEther(priceWei) + " ETH plus Base gas, and your wallet holds " + formatEther(balanceWei) + " ETH. Fund your wallet below — nothing was sent.");
       }
-      await provider.request({ method: "eth_call", params: [tx, "latest"] });
-      let gasWei: bigint | null = null;
-      try {
-        const [gasUnits, feeData] = await Promise.all([
-          signer.estimateGas(tx),
-          readProvider.getFeeData(),
-        ]);
-        const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
-        if (gasPrice) gasWei = gasUnits * gasPrice;
-      } catch {
-        gasWei = null; // estimate unavailable: preflight stays price-only, labelled as such
-      }
+      await staticCallOrThrow("Purchase", () =>
+        readProvider.call({ from: account, to: settlementMarketplace, data, value: BigInt(tx.value) }));
+      const gasWei = await estimateGasWei(
+        () => signer.estimateGas(tx),
+        () => readProvider.getFeeData()
+      );
       const check = buyPreflight(balanceWei, priceWei, gasWei);
       if (!check.ok) {
         setShortfall({ neededWei: check.neededWei.toString(), balanceWei: balanceWei.toString(), gasWei: gasWei?.toString() ?? null, shortfallWei: check.shortfallWei.toString() });
         throw new Error("Insufficient balance for price plus estimated gas: you need about " + formatEther(check.neededWei) + " ETH and hold " + formatEther(balanceWei) + " ETH (short " + formatEther(check.shortfallWei) + " ETH). Fund your wallet below — nothing was sent.");
       }
+      // Gas must be payable from what remains after the price (for
+      // ERC-20 listings, from the whole ETH balance): an unknown gas
+      // estimate with nothing left for gas fails here, not in-wallet.
+      requireGasBalance(balanceWei - priceWei, gasWei, (wei) => formatEther(wei), "complete this purchase");
       await assertNow(); // chain + account immediately before signing
       const sent = await signer.sendTransaction(tx);
       sentHash = sent.hash;
       setTransactionHash(sent.hash);
+      trackWalletActivity(account, "buy", "Buy item on Base", sent.hash);
       setNotice("Transaction submitted.");
       const receipt = await waitForReceipt(sent, "Purchase");
       if (!receipt || receipt.status !== 1) throw new Error("Purchase transaction was not confirmed successfully.");

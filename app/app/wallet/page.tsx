@@ -750,6 +750,13 @@ export default function AppWallet() {
                           ? (bitcoin.error || "Could not read the Bitcoin balance right now.")
                           : "Reading confirmed balance from mempool.space…"}
                     </p>
+                    {bitcoin.state === "ready" && bitcoin.stats && bitcoin.stats.pendingSats !== null && bitcoin.stats.pendingSats !== 0n ? (
+                      <p role="status" className="num mt-1 text-[11px] leading-5 text-gold">
+                        {bitcoin.stats.pendingSats > 0n ? "+" : "−"}{formatBtc(bitcoin.stats.pendingSats > 0n ? bitcoin.stats.pendingSats : -bitcoin.stats.pendingSats)} BTC pending in the mempool
+                        {bitcoin.stats.pendingTxCount ? " (" + bitcoin.stats.pendingTxCount + " unconfirmed transaction" + (bitcoin.stats.pendingTxCount === 1 ? "" : "s") + ")" : ""}
+                        {" "}· total incl. pending {formatBtc(bitcoin.stats.totalBalanceSats)} BTC · only confirmed BTC can be sent
+                      </p>
+                    ) : null}
                     {bitcoin.state === "ready" && bitcoin.stats && bitcoin.stats.balanceSats >= 0n ? (
                       <p className="num mt-1 text-[11px] text-mute">
                         {bitcoin.stats.balanceSats === 0n

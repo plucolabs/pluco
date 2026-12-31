@@ -12,7 +12,7 @@
  * reviewed transaction is the exact one signed.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ExternalLink, Loader2, RefreshCw, Send } from "lucide-react";
 import { BITCOIN_EXPLORER } from "@/lib/chains";
 import {
@@ -33,6 +33,7 @@ import {
   fetchBitcoinUtxos,
 } from "@/lib/wallet/bitcoin-actions";
 import { recordWalletActivity } from "@/lib/wallet/activity";
+import { lockUtxos, lockedOutpointKeys, pruneUtxoLocks } from "@/lib/wallet/bitcoin-utxo-locks";
 import { BITCOIN_CHAIN_ID } from "@/lib/chains";
 import { tokenAmountUsd, usdToTokenAmount } from "@/lib/wallet/send-helpers";
 import { formatTokenPrice } from "@/lib/token-prices";
@@ -47,6 +48,15 @@ type ReviewedSend = {
 
 function errorText(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message ? cause.message : fallback;
+}
+
+/** Which field a send error belongs to, for aria-invalid/describedby.
+ * Fee/broadcast failures return null and stay a plain alert. */
+function errorField(error: string | null): "recipient" | "amount" | null {
+  if (!error) return null;
+  if (/recipient|Bitcoin address|destination/i.test(error)) return "recipient";
+  if (/amount|balance|Max|does not cover/i.test(error)) return "amount";
+  return null;
 }
 
 function feesLine(rates: BitcoinFeeRates): string {
@@ -88,6 +98,9 @@ export function BitcoinSend({
   const [notice, setNotice] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const formId = useId();
+  const recipientId = formId + "-recipient";
+  const errorId = formId + "-error";
 
   const keyReady = Boolean(publicKey && bitcoinKeyMatchesAddress(publicKey, address));
   const usable = keyReady && !unavailable;
@@ -164,8 +177,10 @@ export function BitcoinSend({
       }
       const feeRate = rates[speed];
       const utxos = await fetchBitcoinUtxos(address);
+      pruneUtxoLocks(address, utxos);
       const plan = planBitcoinSend({
         utxos,
+        lockedOutpoints: lockedOutpointKeys(address),
         recipientScript,
         changeScript: p2wpkhScript(publicKey),
         amountSats,
@@ -199,6 +214,7 @@ export function BitcoinSend({
         const message = errorText(broadcastError, "Bitcoin broadcast failed.");
         if (/rejected/i.test(message)) throw broadcastError;
         setTxHash(signed.txid);
+        lockUtxos(address, review.plan.tx.inputs, signed.txid);
         if (account) {
           recordWalletActivity(account, {
             kind: "bitcoin-send",
@@ -215,6 +231,7 @@ export function BitcoinSend({
         );
       }
       setTxHash(txid);
+      lockUtxos(address, review.plan.tx.inputs, txid);
       if (account) {
         recordWalletActivity(account, {
           kind: "bitcoin-send",
@@ -253,7 +270,9 @@ export function BitcoinSend({
         feeRates ? Promise.resolve(feeRates) : fetchBitcoinFeeRates(),
       ]);
       if (!feeRates) setFeeRates(rates);
-      const confirmed = utxos.filter((utxo) => utxo.confirmed);
+      pruneUtxoLocks(address, utxos);
+      const locked = lockedOutpointKeys(address);
+      const confirmed = utxos.filter((utxo) => utxo.confirmed && !locked.has(utxo.txid.toLowerCase() + ":" + utxo.vout));
       const total = confirmed.reduce((sum, utxo) => sum + utxo.value, 0n);
       // Estimate: ~11 vB overhead + 68 vB/input + 31 vB/output (no change
       // output at max). The review step plans the exact fee; if the
@@ -311,9 +330,12 @@ export function BitcoinSend({
           className="mt-4 grid max-w-[480px] gap-3"
           onSubmit={(event) => { event.preventDefault(); if (!review) void reviewSend(); }}
         >
-          <label className="grid gap-1 text-[12px] text-mute">
+          <label className="grid gap-1 text-[12px] text-mute" htmlFor={recipientId}>
             Recipient Bitcoin address
             <input
+              id={recipientId}
+              aria-invalid={errorField(error) === "recipient" || undefined}
+              aria-describedby={errorField(error) === "recipient" ? errorId : undefined}
               value={to}
               onChange={(event) => { setTo(event.target.value); clearReview(); }}
               placeholder="bc1…"
@@ -348,6 +370,8 @@ export function BitcoinSend({
             </span>
             <input
               id="btc-send-amount"
+              aria-invalid={errorField(error) === "amount" || undefined}
+              aria-describedby={errorField(error) === "amount" ? errorId : undefined}
               value={amount}
               onChange={(event) => { setAmount(event.target.value); clearReview(); }}
               placeholder="0.0001"
@@ -436,13 +460,13 @@ export function BitcoinSend({
           ) : null}
 
           <p className="text-[11px] leading-5 text-faint">
-            Only confirmed UTXOs are spent and the change returns to this wallet. Nothing is signed until you confirm above;
+            Only confirmed, unlocked UTXOs are spent (coins from a pending broadcast stay locked until it confirms) and the change returns to this wallet. Nothing is signed until you confirm above;
             Privy asks you to approve the exact transaction hashes.
           </p>
         </form>
       ) : null}
 
-      {error ? <p role="alert" className="mt-3 max-w-[520px] break-words text-[12px] leading-5 text-gold">{error}</p> : null}
+      {error ? <p id={errorId} role="alert" className="mt-3 max-w-[520px] break-words text-[12px] leading-5 text-gold">{error}</p> : null}
       {notice ? (
         <p role="status" className="mt-3 max-w-[520px] break-words text-[12px] leading-5 text-body">
           {notice}

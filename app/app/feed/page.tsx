@@ -48,7 +48,7 @@ export default function AppFeed() {
                 </span>
                 {item.priceEth !== null ? (
                   <span className="num flex shrink-0 items-center gap-1 text-[12.5px] text-body">
-                    <EthIcon size={11} />
+                    <EthIcon size={11} /><span className="sr-only">ETH</span>
                     {formatEth(item.priceEth)}
                   </span>
                 ) : (

@@ -9,7 +9,7 @@
  * from the banner and from every token's own artwork.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { uploadCollectionProfile } from "@/lib/artwork-storage";
 import { isSquareDimensions, squareCropRect, validateArtworkFile } from "@/lib/artwork";
@@ -136,6 +136,10 @@ function ImagePicker({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [issue, setIssue] = useState("");
+  // The center-crop note is information, not an error: it announces as a
+  // status and must not mark the picker invalid.
+  const [issueIsError, setIssueIsError] = useState(false);
+  const issueId = useId();
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : ""), [file]);
   useEffect(() => {
     if (!preview) return;
@@ -153,12 +157,15 @@ function ImagePicker({
         accept="image/png,image/jpeg,image/webp,image/gif"
         className="sr-only"
         aria-label={label}
+        aria-invalid={(issue && issueIsError) || undefined}
+        aria-describedby={issue ? issueId : undefined}
         onChange={(event) => {
           const next = event.currentTarget.files?.[0] ?? null;
           event.currentTarget.value = "";
           if (!next) return;
           const problem = validateArtworkFile(next);
           setIssue(problem ?? "");
+          setIssueIsError(Boolean(problem));
           if (problem) return;
           if (!square) {
             onChange(next);
@@ -167,14 +174,15 @@ function ImagePicker({
           void cropToSquareFile(next)
             .then((cropped) => {
               onChange(cropped);
-              if (cropped !== next) setIssue("Center-cropped to a square (1:1) — that is how it will show everywhere.");
+              if (cropped !== next) { setIssue("Center-cropped to a square (1:1) — that is how it will show everywhere."); setIssueIsError(false); }
             })
-            .catch((error) => setIssue(error instanceof Error ? error.message : "Could not read that image."));
+            .catch((error) => { setIssue(error instanceof Error ? error.message : "Could not read that image."); setIssueIsError(true); });
         }}
       />
       <button
         type="button"
         aria-label={shown ? "Replace " + label.toLowerCase() : "Choose " + label.toLowerCase()}
+        aria-describedby={issue ? issueId : undefined}
         onClick={() => inputRef.current?.click()}
         className={
           "focus-ring mt-2 flex w-full items-center justify-center overflow-hidden rounded-xl border border-dashed border-line-strong bg-ink/40 transition hover:border-paper/50 " +
@@ -186,7 +194,7 @@ function ImagePicker({
           <img src={shown} alt={label + " preview"} className="size-full object-cover" />
         ) : (
           <span className="flex flex-col items-center gap-1.5 p-4 text-center">
-            <ImagePlus size={18} className="text-faint" />
+            <ImagePlus size={18} className="text-faint" aria-hidden="true" />
             <span className="text-[11px] leading-4 text-faint">{hint}</span>
           </span>
         )}
@@ -204,7 +212,7 @@ function ImagePicker({
           </button>
         </div>
       ) : null}
-      {issue ? <p role="alert" className="mt-1.5 text-[11px] text-gold">{issue}</p> : null}
+      {issue ? <p id={issueId} role={issueIsError ? "alert" : "status"} className="mt-1.5 text-[11px] text-gold">{issue}</p> : null}
     </div>
   );
 }

@@ -16,6 +16,7 @@ import Link from "next/link";
 import { BrowserProvider, Contract, formatEther } from "ethers";
 import { ArrowDownToLine, ArrowUpRight, Check, Circle, Copy, Eye, EyeOff, Images, Loader2, Pause, Play, Plus, RefreshCw, Save, Settings2, X } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
+import { trackWalletActivity } from "@/lib/wallet/activity";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { BASE_MAINNET, isAddress, loadChainConfig } from "@/lib/chain-config";
 import { BASE_USDC_ADDRESS, formatPaymentAmount } from "@/lib/contracts";
@@ -366,6 +367,7 @@ export function CreatorStudio() {
       const tx = await action();
       submittedHash = tx.hash;
       setTxHash(tx.hash);
+      trackWalletActivity(account, "market", label + " on Base", tx.hash);
       setNotice("Transaction submitted. Waiting for Base confirmation…");
       const receipt = await waitForReceipt(tx);
       if (!receipt) {
@@ -444,6 +446,7 @@ export function CreatorStudio() {
       await collection.setContractURI.staticCall(profileRetry.uri);
       const tx = await collection.setContractURI(profileRetry.uri);
       setTxHash(tx.hash);
+      trackWalletActivity(account, "launch", "Set collection artwork (contractURI) on Base", tx.hash);
       const receipt = await waitForReceipt(tx);
       if (!receipt) {
         storeUnknownLock({ hash: tx.hash, action: "contractURI", scope: "studio", createdAt: Date.now() });
@@ -481,6 +484,7 @@ export function CreatorStudio() {
       await registry.setMetadataURI.staticCall(row.address, uri);
       const tx = await registry.setMetadataURI(row.address, uri);
       setTxHash(tx.hash);
+      trackWalletActivity(account, "launch", "Update collection profile on Base", tx.hash);
       setNotice("Profile published. Confirming the registry update on Base…");
       const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Registry update did not confirm.");
@@ -506,6 +510,7 @@ export function CreatorStudio() {
           await collection.setContractURI.staticCall(uri);
           const uriTx = await collection.setContractURI(uri);
           setTxHash(uriTx.hash);
+          trackWalletActivity(account, "launch", "Set collection artwork (contractURI) on Base", uriTx.hash);
           const uriReceipt = await waitForReceipt(uriTx);
           if (!uriReceipt || uriReceipt.status !== 1) throw new Error("contractURI update did not confirm.");
           clearProfileRetry();
@@ -640,6 +645,7 @@ export function CreatorStudio() {
       await registry.register.staticCall(target, name, importCategory.trim() || "Digital Art", metadataURI);
       const tx = await registry.register(target, name, importCategory.trim() || "Digital Art", metadataURI);
       setTxHash(tx.hash);
+      trackWalletActivity(account, "launch", "Register collection on Base", tx.hash);
       setNotice("Registration submitted. Waiting for Base confirmation…");
       const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Registration did not confirm.");
@@ -657,6 +663,7 @@ export function CreatorStudio() {
           const collection = await signerContract(target, COLLECTION_WRITE);
           await collection.setContractURI.staticCall(metadataURI);
           const uriTx = await collection.setContractURI(metadataURI);
+          trackWalletActivity(account, "launch", "Set collection artwork (contractURI) on Base", uriTx.hash);
           await waitForReceipt(uriTx);
           done += " Collection artwork also set onchain via contractURI.";
         } catch {
@@ -708,7 +715,7 @@ export function CreatorStudio() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href="/launch" className="btn"><Plus size={14} /> New collection</Link>
+          <Link href="/launch" className="btn"><Plus size={14} aria-hidden="true" /> New collection</Link>
           <Link href="/mint" className="btn-secondary"><Plus size={14} aria-hidden="true" /> Create item</Link>
           <button type="button" onClick={() => void refresh()} disabled={loading} className="btn-secondary disabled:opacity-50">
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} aria-hidden="true" /> Refresh
@@ -1012,7 +1019,7 @@ export function CreatorStudio() {
 
         {loading && collections.length === 0 ? (
           <p className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-6 text-sm text-mute" role="status">
-            <Loader2 size={14} className="animate-spin" /> Reading your collections from Base…
+            <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Reading your collections from Base…
           </p>
         ) : loadError && collections.length === 0 ? (
           <div role="alert" className="rounded-2xl border border-line bg-surface p-6">
@@ -1115,12 +1122,12 @@ export function CreatorStudio() {
                                 : "Create item";
                           return gate ? (
                             <span className="inline-flex flex-col items-start gap-0.5">
-                              <span aria-disabled="true" className="btn-secondary cursor-not-allowed opacity-40"><Plus size={13} /> Create item</span>
+                              <span aria-disabled="true" className="btn-secondary cursor-not-allowed opacity-40"><Plus size={13} aria-hidden="true" /> Create item</span>
                               <span className="text-[10.5px] text-faint">{gate}</span>
                             </span>
                           ) : (
                             <span className="inline-flex flex-col items-start gap-0.5">
-                              <Link href={"/mint?collection=" + row.address} className="btn-secondary"><Plus size={13} /> {label}</Link>
+                              <Link href={"/mint?collection=" + row.address} className="btn-secondary"><Plus size={13} aria-hidden="true" /> {label}</Link>
                               {row.saleOpen === false && ownerCanCreate ? (
                                 <span className="text-[10.5px] text-faint">Public sale stays closed; reserve pieces mint to you without the mint price.</span>
                               ) : null}
@@ -1133,10 +1140,10 @@ export function CreatorStudio() {
                           onClick={() => openEditor(row)}
                           className={cn("btn-secondary", isEditing && "border-paper text-paper")}
                         >
-                          <Settings2 size={13} /> Settings
+                          <Settings2 size={13} aria-hidden="true" /> Settings
                         </button>
                         <Link href={"/collections/" + row.address + "/"} className="btn-secondary">
-                          View <ArrowUpRight size={13} />
+                          View <ArrowUpRight size={13} aria-hidden="true" />
                         </Link>
                       </div>
                     </div>

@@ -38,7 +38,7 @@ test("only registered+active collections are indexable; direct pages still exist
 test("unregistered user collections get a first-class page from the contract", () => {
   const onchain = read("lib/onchain.ts");
   assert.match(onchain, /registered: boolean \| null/);
-  assert.match(onchain, /looksLikeCollection/);
+  assert.match(onchain, /collectionProbeVerdict/);
   assert.match(onchain, /probe\("supportsInterface", \["0x80ac58cd"\]\)/);
   const detail = read("components/market/collection-detail.tsx");
   assert.match(detail, /Not registered on PLUCO yet/);

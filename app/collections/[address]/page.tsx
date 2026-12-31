@@ -7,6 +7,33 @@ import { readCollection } from "@/lib/onchain";
 import { readCollectionMetadata, readContractURI } from "@/lib/collection-metadata";
 import { short } from "@/lib/chain-config";
 import { collectionIndexable, collectionRegistryState } from "@/lib/market/structure-core";
+import { createTtlCache } from "@/lib/server-guard";
+
+/**
+ * ISR: the server-rendered shell + metadata revalidate at most once a
+ * minute per collection instead of an RPC + metadata-host read on
+ * every hit. The client detail view still reads live chain state, so
+ * a minute of metadata staleness never shows a stale price to buy at.
+ * A transient failure fallback is likewise cached for at most this
+ * window; the in-process negative cache below is shorter.
+ */
+export const revalidate = 60;
+/**
+ * On-demand ISR for arbitrary addresss: no paths are prerendered at
+ * build time, each address is generated on first hit and then served
+ * from cache for the revalidate window. force-static is required for
+ * that cache to exist at all — the metadata read chain contains
+ * `cache: "no-store"` fetches (creator metadata hosts, runtime
+ * config), which otherwise opt the whole route into per-request
+ * dynamic rendering and silently ignore `revalidate`. Nothing on
+ * this route reads request headers/cookies server-side, so forcing
+ * static loses nothing; live data is read client-side.
+ */
+export const dynamic = "force-static";
+export const dynamicParams = true;
+export function generateStaticParams(): { address: string }[] {
+  return [];
+}
 
 type CollectionSeo = {
   name: string | null;
@@ -17,6 +44,21 @@ type CollectionSeo = {
   registered: boolean | null;
   active: boolean | null;
 };
+
+/**
+ * Cross-request cache for the SEO read (per Worker isolate): a good
+ * read is reused for the ISR window; a negative read (unregistered,
+ * unreadable, or no name/artwork) only for 30s, so a newly registered
+ * collection or a recovered metadata host appears quickly while repeat
+ * hits on a dead host do not re-hammer RPC/metadata upstreams.
+ * In-flight reads for the same address are deduped.
+ */
+const collectionSeoCache = createTtlCache<CollectionSeo>({
+  positiveTtlMs: 60_000,
+  negativeTtlMs: 30_000,
+  isNegative: (seo) => seo.registered !== true || (!seo.name && !seo.coverImage),
+  maxEntries: 500,
+});
 
 /**
  * Registry name/category plus the collection's own 1:1 artwork, for the
@@ -30,16 +72,18 @@ type CollectionSeo = {
 const loadCollectionSeo = cache(async (address: string): Promise<CollectionSeo> => {
   const empty: CollectionSeo = { name: null, category: null, coverImage: null, registered: null, active: null };
   if (!/^0x[a-fA-F0-9]{40}$/.test(address.trim())) return empty;
-  const result = await guardedRead(
-    (async (): Promise<CollectionSeo> => {
+  return collectionSeoCache.getOrLoad(address.toLowerCase(), async () => {
+    // AbortController deadline: at 4s the signal fires and the
+    // metadata fetch is cancelled, not merely raced.
+    const result = await guardedRead(async (signal): Promise<CollectionSeo> => {
       const [registered, contractUri] = await Promise.all([
         readCollection(address),
-        readContractURI(address),
+        readContractURI(address, signal),
       ]);
       const data = registered.data;
       // contractURI first; the registry metadataURI is the fallback when
       // the contract document is empty or unreachable.
-      const coverImage = (await readCollectionMetadata(contractUri, data?.metadataURI)).coverImage;
+      const coverImage = (await readCollectionMetadata(contractUri, data?.metadataURI, { signal })).coverImage;
       return {
         name: data?.name?.trim() || null,
         category: data?.category?.trim() || null,
@@ -52,10 +96,9 @@ const loadCollectionSeo = cache(async (address: string): Promise<CollectionSeo> 
         registered: registered.error || !registered.configured ? null : data !== null,
         active: data ? data.active : null,
       };
-    })(),
-    4000
-  );
-  return result ?? empty;
+    }, 4000);
+    return result ?? empty;
+  });
 });
 
 function collectionTitleDescription(address: string, seo: CollectionSeo) {

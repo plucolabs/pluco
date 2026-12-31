@@ -2,7 +2,9 @@
 
 /**
  * Account avatar for the embedded wallet: a 5x5 pixel grid whose letter is the first
- * character of the wallet address. Pure CSS grid, no image.
+ * character of the wallet address. Pure CSS grid, no image. Decorative:
+ * the account is always named beside it (or by the owning button's
+ * aria-label), so the tile and its letter stay out of the a11y tree.
  */
 
 export function WalletAvatar({ address, size = 36 }: { address: string; size?: number }) {
@@ -21,7 +23,7 @@ export function WalletAvatar({ address, size = 36 }: { address: string; size?: n
     <span
       className="grid shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2"
       style={{ width: size, height: size }}
-      aria-label={"Account " + address}
+      aria-hidden="true"
     >
       <span
         className="relative grid"

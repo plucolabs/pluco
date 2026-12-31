@@ -262,16 +262,30 @@ export async function fetchPublicHttps(
     method = "GET",
     headers,
     maxRedirects = MAX_PUBLIC_REDIRECTS,
+    signal: callerSignal,
   }: {
     timeoutMs?: number;
     method?: string;
     headers?: Record<string, string>;
     maxRedirects?: number;
+    /**
+     * Caller cancellation (e.g. a server metadata deadline): aborting
+     * it cancels the in-flight fetch and every redirect hop, instead
+     * of the caller merely racing a promise that keeps running.
+     */
+    signal?: AbortSignal;
   } = {}
 ): Promise<Response | null> {
   let current = parsePublicHttpsUrl(url);
   if (!current) return null;
-  const signal = AbortSignal.timeout(timeoutMs);
+  if (callerSignal?.aborted) return null;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  // The combined signal stays live past return so it also bounds the
+  // caller's body read, exactly as the bare timeout signal did.
+  const signal =
+    callerSignal && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([callerSignal, timeoutSignal])
+      : timeoutSignal;
   try {
     for (let hop = 0; ; hop += 1) {
       const response = await fetch(current.toString(), {
@@ -363,9 +377,13 @@ export async function readResponseBytesCapped(
  */
 export async function fetchPublicText(
   url: string,
-  { timeoutMs = 8_000, maxBytes = MAX_METADATA_BYTES }: { timeoutMs?: number; maxBytes?: number } = {}
+  {
+    timeoutMs = 8_000,
+    maxBytes = MAX_METADATA_BYTES,
+    signal,
+  }: { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal } = {}
 ): Promise<string | null> {
-  const response = await fetchPublicHttps(url, { timeoutMs });
+  const response = await fetchPublicHttps(url, { timeoutMs, signal });
   if (!response) return null;
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
@@ -382,12 +400,14 @@ export async function fetchPublicText(
 async function fetchPublicJsonOnce(
   url: string,
   timeoutMs: number,
-  maxBytes: number
+  maxBytes: number,
+  signal?: AbortSignal
 ): Promise<unknown> {
   try {
     const response = await fetchPublicHttps(url, {
       timeoutMs,
       headers: { accept: "application/json" },
+      signal,
     });
     if (!response) return null;
     if (!response.ok) {
@@ -417,10 +437,17 @@ async function fetchPublicJsonOnce(
  */
 export async function fetchPublicJson(
   url: string,
-  { timeoutMs = 8_000, maxBytes = MAX_METADATA_BYTES }: { timeoutMs?: number; maxBytes?: number } = {}
+  {
+    timeoutMs = 8_000,
+    maxBytes = MAX_METADATA_BYTES,
+    signal,
+  }: { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal } = {}
 ): Promise<unknown> {
   for (const candidate of metadataFetchCandidates(url)) {
-    const raw = await fetchPublicJsonOnce(candidate, timeoutMs, maxBytes);
+    // A caller deadline that already fired must not start another
+    // gateway attempt; the whole read is over.
+    if (signal?.aborted) return null;
+    const raw = await fetchPublicJsonOnce(candidate, timeoutMs, maxBytes, signal);
     if (raw !== null) return raw;
   }
   return null;
@@ -434,8 +461,9 @@ export async function fetchPublicJson(
  */
 export async function fetchMetadataJson(
   uri: string,
-  options: { timeoutMs?: number; maxBytes?: number } = {}
+  options: { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal } = {}
 ): Promise<unknown> {
+  if (options.signal?.aborted) return null;
   const trimmed = uri.trim();
   if (trimmed.startsWith("ipfs://")) {
     if (!isResolvableIpfs(trimmed)) return null;

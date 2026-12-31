@@ -51,26 +51,32 @@ account (row-level security: own UID folder, wallet accounts only).
 There is no PLUCO server in that path, so the following are **not**
 currently enforced server-side and remain a known residual risk:
 
-- **No per-account quota or rate limit.** Any wallet account can upload
-  repeatedly up to the bucket limits (10 MiB per object; JPEG/PNG/WebP/
-  GIF/JSON). A determined account can consume storage and egress at the
-  project owner's expense until the objects or the account are removed
-  manually.
+- **Per-account quota is client-enforced until the migration is
+  applied.** The app enforces 500 objects / 250 MiB total and 60
+  objects / 100 MiB per rolling 24h per account before uploading
+  (lib/artwork.ts), but a caller using the Storage API directly can
+  bypass the client check. Server-side enforcement is written in
+  `supabase/migrations/20261231000100_upload_quota_moderation.sql`
+  (quota in the INSERT policy, moderation queue, blocked objects stop
+  being publicly readable) and takes effect once that migration is
+  applied in Supabase — it is not applied yet.
 - **Content type is only checked client-side.** The app sniffs image
-  magic bytes before upload and the bucket restricts declared MIME
-  types, but a caller using the Storage API directly can bypass the
-  client check and store non-image bytes under an image MIME type.
-  Objects are publicly readable, so uploaded content is served from the
-  project's storage domain.
-- **No content moderation or malware scanning** runs on uploads.
+  magic bytes and blocks executable (MZ/ELF/Mach-O/shebang/ZIP) and
+  script-bearing SVG/HTML content before upload, and the bucket
+  restricts declared MIME types, but a caller using the Storage API
+  directly can bypass the client check and store non-image bytes under
+  an image MIME type. Objects are publicly readable, so uploaded
+  content is served from the project's storage domain.
+- **No malware scanning** runs on uploads; the moderation queue in the
+  migration above is where an external scanner/reviewer records
+  approved/blocked verdicts.
 
 Mitigations in place: wallet-account-only writes scoped to the
 uploader's own folder, bucket size/MIME limits, client-side magic-byte
-verification, and public-read limited to this one bucket. Closing the
-residual needs a server-side upload path (or storage triggers/quotas)
-with per-account rate limits and content verification; until then,
-treat the bucket as untrusted public content and monitor its size and
-egress. The public SELECT policy is intentional — ERC-721 metadata and
+verification, per-account client quota, and public-read limited to
+this one bucket. Until the quota/moderation migration is applied and
+a scanner feeds the queue, treat the bucket as untrusted public
+content and monitor its size and egress. The public SELECT policy is intentional — ERC-721 metadata and
 artwork URLs must resolve for wallets and marketplaces — and must not
 be tightened without first verifying public metadata fetch still works
 end to end.

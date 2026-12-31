@@ -7,7 +7,8 @@
  */
 
 import { Contract, Interface } from "ethers";
-import { ChainCollection, getProvider, multicall, readActiveListingForToken, readAllRegistry, readCollection, readListings } from "@/lib/onchain";
+import { ChainCollection, getProvider, multicall, multicallTyped, readActiveListingForToken, readAllRegistry, readCollection, readListings } from "@/lib/onchain";
+import { classifyProbeFailure, type ProbeResult } from "./probe-core";
 import { isCheaperWei } from "./display-core";
 import { mapBounded } from "./format";
 import { withRarity } from "./rarity";
@@ -25,9 +26,9 @@ const METADATA_CONCURRENCY = 8;
  * owned/collection scans render. Unreadable metadata is empty, never
  * invented.
  */
-async function readMetadata(uri: string): Promise<TokenMetadata> {
-  if (!uri.trim()) return { name: null, image: null, traits: [] };
-  return parseTokenMetadata(await fetchMetadataJson(uri, { timeoutMs: 4_000 }));
+async function readMetadata(uri: string, signal?: AbortSignal): Promise<TokenMetadata> {
+  if (!uri.trim() || signal?.aborted) return { name: null, image: null, traits: [] };
+  return parseTokenMetadata(await fetchMetadataJson(uri, { timeoutMs: 4_000, signal }));
 }
 
 export type Catalog = {
@@ -45,6 +46,11 @@ export type Catalog = {
   /** Per-source read errors, so one failed read does not blank the other stat. */
   registryError?: string | null;
   listingsError?: string | null;
+  /**
+   * Set when some collections' minted supply RPC-failed (itemCount null =
+   * unknown). A supply function that reverted (absent) does not set this.
+   */
+  supplyError?: string | null;
   /** True when the listing scan stopped at its safety bound (labelled partial). */
   listingsScanBoundHit?: boolean;
 };
@@ -127,23 +133,30 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
   ]);
   const mintedPromise = (async () => {
     const mintedByKey = new Map<string, number | null>();
-    const first = await multicall(
+    let supplyRpcFailures = 0;
+    const first = await multicallTyped(
       registry.map((c) => ({ target: c.address, iface: supplyIface, fragment: "totalMinted", args: [] }))
     );
-    const missing = registry.filter((_, i) => !first[i]);
-    const second = await multicall(
+    const missing = registry.filter((_, i) => first[i].status !== "ok");
+    const second = await multicallTyped(
       missing.map((c) => ({ target: c.address, iface: supplyIface, fragment: "totalSupply", args: [] }))
     );
     const secondByAddress = new Map(missing.map((c, i) => [c.address.toLowerCase(), second[i]]));
     registry.forEach((collection, i) => {
-      const row = first[i] ?? secondByAddress.get(collection.address.toLowerCase());
-      const value = row ? BigInt(row[0] as bigint) : null;
+      const outcome = first[i].status === "ok"
+        ? first[i]
+        : secondByAddress.get(collection.address.toLowerCase());
+      // Absent (both supply functions reverted) = supply not reported;
+      // rpc-error = supply unknown. Both render itemCount null, but only
+      // the latter is an error worth labelling.
+      if (outcome?.status === "rpc-error") supplyRpcFailures += 1;
+      const value = outcome?.status === "ok" ? BigInt(outcome.value[0] as bigint) : null;
       mintedByKey.set(
         collection.address.toLowerCase(),
         value !== null && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null
       );
     });
-    return mintedByKey;
+    return { mintedByKey, supplyRpcFailures };
   })();
   // Cover fallback for collections with no listed item carrying art
   // (minted-but-unlisted collections): collection metadata
@@ -179,7 +192,8 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
     });
     return covers;
   })();
-  const [metadata, mintedByKey, coverByKey] = await Promise.all([metadataPromise, mintedPromise, coverPromise]);
+  const [metadata, mintedResult, coverByKey] = await Promise.all([metadataPromise, mintedPromise, coverPromise]);
+  const mintedByKey = mintedResult.mintedByKey;
 
   const byToken = new Map<string, MarketItem>();
   listings.forEach((listing, index) => {
@@ -270,87 +284,108 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
         error: registryResult.error ?? listingsResult.error,
         registryError: registryResult.error,
         listingsError: listingsResult.error,
+        supplyError: mintedResult.supplyRpcFailures
+          ? "Minted supply for " + mintedResult.supplyRpcFailures + " collection(s) could not be read from Base, so their item counts are unknown — not zero."
+          : null,
         listingsScanBoundHit: listingsResult.scanBoundHit ?? false,
       };
     }
 
-    const ITEM_TOKEN_ABI = [
-      "function ownerOf(uint256 tokenId) view returns (address)",
-      "function tokenURI(uint256 tokenId) view returns (string)",
-    ];
+const ITEM_TOKEN_ABI = [
+  "function ownerOf(uint256 tokenId) view returns (address)",
+  "function tokenURI(uint256 tokenId) view returns (string)",
+];
 
-    /** A directly-read item; listingUnknown means "not listed" must not be claimed. */
-    export type LoadedItem = MarketItem & { listingUnknown?: boolean };
+/** A directly-read item; listingUnknown means "not listed" must not be claimed. */
+export type LoadedItem = MarketItem & { listingUnknown?: boolean };
 
-    /** Read one token straight from Base, so owned and unlisted tokens have a detail page too. */
-    export async function loadItemById(id: string): Promise<LoadedItem | null> {
-      const match = /^(0x[a-fA-F0-9]{40}):(\d+)$/.exec(id.trim());
-      if (!match) return null;
-      const collectionKey = match[1].toLowerCase();
-      // Canonical token id: leading zeros stripped, full uint256 range.
-      const tokenIdBig = BigInt(match[2]);
-      if (tokenIdBig >= (BigInt(1) << BigInt(256))) return null;
-      const tokenIdText = tokenIdBig.toString();
-      const tokenId = Number(tokenIdBig);
-      try {
-        const token = new Contract(collectionKey, ITEM_TOKEN_ABI, getProvider());
-        // Independent legs read in parallel: owner, tokenURI, registry
-        // row and the active-listing lookup no longer queue behind
-        // each other. Settled wrappers keep the exact failure
-        // semantics: an ownerOf revert means the token does not
-        // exist; an RPC failure means unknown, never "not found".
-        const [ownerResult, uriResult, registeredResult, listingResult] = await Promise.all([
-          token.ownerOf(tokenIdBig).then(
-            (owner: unknown) => ({ ok: true as const, owner }),
-            (cause: unknown) => ({ ok: false as const, cause })
-          ),
-          token.tokenURI(tokenIdBig).then(
-            (uri: unknown) => ({ ok: true as const, uri: String(uri) }),
-            (cause: unknown) => ({ ok: false as const, cause })
-          ),
-          readCollection(collectionKey),
-          readActiveListingForToken(collectionKey, tokenIdBig),
-        ]);
-        if (!ownerResult.ok) {
-          const code = (ownerResult.cause as { code?: string }).code;
-          if (code === "CALL_EXCEPTION") return null;
-          throw ownerResult.cause;
-        }
-        if (!ownerResult.owner) return null;
-        if (!uriResult.ok) throw uriResult.cause;
-        const uri = uriResult.uri;
-        const meta = uri ? await readMetadata(uri) : { name: null, image: null, traits: [] };
-        const registered = registeredResult.data;
-        // Direct activeListing(collection, tokenId) lookup on both
-        // marketplaces — a share-linked listing older than the catalog's
-        // capped newest-first scan is still found, never false "Not
-        // listed". A failed read keeps price null and flags the listing
-        // state unknown instead of claiming unlisted.
-        const listing = listingResult.data;
-        const baseName = registered?.name || listing?.collectionName || collectionKey.slice(0, 10) + "…";
-        return {
-          id: collectionKey + ":" + tokenIdText,
-          collectionKey,
-          collectionName: baseName,
-          category: (registered?.category || listing?.category || "Uncategorized").split(" · ")[0],
-          tokenId,
-          name: meta.name ?? baseName + " #" + tokenIdText,
-          image: meta.image,
-          priceEth: listing && listing.paymentSymbol === "ETH" ? Number(listing.priceEth) : null,
-          priceWei: listing && listing.paymentSymbol === "ETH" ? listing.priceWei : null,
-          paymentToken: listing?.paymentToken ?? null,
-          priceAmount: listing?.priceAmount ?? null,
-          paymentSymbol: listing?.paymentSymbol ?? null,
-          listingId: listing?.listingId ?? null,
-          listingMarketplace: listing?.marketplace ?? null,
-          seller: listing?.seller ?? null,
-          traits: meta.traits,
-          rarityRank: null,
-          source: "chain",
-          listingUnknown: !listing && Boolean(listingResult.error),
-        };
-      } catch (cause) {
-        if ((cause as { code?: string }).code === "CALL_EXCEPTION") return null;
-        throw cause;
-      }
-    }
+/**
+ * Read one token straight from Base with a typed outcome, so owned and
+ * unlisted tokens have a detail page too: "absent" only when ownerOf
+ * definitively reverts (no such token), "rpc-error" when the read never
+ * got an answer (unknown — never "not found"). A tokenURI that reverts
+ * is absent metadata on an existing token, not a missing token.
+ */
+export async function loadItemProbe(id: string, signal?: AbortSignal): Promise<ProbeResult<LoadedItem>> {
+  const match = /^(0x[a-fA-F0-9]{40}):(\d+)$/.exec(id.trim());
+  if (!match) return { status: "absent", error: "Not a collection:tokenId id." };
+  const collectionKey = match[1].toLowerCase();
+  // Canonical token id: leading zeros stripped, full uint256 range.
+  const tokenIdBig = BigInt(match[2]);
+  if (tokenIdBig >= (BigInt(1) << BigInt(256))) {
+    return { status: "absent", error: "Token id out of range." };
+  }
+  const tokenIdText = tokenIdBig.toString();
+  const tokenId = Number(tokenIdBig);
+  const token = new Contract(collectionKey, ITEM_TOKEN_ABI, getProvider());
+  // Independent legs read in parallel: owner, tokenURI, registry row and
+  // the active-listing lookup no longer queue behind each other.
+  const [ownerResult, uriResult, registeredResult, listingResult] = await Promise.all([
+    token.ownerOf(tokenIdBig).then(
+      (owner: unknown) => ({ ok: true as const, owner }),
+      (cause: unknown) => ({ ok: false as const, cause })
+    ),
+    token.tokenURI(tokenIdBig).then(
+      (uri: unknown) => ({ ok: true as const, uri: String(uri) }),
+      (cause: unknown) => ({ ok: false as const, cause })
+    ),
+    readCollection(collectionKey),
+    readActiveListingForToken(collectionKey, tokenIdBig),
+  ]);
+  if (!ownerResult.ok) {
+    const error = ownerResult.cause instanceof Error ? ownerResult.cause.message : String(ownerResult.cause);
+    return classifyProbeFailure(ownerResult.cause) === "absent"
+      ? { status: "absent", error }
+      : { status: "rpc-error", error };
+  }
+  if (!ownerResult.owner) return { status: "absent", error: "ownerOf returned no owner." };
+  let uri = "";
+  if (uriResult.ok) {
+    uri = uriResult.uri;
+  } else if (classifyProbeFailure(uriResult.cause) === "rpc-error") {
+    const error = uriResult.cause instanceof Error ? uriResult.cause.message : String(uriResult.cause);
+    return { status: "rpc-error", error };
+  }
+  // tokenURI reverted: metadata absent, token still exists.
+  const meta = uri ? await readMetadata(uri, signal) : { name: null, image: null, traits: [] };
+  const registered = registeredResult.data;
+  // Direct activeListing(collection, tokenId) lookup on both
+  // marketplaces — a share-linked listing older than the catalog's
+  // capped newest-first scan is still found, never false "Not listed".
+  // A failed read keeps price null and flags the listing state unknown
+  // instead of claiming unlisted.
+  const listing = listingResult.data;
+  const baseName = registered?.name || listing?.collectionName || collectionKey.slice(0, 10) + "…";
+  return {
+    status: "ok",
+    value: {
+      id: collectionKey + ":" + tokenIdText,
+      collectionKey,
+      collectionName: baseName,
+      category: (registered?.category || listing?.category || "Uncategorized").split(" · ")[0],
+      tokenId,
+      name: meta.name ?? baseName + " #" + tokenIdText,
+      image: meta.image,
+      priceEth: listing && listing.paymentSymbol === "ETH" ? Number(listing.priceEth) : null,
+      priceWei: listing && listing.paymentSymbol === "ETH" ? listing.priceWei : null,
+      paymentToken: listing?.paymentToken ?? null,
+      priceAmount: listing?.priceAmount ?? null,
+      paymentSymbol: listing?.paymentSymbol ?? null,
+      listingId: listing?.listingId ?? null,
+      listingMarketplace: listing?.marketplace ?? null,
+      seller: listing?.seller ?? null,
+      traits: meta.traits,
+      rarityRank: null,
+      source: "chain",
+      listingUnknown: !listing && Boolean(listingResult.error),
+    },
+  };
+}
+
+/** Back-compatible wrapper: null only when absent; RPC failure throws. */
+export async function loadItemById(id: string, signal?: AbortSignal): Promise<LoadedItem | null> {
+  const result = await loadItemProbe(id, signal);
+  if (result.status === "ok") return result.value;
+  if (result.status === "absent") return null;
+  throw new Error(result.error);
+}

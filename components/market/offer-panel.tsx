@@ -5,12 +5,14 @@ import { BrowserProvider, Contract, formatEther, parseEther } from "ethers";
 import { formatEth } from "@/lib/market/format";
 import { Check, Clock, ExternalLink, HandCoins, History, Loader2, RefreshCw, TriangleAlert, Wallet, X } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
+import { trackWalletActivity } from "@/lib/wallet/activity";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
 import { offerPageOffsets, expiryCountdown, loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE } from "@/components/creator/batch-c-core";
 import { marketplaceVersionFor, saleBreakdown } from "@/lib/market/sale-math";
 import { OFFERS_DISABLED_MESSAGE } from "@/lib/market/display-core";
 import { assertBaseAndAccount, classifyTxError, isAllowedMarketplace, isZeroAddress } from "@/lib/tx-errors";
+import { ensureNftApproval, ensureTokenApproval, estimateGasWei, requireGasBalance, staticCallOrThrow } from "@/lib/market/trade-preflight";
 import {
   BASE_USDC_ADDRESS,
   ERC20_ABI,
@@ -198,10 +200,10 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
     setBusy(true); setStatus("");
     try {
       const config = await loadChainConfig();
-      if (!config.marketplaceOffersEnabled || config.chainId !== BASE_MAINNET) {
+      if (!config.marketplaceOffersEnabled || !config.unifiedMarketplace || config.chainId !== BASE_MAINNET) {
         throw new Error("The unified onchain offer system is not enabled for this deployment.");
       }
-      const read = new Contract(config.unifiedMarketplace ?? config.marketplace, [...ABI], getBaseProvider());
+      const read = new Contract(config.unifiedMarketplace, [...ABI], getBaseProvider());
       const nft = new Contract(collection, NFT_ABI, getBaseProvider());
       const [row, currentOwner, feeNow, supportsRoyalty] = await Promise.all([
         read.offers(offerId),
@@ -251,9 +253,9 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
     setBusy(true); setStatus("");
     try {
       const config = await loadChainConfig();
-      if (!config.marketplaceOffersEnabled) throw new Error("The unified onchain offer system is not enabled for this deployment.");
+      if (!config.marketplaceOffersEnabled || !config.unifiedMarketplace) throw new Error("The unified onchain offer system is not enabled for this deployment.");
       const read = getBaseProvider();
-      const market = new Contract(config.unifiedMarketplace ?? config.marketplace, [...ABI], read);
+      const market = new Contract(config.unifiedMarketplace, [...ABI], read);
       const nft = new Contract(collection, NFT_ABI, read);
       const currentOwner = String(await nft.ownerOf(BigInt(tokenId)));
       if (currentOwner.toLowerCase() === account.toLowerCase()) throw new Error("You own this item, so you cannot make an offer on it yourself.");
@@ -299,7 +301,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
     let sentHash = "";
     try {
       const config = await loadChainConfig();
-      if ((action !== "withdraw" && !config.marketplaceOffersEnabled) || config.chainId !== BASE_MAINNET) {
+      if ((action !== "withdraw" && (!config.marketplaceOffersEnabled || !config.unifiedMarketplace)) || config.chainId !== BASE_MAINNET) {
         throw new Error("The unified onchain offer system is not enabled for this deployment.");
       }
       const settlement = action === "withdraw" && settlementAddress ? settlementAddress : (config.unifiedMarketplace ?? config.marketplace);
@@ -315,7 +317,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       };
       await assertNow();
       const market = new Contract(settlement, [...ABI], signer);
-      const readMarket = new Contract(config.unifiedMarketplace ?? config.marketplace, [...ABI], getBaseProvider());
+      const readMarket = new Contract(settlement, [...ABI], getBaseProvider());
       let tx;
       if (action === "make") {
         if (!pendingMake) throw new Error("Review the exact escrow amount, expiry, balance and gas first, then confirm the offer.");
@@ -332,27 +334,55 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         const expiry = pendingMake.expiresAt;
         if (isEthPayment(pendingMake.paymentToken)) {
           const makeFn = market.getFunction("makeOffer(address,uint256,uint64)");
-          await makeFn.staticCall(collection, BigInt(tokenId), expiry, { value });
+          // Fresh balance at signing time (the staged review may be
+          // stale): escrow value plus estimated gas, exact wei.
+          const [ethBalance, gasWei] = await Promise.all([
+            getBaseProvider().getBalance(account),
+            estimateGasWei(
+              () => makeFn.estimateGas(collection, BigInt(tokenId), expiry, { value }),
+              () => getBaseProvider().getFeeData()
+            ),
+          ]);
+          if (ethBalance < value) {
+            throw new Error("Insufficient balance: this offer escrows " + formatEther(value) + " ETH plus gas, and your wallet holds " + formatEther(ethBalance) + " ETH on Base. Nothing was sent.");
+          }
+          requireGasBalance(ethBalance - value, gasWei, (wei) => formatEther(wei), "escrow this offer");
+          await staticCallOrThrow("Make offer", () =>
+            makeFn.staticCall(collection, BigInt(tokenId), expiry, { value }));
           await assertNow();
           tx = await makeFn(collection, BigInt(tokenId), expiry, { value });
         } else {
+          const ethBalance = await getBaseProvider().getBalance(account);
+          requireGasBalance(ethBalance, null, (wei) => formatEther(wei), "approve and escrow this offer");
           const token = new Contract(pendingMake.paymentToken, [...ERC20_ABI], signer);
-          const [tokenBalance, allowance] = await Promise.all([
-            token.balanceOf(account).then((v: bigint) => BigInt(v)),
-            token.allowance(account, settlement).then((v: bigint) => BigInt(v)),
-          ]);
-          if (tokenBalance < value) throw new Error("Insufficient " + formatPaymentAmount(tokenBalance, pendingMake.paymentToken) + " balance for this offer. Nothing was sent.");
-          if (allowance < value) {
-            setStatus("Approving exactly " + formatPaymentAmount(value, pendingMake.paymentToken) + " for escrow. That approval persists until spent or revoked.");
-            await token.approve.staticCall(settlement, value);
-            await assertNow();
-            const approval = await token.approve(settlement, value);
-            sentHash = approval.hash; setTxHash(approval.hash);
-            const approvalReceipt = await waitForReceipt(approval, "Token approval");
-            if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("Token approval did not confirm.");
+          await ensureTokenApproval({
+            token: token as never,
+            account,
+            spender: settlement,
+            amount: value,
+            amountText: formatPaymentAmount(value, pendingMake.paymentToken),
+            formatAmount: (v) => formatPaymentAmount(v, pendingMake.paymentToken),
+            purpose: "offer",
+            assertNow,
+            waitReceipt: (approvalTx, label) => waitForReceipt(approvalTx as never, label),
+            onNotice: setStatus,
+            onSubmitted: (hash) => { sentHash = hash; setTxHash(hash); trackWalletActivity(account, "approval", "Approve payment token for offer on Base", hash); },
+          });
+          if (expiry <= BigInt(Math.floor(Date.now() / 1000))) {
+            setPendingMake(null);
+            throw new Error("The reviewed expiry passed while approval confirmed. The token approval remains until spent or revoked — review a fresh offer and confirm again.");
           }
           const makeFn = market.getFunction("makeOffer(address,uint256,uint256,address,uint64)");
-          await makeFn.staticCall(collection, BigInt(tokenId), value, pendingMake.paymentToken, expiry);
+          await staticCallOrThrow("Make offer", () =>
+            makeFn.staticCall(collection, BigInt(tokenId), value, pendingMake.paymentToken, expiry));
+          const [gasBalance, gasWei] = await Promise.all([
+            getBaseProvider().getBalance(account),
+            estimateGasWei(
+              () => makeFn.estimateGas(collection, BigInt(tokenId), value, pendingMake.paymentToken, expiry),
+              () => getBaseProvider().getFeeData()
+            ),
+          ]);
+          requireGasBalance(gasBalance, gasWei, (wei) => formatEther(wei), "escrow this offer");
           await assertNow();
           tx = await makeFn(collection, BigInt(tokenId), value, pendingMake.paymentToken, expiry);
         }
@@ -365,12 +395,13 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         if (action === "expire" && decoded.expiresAt > BigInt(Math.floor(Date.now() / 1000))) {
           throw new Error("This offer has not expired yet. Nothing was sent.");
         }
+        requireGasBalance(await getBaseProvider().getBalance(account), null, (wei) => formatEther(wei), action + " this offer");
         if (action === "cancel") {
-          await market.cancelOffer.staticCall(offerId);
+          await staticCallOrThrow("Cancel offer", () => market.cancelOffer.staticCall(offerId));
           await assertNow();
           tx = await market.cancelOffer(offerId);
         } else {
-          await market.expireOffer.staticCall(offerId);
+          await staticCallOrThrow("Expire offer", () => market.expireOffer.staticCall(offerId));
           await assertNow();
           tx = await market.expireOffer(offerId);
         }
@@ -383,8 +414,9 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         const withdrawFn = isEthPayment(token)
           ? market.getFunction("withdraw()")
           : market.getFunction("withdraw(address)");
-        if (isEthPayment(token)) await withdrawFn.staticCall();
-        else await withdrawFn.staticCall(token);
+        requireGasBalance(await getBaseProvider().getBalance(account), null, (wei) => formatEther(wei), "withdraw this credit");
+        await staticCallOrThrow("Withdraw", () =>
+          isEthPayment(token) ? withdrawFn.staticCall() : withdrawFn.staticCall(token));
         await assertNow();
         tx = isEthPayment(token) ? await withdrawFn() : await withdrawFn(token);
       } else {
@@ -433,30 +465,42 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
           setPendingAccept(null);
           throw new Error("The fee/royalty/net changed since you reviewed it. Nothing was sent — review the fresh breakdown and confirm again.");
         }
-        const approved = String(await nft.getApproved(BigInt(tokenId)));
-        const approvedAll = Boolean(await nft.isApprovedForAll(account, settlement));
-        if (approved.toLowerCase() !== settlement.toLowerCase() && !approvedAll) {
-          setStatus("Accepting first approves the marketplace (" + settlement + ") for this token. That approval persists until the token transfers or you revoke it, including if acceptance then fails.");
-          await nft.approve.staticCall(settlement, BigInt(tokenId));
-          await assertNow();
-          const approval = await nft.approve(settlement, BigInt(tokenId));
-          sentHash = approval.hash;
-          setTxHash(approval.hash);
-          setStatus("NFT approval submitted. Waiting for confirmation…");
-          const approvalReceipt = await waitForReceipt(approval, "NFT approval");
-          if (!approvalReceipt || approvalReceipt.status !== 1) throw new Error("NFT approval did not confirm.");
+        requireGasBalance(await getBaseProvider().getBalance(account), null, (wei) => formatEther(wei), "approve and accept this offer");
+        const approval = await ensureNftApproval({
+          nft: nft as never,
+          tokenId: BigInt(tokenId),
+          owner: account,
+          operator: settlement,
+          purpose: "acceptance",
+          assertNow,
+          waitReceipt: (approvalTx, label) => waitForReceipt(approvalTx as never, label),
+          onNotice: (message) => setStatus("Accepting first approves the marketplace for this token. " + message),
+          onSubmitted: (hash) => {
+            sentHash = hash;
+            trackWalletActivity(account, "approval", "Approve marketplace for offer acceptance on Base", hash);
+            setTxHash(hash);
+            setStatus("NFT approval submitted. Waiting for confirmation…");
+          },
+        });
+        if (approval.approvedNow) {
           // Offer may have been cancelled/expired while approval confirmed.
           const after = decodeOfferTuple(await readMarket.offers(offerId));
           if (!after || !after.active || after.expiresAt <= BigInt(Math.floor(Date.now() / 1000))) {
             throw new Error("The offer is no longer active after approval. The marketplace approval for this token remains until the token transfers or you revoke it from the item page.");
           }
         }
-        await market.acceptOffer.staticCall(offerId);
+        await staticCallOrThrow("Accept offer", () => market.acceptOffer.staticCall(offerId));
+        const [acceptBalance, acceptGasWei] = await Promise.all([
+          getBaseProvider().getBalance(account),
+          estimateGasWei(() => market.acceptOffer.estimateGas(offerId), () => getBaseProvider().getFeeData()),
+        ]);
+        requireGasBalance(acceptBalance, acceptGasWei, (wei) => formatEther(wei), "accept this offer");
         await assertNow();
         tx = await market.acceptOffer(offerId);
       }
       sentHash = tx.hash;
       setTxHash(tx.hash);
+      trackWalletActivity(account, "offer", "Offer " + action + " on Base", tx.hash);
       setStatus("Transaction submitted. Waiting for Base confirmation…");
       const receipt = await waitForReceipt(tx);
       if (!receipt || receipt.status !== 1) throw new Error("Transaction did not confirm successfully.");
@@ -545,8 +589,11 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       <button type="button" onClick={() => { clearUnknownLock(lockScope); setUnknownOutcome(null); }} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button>
     </p>
   ) : null;
+  const statusIsAmountError = /offer amount|offer greater than zero/i.test(status);
+  const statusIsError = statusIsAmountError ||
+    /could not|failed|rejected|unknown|connect a wallet|previous transaction/i.test(status);
   const statusBlock = status ? (
-    <p role="status" className="mt-3 break-all text-[11px] leading-5 text-mute">
+    <p id="offer-status" role={statusIsError ? "alert" : "status"} className="mt-3 break-all text-[11px] leading-5 text-mute">
       {busy ? <Loader2 size={14} aria-hidden="true" className="mr-1 inline animate-spin" /> : null}
       {status}
       {txHash ? <a href={"https://basescan.org/tx/" + txHash} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center gap-1 underline">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}
@@ -620,7 +667,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
                 <option value="ETH">ETH</option>
                 <option value="USDC">USDC</option>
               </select>
-              <input value={amount} disabled={busy} onChange={(event) => { setAmount(event.target.value); setPendingMake(null); }} inputMode="decimal"
+              <input value={amount} disabled={busy} aria-invalid={statusIsAmountError || undefined} aria-describedby={statusIsAmountError ? "offer-status" : undefined} onChange={(event) => { setAmount(event.target.value); setPendingMake(null); }} inputMode="decimal"
                 placeholder={"Offer in " + currency} aria-label={"Offer amount in " + currency}
                 className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper disabled:opacity-50" />
               <button type="button" onClick={() => void prepareMake()} disabled={busy || !amount.trim() || unknownOutcome !== null} className="btn-secondary text-[11px] disabled:opacity-40">

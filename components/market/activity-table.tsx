@@ -26,7 +26,7 @@ export function ActivityTable({ events, empty }: { events: ActivityEvent[]; empt
   }
 
   return (
-    <div className="overflow-x-auto border border-line [mask-image:linear-gradient(90deg,#000_96%,transparent)] lg:[mask-image:none]">
+    <div tabIndex={0} role="region" aria-label="Marketplace activity" className="overflow-x-auto border border-line [mask-image:linear-gradient(90deg,#000_96%,transparent)] lg:[mask-image:none]">
       <table className="w-full min-w-[820px] border-collapse text-left">
         <thead>
           <tr className="border-b border-line text-[10px] uppercase tracking-[.16em] text-faint">

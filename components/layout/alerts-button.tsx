@@ -29,7 +29,13 @@ export function AlertsButton({ account }: { account: string | null }) {
       }
     }
     function onClick(event: MouseEvent) {
-      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
+      if (ref.current && !ref.current.contains(event.target as Node)) {
+        // Non-modal popover: no focus trap, but closing must not drop
+        // keyboard focus to <body> when it was inside the panel.
+        const focusInside = ref.current.contains(document.activeElement);
+        setOpen(false);
+        if (focusInside) buttonRef.current?.focus();
+      }
     }
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onClick);
