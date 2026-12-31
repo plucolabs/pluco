@@ -145,6 +145,7 @@ export function NftHoldings() {
         collection: target.collection,
         tokenId: target.tokenId,
         to,
+        chainId: 8453,
         assertBeforeSign: assertNow,
         onSubmitted: (hash) => {
           recordWalletActivity(account, {

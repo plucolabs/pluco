@@ -69,6 +69,10 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
   const lockScope = "offers:" + collection.toLowerCase() + ":" + tokenId;
   const [unknownOutcome, setUnknownOutcome] = useState<string | null>(null);
   const inFlight = useRef(false);
+  // Generation guard: only the newest refresh may write state. A slow
+  // refresh for a previous item/account (or an earlier manual refresh)
+  // resolving late must never overwrite the current panel.
+  const refreshGeneration = useRef(0);
   const identity = collection.toLowerCase() + ":" + tokenId + ":" + (account?.toLowerCase() ?? "");
   const lastIdentity = useRef(identity);
 
@@ -82,21 +86,26 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
   }, []);
 
   useEffect(() => {
+    let live = true;
     const locks = loadUnknownLocks(lockScope);
-    if (!locks.length) return;
+    if (!locks.length) return () => { live = false; };
     const lock = locks[locks.length - 1];
-    queueMicrotask(() => setUnknownOutcome(lock.hash));
+    queueMicrotask(() => { if (live) setUnknownOutcome(lock.hash); });
     void getBaseProvider().getTransactionReceipt(lock.hash).then((receipt) => {
       if (!receipt) return;
       clearUnknownLock(lockScope);
+      if (!live) return;
       setUnknownOutcome(null);
       setStatus(receipt.status === 1
         ? "Your earlier offer transaction (" + lock.action + ") confirmed on Base, so offer actions are unlocked."
         : "Your earlier offer transaction (" + lock.action + ") reverted, so offer actions are unlocked.");
     }).catch(() => { /* keep locked */ });
+    return () => { live = false; };
   }, [lockScope]);
 
   const refresh = useCallback(async () => {
+    const generation = ++refreshGeneration.current;
+    const isCurrent = () => refreshGeneration.current === generation;
     if (lastIdentity.current !== identity) {
       // Item or account changed: never show the previous item/account's data.
       lastIdentity.current = identity;
@@ -111,6 +120,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
     setLoading(true);
     try {
       const config = await loadChainConfig();
+      if (!isCurrent()) return;
       setEnabled(config.marketplaceOffersEnabled === true);
       const readProvider = getBaseProvider();
       const unifiedAddress = config.unifiedMarketplace ?? config.marketplace;
@@ -141,6 +151,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         nft.ownerOf(BigInt(tokenId)).then(String).catch(() => null),
         read.feeBps().then((value: bigint) => BigInt(value)).catch(() => null),
       ]);
+      if (!isCurrent()) return;
       setCreditBalances(balances);
       setOwner(currentOwner);
       setFeeBps(currentFee);
@@ -152,6 +163,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
       const total = BigInt(await read.getOfferCount(collection, BigInt(tokenId)));
       // Read beyond the newest 50: page the whole book (bounded at 1,000
       // ids) so the best and your own older offers are not hidden.
+      if (!isCurrent()) return;
       const plan = offerPageOffsets(total, 50, 20);
       setOffersTruncated(plan.truncated);
       const pages = await Promise.all(plan.offsets.map((offset) =>
@@ -169,6 +181,7 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
           active: decoded.active,
         };
       }));
+      if (!isCurrent()) return;
       const now = BigInt(Math.floor(Date.now() / 1000));
       setRows(values
         .filter((row) => row.active)
@@ -183,10 +196,11 @@ export function OfferPanel({ collection, tokenId }: { collection: string; tokenI
         }));
       setLoadError("");
     } catch (error) {
+      if (!isCurrent()) return;
       // Surfaced, with stale rows kept but labelled — not silently swallowed.
       setLoadError(error instanceof Error ? error.message : "Offers could not be loaded from Base.");
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [collection, tokenId, account, identity]);
 

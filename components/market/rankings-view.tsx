@@ -9,6 +9,7 @@ import { compact, formatEth, listedPercentLabel } from "@/lib/market/format";
 import { CollectionSummary } from "@/lib/market/types";
 import { cn } from "@/lib/cn";
 import { EthIcon } from "@/components/ui/eth-icon";
+import { GatewayImg } from "@/components/ui/gateway-img";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
 import { useLifetimeIndex } from "@/lib/market/indexer";
 import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE, listedPercent } from "@/lib/market/collection-stats";
@@ -187,8 +188,7 @@ export function RankingsView() {
                 <td className="sticky left-[52px] z-10 max-w-[200px] bg-ink px-4 py-3">
                   <div className="flex items-center gap-3">
                     {(() => { const cover = (catalog?.items ?? []).find((i) => i.collectionKey === row.key && i.image)?.image; return cover ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={cover} alt="" loading="lazy" decoding="async" className="h-9 w-9 shrink-0 rounded-lg border border-line object-cover" />
+                      <GatewayImg src={cover} alt="" loading="lazy" decoding="async" className="h-9 w-9 shrink-0 rounded-lg border border-line object-cover" />
                     ) : (
                       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[13px] font-semibold text-white" style={{ backgroundImage: avatarFor(row.key) }}>
                         {row.name.slice(0, 1).toUpperCase()}

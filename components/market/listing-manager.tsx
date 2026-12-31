@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BrowserProvider, Contract, formatEther } from "ethers";
 import { Ban, ExternalLink, Loader2, Pencil, RefreshCw, ShieldOff, Tag } from "lucide-react";
 import { useWallet } from "@/components/account/wallet-provider";
@@ -55,7 +55,21 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
   const [unknownOutcome, setUnknownOutcome] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [freshPriceWei, setFreshPriceWei] = useState<string | null>(null);
-  const [breakdown, setBreakdown] = useState<{ key: string; feeWei: bigint; royaltyWei: bigint; netWei: bigint | null; wouldRevert: boolean } | null>(null);
+  const [breakdown, setBreakdown] = useState<{ key: string; priceWei: string; feeWei: bigint; royaltyWei: bigint; netWei: bigint | null; wouldRevert: boolean } | null>(null);
+  // Keyed by marketplace + listing + collection + token + exact price +
+  // payment token; only a breakdown for the currently entered price may
+  // render or block — typing a new price clears the stale preview.
+  const breakdownKeyFor = useCallback((collection: string, tokenId: bigint, nextPrice: bigint, token: string) =>
+    marketplaceAddress.toLowerCase() + ":" + listingId + ":" + collection.toLowerCase() + ":" + tokenId.toString() + ":" + nextPrice.toString() + ":" + token.toLowerCase(),
+  [marketplaceAddress, listingId]);
+  let enteredPriceWei: string | null = null;
+  try {
+    const parsed = parsePaymentAmount(price.trim(), paymentToken);
+    if (parsed > BigInt(0)) enteredPriceWei = parsed.toString();
+  } catch { enteredPriceWei = null; }
+  const currentBreakdown = breakdown && enteredPriceWei !== null && breakdown.priceWei === enteredPriceWei &&
+    breakdown.key.startsWith(marketplaceAddress.toLowerCase() + ":" + listingId + ":")
+    ? breakdown : null;
   const lockScope = "listing:" + marketplaceAddress.toLowerCase() + ":" + listingId;
 
   useEffect(() => {
@@ -107,12 +121,12 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
             marketplaceVersionFor(marketplaceAddress, config ?? {}),
             nextPrice, feeBps, royaltyWei
           );
-          if (live) setBreakdown({ key: nextPrice.toString(), feeWei: math.feeWei, royaltyWei: math.royaltyWei, netWei: math.sellerWei, wouldRevert: math.wouldRevert });
+          if (live) setBreakdown({ key: breakdownKeyFor(collection, tokenId, nextPrice, decoded.paymentToken), priceWei: nextPrice.toString(), feeWei: math.feeWei, royaltyWei: math.royaltyWei, netWei: math.sellerWei, wouldRevert: math.wouldRevert });
         } catch { if (live) setBreakdown(null); }
       })();
     }, 400);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [price, listingId, marketplaceAddress]);
+  }, [price, listingId, marketplaceAddress, breakdownKeyFor]);
 
   if (!account || account.toLowerCase() !== seller.toLowerCase()) return null;
 
@@ -160,7 +174,7 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
           throw new Error("Enter a valid " + symbol + " price.");
         }
         if (nextPrice <= BigInt(0)) throw new Error("Enter a price greater than zero.");
-        if (breakdown?.key === nextPrice.toString() && breakdown.wouldRevert) {
+        if (currentBreakdown?.priceWei === nextPrice.toString() && currentBreakdown.wouldRevert) {
           throw new Error("At this price a sale would revert: the creator royalty exceeds the price minus the marketplace fee. Raise the price or lower the royalty — nothing was sent.");
         }
       }
@@ -202,12 +216,12 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
         const repriceBlock = repriceBlockReason(freshMath);
         if (repriceBlock) {
           if (freshMath) {
-            setBreakdown({ key: nextPrice.toString(), feeWei: freshMath.feeWei, royaltyWei: freshMath.royaltyWei, netWei: freshMath.sellerWei, wouldRevert: freshMath.wouldRevert });
+            setBreakdown({ key: breakdownKeyFor(fresh.collection, fresh.tokenId, nextPrice, fresh.paymentToken), priceWei: nextPrice.toString(), feeWei: freshMath.feeWei, royaltyWei: freshMath.royaltyWei, netWei: freshMath.sellerWei, wouldRevert: freshMath.wouldRevert });
           }
           throw new Error(repriceBlock);
         }
         if (freshMath) {
-          setBreakdown({ key: nextPrice.toString(), feeWei: freshMath.feeWei, royaltyWei: freshMath.royaltyWei, netWei: freshMath.sellerWei, wouldRevert: freshMath.wouldRevert });
+          setBreakdown({ key: breakdownKeyFor(fresh.collection, fresh.tokenId, nextPrice, fresh.paymentToken), priceWei: nextPrice.toString(), feeWei: freshMath.feeWei, royaltyWei: freshMath.royaltyWei, netWei: freshMath.sellerWei, wouldRevert: freshMath.wouldRevert });
         }
         requireGasBalance(await getBaseProvider().getBalance(seller), null, (wei) => formatEther(wei), "update this listing price");
         await staticCallOrThrow("Price update", () => market.updatePrice.staticCall(listingId, nextPrice));
@@ -345,15 +359,15 @@ export function ListingManager({ listingId, seller, priceWei, paymentToken, mark
             <input id="pluco-listing-price" inputMode="decimal" value={price} aria-invalid={/enter a (valid|price)|sale would revert/i.test(notice) || undefined} aria-describedby={/enter a (valid|price)|sale would revert/i.test(notice) ? "listing-notice" : undefined} disabled={busy !== "" || unknownOutcome !== null}
               onChange={(event) => setPrice(event.target.value)}
               className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[13px] text-paper outline-none focus:border-paper/40 disabled:opacity-50" />
-            <button type="button" onClick={() => void submit("price")} disabled={busy !== "" || unknownOutcome !== null || Boolean(breakdown?.wouldRevert)} className="btn-secondary disabled:opacity-50">
+            <button type="button" onClick={() => void submit("price")} disabled={busy !== "" || unknownOutcome !== null || Boolean(currentBreakdown?.wouldRevert)} className="btn-secondary disabled:opacity-50">
               {busy === "price" ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Pencil size={14} aria-hidden="true" />} Update
             </button>
           </div>
-          {breakdown ? (
+          {currentBreakdown ? (
             <dl className="num mt-3 space-y-1 border border-line bg-ink/40 p-3 text-[11px] leading-5">
-              <div className="flex justify-between gap-3"><dt className="text-faint">Marketplace fee at new price</dt><dd className="text-paper">−{formatPaymentAmount(breakdown.feeWei, paymentToken)}</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-faint">Creator royalty (credited to receiver, withdrawable)</dt><dd className="text-paper">−{formatPaymentAmount(breakdown.royaltyWei, paymentToken)}</dd></div>
-              <div className="flex justify-between gap-3 border-t border-line pt-1"><dt className="text-paper">You receive if sold (credited, withdrawable)</dt><dd className="font-semibold text-paper">{breakdown.wouldRevert ? "— sale would revert at this price" : breakdown.netWei === null ? "— unknown" : formatPaymentAmount(breakdown.netWei, paymentToken)}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-faint">Marketplace fee at new price</dt><dd className="text-paper">−{formatPaymentAmount(currentBreakdown.feeWei, paymentToken)}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-faint">Creator royalty (credited to receiver, withdrawable)</dt><dd className="text-paper">−{formatPaymentAmount(currentBreakdown.royaltyWei, paymentToken)}</dd></div>
+              <div className="flex justify-between gap-3 border-t border-line pt-1"><dt className="text-paper">You receive if sold (credited, withdrawable)</dt><dd className="font-semibold text-paper">{currentBreakdown.wouldRevert ? "— sale would revert at this price" : currentBreakdown.netWei === null ? "— unknown" : formatPaymentAmount(currentBreakdown.netWei, paymentToken)}</dd></div>
             </dl>
           ) : (
             <p className="mt-3 text-[11px] leading-5 text-faint">Fee/royalty/net preview unavailable for this price (read failed or invalid price) — it is re-checked before signing.</p>

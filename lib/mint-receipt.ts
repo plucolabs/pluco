@@ -15,20 +15,29 @@ type RpcProvider = {
   request(args: { method: string; params?: readonly unknown[] | object }): Promise<unknown>;
 };
 
+/**
+ * Verify a mint from its receipt alone — historical proof, not current
+ * state. The receipt must show a Transfer from the zero address to the
+ * recipient on this contract (the mint itself), tied to the metadata URI
+ * by the ArtMinted event when the contract emits one. Current ownerOf /
+ * tokenURI are deliberately NOT required: the token may since have been
+ * transferred or burned, and requiring present ownership would leave a
+ * confirmed mint's pending record blocked forever. `provider` is kept
+ * for call-site compatibility and is not read.
+ */
 export async function verifyMintReceipt({
   receipt,
   contractInterface,
   contract,
   recipient,
   metadataUri,
-  provider,
 }: {
   receipt: MintReceipt;
   contractInterface: Interface;
   contract: string;
   recipient: string;
   metadataUri: string;
-  provider: RpcProvider;
+  provider?: RpcProvider;
 }): Promise<string> {
   if (receipt.status !== "0x1") {
     throw new Error("The mint transaction did not succeed.");
@@ -37,7 +46,7 @@ export async function verifyMintReceipt({
   const expectedContract = contract.toLowerCase();
   const expectedRecipient = recipient.toLowerCase();
   const mintEvents: Array<{ tokenId: bigint; uri: string }> = [];
-  const transferEvents: Array<{ tokenId: bigint; from: string; to: string }> = [];
+  const mintTransfers: Array<{ tokenId: bigint }> = [];
 
   for (const log of receipt.logs ?? []) {
     if (log.address?.toLowerCase() !== expectedContract || !log.topics || !log.data) continue;
@@ -47,12 +56,12 @@ export async function verifyMintReceipt({
       if (parsed.name === "ArtMinted") {
         mintEvents.push({ tokenId: BigInt(parsed.args.tokenId), uri: String(parsed.args.uri) });
       }
-      if (parsed.name === "Transfer") {
-        transferEvents.push({
-          tokenId: BigInt(parsed.args.tokenId),
-          from: String(parsed.args.from).toLowerCase(),
-          to: String(parsed.args.to).toLowerCase(),
-        });
+      if (
+        parsed.name === "Transfer" &&
+        String(parsed.args.from).toLowerCase() === "0x0000000000000000000000000000000000000000" &&
+        String(parsed.args.to).toLowerCase() === expectedRecipient
+      ) {
+        mintTransfers.push({ tokenId: BigInt(parsed.args.tokenId) });
       }
     } catch {
       // Ignore unrelated logs emitted by other contracts or interfaces.
@@ -60,44 +69,18 @@ export async function verifyMintReceipt({
   }
 
   const mint = mintEvents.find((event) => event.uri === metadataUri);
-  if (!mint) {
-    throw new Error("The confirmed receipt does not contain the expected PLUCO artwork mint event.");
+  if (mint) {
+    const proven = mintTransfers.some((event) => event.tokenId === mint.tokenId);
+    if (!proven || mintEvents.filter((event) => event.tokenId === mint.tokenId).length !== 1) {
+      throw new Error("The confirmed receipt does not prove that the expected artwork token was minted to this wallet.");
+    }
+    return mint.tokenId.toString();
   }
-  const transfer = transferEvents.find((event) =>
-    event.tokenId === mint.tokenId &&
-    event.from === "0x0000000000000000000000000000000000000000" &&
-    event.to === expectedRecipient
-  );
-  if (!transfer || mintEvents.filter((event) => event.tokenId === mint.tokenId).length !== 1) {
-    throw new Error("The confirmed receipt does not prove that the expected artwork token was minted to this wallet.");
+  // Contracts without ArtMinted (generic owner-only mint): a single
+  // historical Transfer-from-zero to this wallet in our own mint
+  // transaction's receipt is the proof. More than one is ambiguous.
+  if (mintEvents.length === 0 && mintTransfers.length === 1) {
+    return mintTransfers[0].tokenId.toString();
   }
-
-  const tokenId = mint.tokenId.toString();
-  const [ownerResult, uriResult] = await Promise.all([
-    provider.request({
-      method: "eth_call",
-      params: [{
-        to: contract,
-        data: contractInterface.encodeFunctionData("ownerOf", [tokenId]),
-      }, "latest"],
-    }),
-    provider.request({
-      method: "eth_call",
-      params: [{
-        to: contract,
-        data: contractInterface.encodeFunctionData("tokenURI", [tokenId]),
-      }, "latest"],
-    }),
-  ]);
-  const [owner] = contractInterface.decodeFunctionResult("ownerOf", String(ownerResult));
-  const [storedUri] = contractInterface.decodeFunctionResult("tokenURI", String(uriResult));
-
-  if (String(owner).toLowerCase() !== expectedRecipient) {
-    throw new Error("The minted token owner does not match the connected wallet.");
-  }
-  if (String(storedUri) !== metadataUri) {
-    throw new Error("The minted token metadata URI does not match the uploaded artwork.");
-  }
-
-  return tokenId;
+  throw new Error("The confirmed receipt does not contain the expected PLUCO artwork mint event.");
 }

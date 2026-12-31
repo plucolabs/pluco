@@ -70,10 +70,10 @@ export default function BrandPage() {
               White on transparent for dark surfaces, black on transparent for light ones — download the PNG below. The alien glyph circuitry identity layer runs behind it: straight traces, spread with blended opacity, black and white. Semantic status colours are the sole exception, used only for success, warning and danger states.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <a href={asset("/brand/pluco-wordmark-white.png")} download className="focus-ring inline-block rounded-full border border-paper/20 bg-paper/[.06] px-6 py-3 text-sm font-semibold hover:border-paper/40">
+              <a href={asset("/brand/pluco-wordmark-white.png")} download className="focus-ring inline-flex min-h-11 items-center rounded-full border border-paper/20 bg-paper/[.06] px-6 py-3 text-sm font-semibold hover:border-paper/40">
                 <span className="inline-flex items-center gap-2"><Download size={14} aria-hidden="true" /> White PNG</span>
               </a>
-              <a href={asset("/brand/pluco-wordmark-black.png")} download className="focus-ring inline-block rounded-full border border-paper/20 bg-paper/[.06] px-6 py-3 text-sm font-semibold hover:border-paper/40">
+              <a href={asset("/brand/pluco-wordmark-black.png")} download className="focus-ring inline-flex min-h-11 items-center rounded-full border border-paper/20 bg-paper/[.06] px-6 py-3 text-sm font-semibold hover:border-paper/40">
                 <span className="inline-flex items-center gap-2"><Download size={14} aria-hidden="true" /> Black PNG</span>
               </a>
             </div>

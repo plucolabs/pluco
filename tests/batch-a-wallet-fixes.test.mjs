@@ -60,20 +60,24 @@ test("guardBroadcast: user rejection rethrows, other send errors lock unknown", 
   );
 });
 
-test("awaitBroadcastReceipt: only status 0 / replaced-with-receipt unlocks", async () => {
+test("awaitBroadcastReceipt: only status 0 / cancelled replacement unlocks as failed", async () => {
   const ok = { hash: HASH, wait: async () => ({ status: 1 }) };
   assert.equal(await awaitBroadcastReceipt(ok, "Swap"), ok);
   await assert.rejects(
     awaitBroadcastReceipt({ hash: HASH, wait: async () => ({ status: 0 }) }, "Swap"),
     (error) => error.code === "RECEIPT_FAILED" && isDefiniteReceiptFailure(error),
   );
+  // A replacement with no repriced/cancelled reason + status 1 is a
+  // different transaction settling: outcome unknown, signing locks.
   const replaced = Object.assign(new Error("replaced"), {
     code: "TRANSACTION_REPLACED",
+    reason: "replaced",
+    cancelled: true,
     receipt: { status: 1, hash: HASH },
   });
   await assert.rejects(
     awaitBroadcastReceipt({ hash: HASH, wait: async () => { throw replaced; } }, "Swap"),
-    (error) => error.code === "RECEIPT_FAILED",
+    (error) => error.code === "OUTCOME_UNKNOWN" && !isDefiniteReceiptFailure(error),
   );
   // Network error, timeout, missing receipt, null status: all unknown.
   for (const wait of [

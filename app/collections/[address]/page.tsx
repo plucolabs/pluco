@@ -136,7 +136,11 @@ export async function generateMetadata({
   return {
     title,
     description,
-    ...(indexable || registryState === "unknown" ? {} : { robots: { index: false, follow: true } }),
+    // Only registered+active is indexable: unregistered, delisted AND
+    // registry-unknown (read failed) all stay noindex until the
+    // registry confirms otherwise -- an unreadable registry must not
+    // mint indexable soft-404s for arbitrary addresses.
+    ...(indexable ? {} : { robots: { index: false, follow: true } }),
     alternates: { canonical },
     openGraph: {
       type: "website",

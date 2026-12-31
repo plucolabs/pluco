@@ -11,6 +11,7 @@
 import { useState } from "react";
 import { TOKEN_ICON_BY_ADDRESS, TOKEN_ICON_BY_SYMBOL } from "@/lib/tokens";
 import { CHAIN_LOGOS, type ChainKey } from "@/lib/chains";
+import { asset } from "@/lib/asset";
 
 const LOGOS: Record<string, string> = { ...TOKEN_ICON_BY_SYMBOL, ...TOKEN_ICON_BY_ADDRESS };
 
@@ -38,7 +39,8 @@ export function TokenIcon({
   // Address is identity: a different contract reusing a symbol must not
   // inherit the official logo. Symbol lookup only without an address.
   const curatedUrl = address ? LOGOS[address.toLowerCase()] : undefined;
-  const safeRemote = logoUrl && logoUrl.startsWith("https://") ? logoUrl : null;
+  const safeRemote =
+    logoUrl && (logoUrl.startsWith("https://") || logoUrl.startsWith("/")) ? logoUrl : null;
   const url = unverified
     ? curatedUrl ?? null
     : address
@@ -58,7 +60,7 @@ export function TokenIcon({
   ) : (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={url}
+      src={url.startsWith("/") ? asset(url) : url}
       alt=""
       aria-hidden="true"
       width={size}
@@ -105,7 +107,7 @@ export function TokenIcon({
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={badge}
+          src={asset(badge)}
           alt=""
           aria-hidden="true"
           loading="lazy"

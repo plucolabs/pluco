@@ -6,6 +6,7 @@ import { Loader2, RefreshCw, Search, SearchX, TriangleAlert, X } from "lucide-re
 import { useCatalog } from "@/lib/market/use-catalog";
 import { formatEth } from "@/lib/market/format";
 import { EthIcon } from "@/components/ui/eth-icon";
+import { GatewayImg } from "@/components/ui/gateway-img";
 import { TokenMarketList } from "@/components/market/token-market-list";
 
 export default function AppExplore() {
@@ -42,7 +43,7 @@ export default function AppExplore() {
     <main>
       <h1 className="text-[22px] font-semibold sm:text-[26px]">Explore</h1>
 
-      <div className="mt-5 flex h-11 max-w-[420px] items-center gap-2 rounded-full border border-line px-3 py-1">
+      <div className="mt-5 flex h-11 max-w-[420px] items-center gap-2 rounded-full border border-line px-3">
         <Search size={15} className="shrink-0 text-mute" aria-hidden="true" />
         <input
           id="app-explore-search"
@@ -52,7 +53,7 @@ export default function AppExplore() {
           onChange={(event) => { setQuery(event.target.value); setVisibleCount(36); }}
           placeholder="Search artwork, collections, categories"
           aria-label="Search artwork, collections and categories"
-          className="w-full bg-transparent text-[13px] text-paper outline-none placeholder:text-mute"
+          className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-paper outline-none placeholder:text-mute"
         />
         {query ? (
           <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="touch-target grid h-8 w-8 shrink-0 place-items-center rounded-full text-mute hover:text-paper">
@@ -73,8 +74,7 @@ export default function AppExplore() {
                 >
                   <span className="num w-6 shrink-0 text-right text-[12px] text-faint">{index + 1}</span>
                   <span className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-surface-2">
-                    {/* eslint-disable-next-line @next/next/no-img-element -- artwork is served from user-selected content gateways */}
-                    <img src={item.image!} alt={item.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                    <GatewayImg src={item.image!} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium text-paper">{item.name}</span>

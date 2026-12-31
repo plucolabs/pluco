@@ -5,6 +5,7 @@ import { Compass, Loader2, RefreshCw, Rss, TriangleAlert } from "lucide-react";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { formatEth } from "@/lib/market/format";
 import { EthIcon } from "@/components/ui/eth-icon";
+import { GatewayImg } from "@/components/ui/gateway-img";
 
 export default function AppFeed() {
   const { catalog, loading, error, reload, stale } = useCatalog();
@@ -39,8 +40,7 @@ export default function AppFeed() {
                 className="flex items-center gap-3 py-3 transition hover:opacity-90"
               >
                 <span className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-surface-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- artwork is served from user-selected content gateways */}
-                  <img src={item.image!} alt={item.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                  <GatewayImg src={item.image!} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium text-paper">{item.name}</span>

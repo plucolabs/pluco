@@ -3,7 +3,6 @@
 /** On-chain listing explorer with purchase and seller management controls. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { BrowserProvider, Contract, Interface, formatEther } from "ethers";
 import { Ban, ExternalLink, LayoutGrid, Loader2, Pencil, ScrollText, SearchX, ShoppingBag, Sparkles, Store, Tag, TriangleAlert } from "lucide-react";
 import { categoryIcon, EmptyState } from "@/components/ui/market-icons";
 import { ChainListing, readListings, shortAddress } from "@/lib/onchain";
@@ -26,11 +25,11 @@ import {
 import { marketplaceVersionFor, saleBreakdown } from "@/lib/market/sale-math";
 import { repriceBlockReason, unknownPaymentTokenReason } from "@/components/creator/batch-c-core";
 
-const marketInterface = new Interface([
+const MARKET_INTERFACE_ABI = [
   "function buy(uint256 listingId)",
   "function cancel(uint256 listingId)",
   "function updatePrice(uint256 listingId,uint256 price)",
-]);
+];
 
 const filters = ["All", "Digital Art", "Photography", "Music", "Gaming", "PFPs", "Generative", "3D", "Animation", "Collectibles"];
 const NFT_PREFLIGHT_ABI = [
@@ -52,9 +51,15 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
   const [priceInputs, setPriceInputs] = useState<Record<string, string>>({});
   const [unknownOutcome, setUnknownOutcome] = useState<string | null>(null);
   const sendInFlight = useRef(false);
-  const [localFilter, setLocalFilter] = useState(filter);
+  const [localFilter, setLocalFilter] = useState(filters.includes(filter) ? filter : "All");
+  const [prevFilterProp, setPrevFilterProp] = useState(filter);
+  if (prevFilterProp !== filter) {
+    setPrevFilterProp(filter);
+    setLocalFilter(filters.includes(filter) ? filter : "All");
+  }
 
   async function refresh() {
+    setState((current) => ({ ...current, loading: current.rows.length === 0, error: null }));
     const result = await readListings(max);
     setState({ loading: false, configured: result.configured, rows: result.data, error: result.error });
   }
@@ -88,6 +93,8 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
     let sentHash = "";
     setBusyId(row.marketplace.toLowerCase() + ":" + row.listingId); setNotice(""); setTransactionHash("");
     try {
+      const { BrowserProvider, Contract, Interface, formatEther } = await import("ethers");
+      const marketInterface = new Interface(MARKET_INTERFACE_ABI);
       const config = await loadChainConfig();
       if (!row.marketplace || config.chainId !== BASE_MAINNET) throw new Error("Marketplace configuration is not valid for Base.");
       // Settlement/management only on the configured marketplace (or its
@@ -250,15 +257,15 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
     } finally { sendInFlight.current = false; setBusyId(null); }
   }
 
-  if (state.loading) return <div className="mt-10 flex items-center gap-3 border border-line bg-surface px-5 py-4 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading listings from Base…</div>;
+  if (state.loading) return <div role="status" className="mt-10 flex items-center gap-3 border border-line bg-surface px-5 py-4 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading listings from Base…</div>;
   if (!state.configured) return <div className="mt-14 border border-line bg-surface p-10"><EmptyState icon={TriangleAlert} className="items-start text-left [&>span]:mx-0"><p className="eyebrow mt-4">Not deployed</p><h2 className="mt-3 text-[19px]">The marketplace has no address yet.</h2><p className="mt-2 max-w-[440px] text-[13px] leading-6 text-mute">Once deployed and configured, active listings render here directly from chain.</p><div className="mt-6"><Link href="/protocol" className="btn btn-secondary"><ScrollText size={14} aria-hidden="true" />Protocol status</Link></div></EmptyState></div>;
-  if (state.error) return <div role="alert" className="mt-10 flex items-center gap-2.5 border border-line bg-surface px-5 py-4 text-[13px] text-gold"><TriangleAlert size={16} aria-hidden="true" className="shrink-0" />{state.error}</div>;
+  if (state.error) return <div role="alert" className="mt-10 flex flex-wrap items-center gap-3 border border-line bg-surface px-5 py-4 text-[13px] text-gold"><span className="flex min-w-0 flex-1 items-center gap-2.5"><TriangleAlert size={16} aria-hidden="true" className="shrink-0" />{state.error}</span><button type="button" onClick={() => void refresh()} className="btn-secondary shrink-0 px-4 text-[12px]">Retry</button></div>;
   if (!state.rows.length) return <div className="mt-14 border border-line bg-surface p-10"><EmptyState icon={Store} className="items-start text-left [&>span]:mx-0"><p className="eyebrow mt-4">Live</p><h2 className="mt-3 text-[19px]">No listings in this scan.</h2><p className="mt-2 max-w-[440px] text-[13px] leading-6 text-mute">No active listings were found in the newest {max} scanned per marketplace; more may exist beyond the scan. Listings appear here when they are active on Base.</p><div className="mt-6 flex flex-wrap gap-3"><Link href="/mint" className="btn"><Sparkles size={14} aria-hidden="true" />Mint a piece</Link><Link href="/collections" className="btn btn-secondary"><LayoutGrid size={14} aria-hidden="true" />Browse collections</Link></div></EmptyState></div>;
 
   return <>
     <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Filter listings by collection category">
       {filters.map((f) => { const CategoryIcon = categoryIcon(f); return <button key={f} type="button" onClick={() => setLocalFilter(f)} className={"inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] " + (localFilter === f ? "border-line-strong bg-paper/[.06] text-paper" : "border-line text-mute")} aria-pressed={localFilter === f}><CategoryIcon size={14} aria-hidden="true" />{f}</button>; })}
-      <p className="ml-auto num text-[12px] text-faint">{visibleRows.length} shown · {state.rows.length} in scan (newest {max} active listings scanned per marketplace; more may exist beyond the scan)</p>
+      <p role="status" className="ml-auto num text-[12px] text-faint">{visibleRows.length} shown · {state.rows.length} in scan (newest {max} active listings scanned per marketplace; more may exist beyond the scan)</p>
     </div>
     <p className="mt-3 max-w-[720px] text-[12px] leading-5 text-faint">
       Buying pays the listed price plus Base network gas. The marketplace fee (currently 2.5%,
@@ -267,7 +274,7 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
       sufficiently high, it can make a sale fail to settle. Repriced/cancelled listings also cost gas.
     </p>
     {notice ? <div role="status" className="mt-5 border border-line bg-surface px-4 py-3 text-sm break-all">{notice}{transactionHash ? <a className="link-underline ml-2 inline-flex min-h-11 items-center gap-1" href={"https://basescan.org/tx/" + transactionHash} target="_blank" rel="noreferrer">View transaction<ExternalLink size={14} aria-hidden="true" /></a> : null}{unknownOutcome !== null ? <button type="button" onClick={() => setUnknownOutcome(null)} className="ml-2 inline-flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked BaseScan — unlock</button> : null}</div> : null}
-    {visibleRows.length === 0 ? <EmptyState icon={SearchX} className="mt-8 border border-line px-5 py-8"><p className="mt-3 text-sm text-mute">No listings in this category.</p></EmptyState> : <ul className="mt-8 divide-y divide-line border border-line">
+    {visibleRows.length === 0 ? <EmptyState icon={SearchX} className="mt-8 border border-line px-5 py-8"><p className="mt-3 text-sm text-mute">No listings in this category.</p><button type="button" onClick={() => setLocalFilter("All")} className="btn-secondary mt-4 px-4 text-[12px]">Show all categories</button></EmptyState> : <ul className="mt-8 divide-y divide-line border border-line">
       {visibleRows.map((row) => <li key={row.marketplace.toLowerCase() + ":" + row.listingId} className="flex flex-wrap items-center gap-4 px-5 py-4">
         <div className="min-w-[180px] flex-1"><Link href={"/items/" + encodeURIComponent(row.collection.toLowerCase() + ":" + row.tokenId) + "/"} className="inline-flex min-h-11 items-center break-words text-[13px] font-medium text-paper hover:underline">{row.collectionName} · #{row.tokenId}</Link><p className="mt-1 font-mono text-[11px] text-faint">seller {shortAddress(row.seller)} · {row.category || "Uncategorized"}</p></div>
         <p className="num inline-flex items-center gap-1.5 text-[13px] text-paper"><Tag size={14} aria-hidden="true" className="text-faint" />{formatPaymentAmount(BigInt(row.priceAmount), row.paymentToken)} <span className="text-[11px] font-normal text-faint">+ gas</span></p>

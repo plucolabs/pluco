@@ -37,7 +37,7 @@ import {
   isDefiniteBitcoinBroadcastRejection,
 } from "@/lib/wallet/bitcoin-actions";
 import { recordWalletActivity } from "@/lib/wallet/activity";
-import { isDefiniteSigningRejection, lockUtxos, lockedOutpointKeys, pruneUtxoLocks, tryLockUtxos, unlockUtxos } from "@/lib/wallet/bitcoin-utxo-locks";
+import { isDefiniteSigningRejection, lockUtxos, lockedOutpointKeys, pruneUtxoLocks, tryLockUtxosLocked, unlockUtxos } from "@/lib/wallet/bitcoin-utxo-locks";
 import { BITCOIN_CHAIN_ID } from "@/lib/chains";
 import { tokenAmountUsd, usdToTokenAmount } from "@/lib/wallet/send-helpers";
 import { formatTokenPrice } from "@/lib/token-prices";
@@ -249,13 +249,15 @@ export function BitcoinSend({
       // after review are caught here, and this plan's coins cannot be
       // re-planned while signing/broadcast is in flight.
       const expectedTxid = txidOf(review.plan.tx);
-      const lockAttempt = tryLockUtxos(address, review.plan.tx.inputs, expectedTxid);
+      const lockAttempt = await tryLockUtxosLocked(address, review.plan.tx.inputs, expectedTxid);
       if (!lockAttempt.locked) {
-        throw new Error(
-          "This send spends Bitcoin already locked by a pending broadcast (" +
-          (lockAttempt.conflict?.spentBy ?? "unknown tx") +
-          "). Wait for it to confirm, then review a fresh send; nothing was signed.",
-        );
+        throw new Error(lockAttempt.reason === "storage"
+          ? "Bitcoin UTXO locks could not be stored in this browser, so signing is blocked to avoid a double-spend. Enable site storage and review a fresh send; nothing was signed."
+          : lockAttempt.reason === "too-many-inputs"
+            ? "This send spends too many Bitcoin inputs to lock safely. Consolidate small UTXOs or send a smaller amount; nothing was signed."
+            : "This send spends Bitcoin already locked by a pending broadcast (" +
+              (lockAttempt.conflict?.spentBy ?? "unknown tx") +
+              "). Wait for it to confirm, then review a fresh send; nothing was signed.");
       }
       let signed: Awaited<ReturnType<typeof signBitcoinSendPlan>>;
       try {
@@ -263,22 +265,26 @@ export function BitcoinSend({
       } catch (signError) {
         // Only a definite user rejection releases the optimistic lock.
         if (isDefiniteSigningRejection(signError)) {
-          unlockUtxos(address, review.plan.tx.inputs, expectedTxid);
+          try { unlockUtxos(address, review.plan.tx.inputs, expectedTxid); } catch { /* locks remain: fail closed */ }
         }
         throw signError;
       }
       let txid: string;
       try {
-        txid = await broadcastBitcoinTransaction(signed.txHex);
+        txid = await broadcastBitcoinTransaction(signed.txHex, signed.txid);
+        if (txid.toLowerCase() !== signed.txid.toLowerCase()) {
+          // Mismatch = outcome unknown: the catch below keeps locks.
+          throw new Error("Bitcoin broadcast returned a different txid than the signed transaction, so the outcome is unknown. Check " + signed.txid + " on mempool.space before trying again.");
+        }
       } catch (broadcastError) {
         if (isDefiniteBitcoinBroadcastRejection(broadcastError)) {
           // 4xx node rejection: definite, release the optimistic lock.
-          unlockUtxos(address, review.plan.tx.inputs, signed.txid);
+          try { unlockUtxos(address, review.plan.tx.inputs, signed.txid); } catch { /* locks remain: fail closed */ }
           throw broadcastError;
         }
         // 429/5xx/network: outcome unknown, locks stay.
         setTxHash(signed.txid);
-        lockUtxos(address, review.plan.tx.inputs, signed.txid);
+        try { lockUtxos(address, review.plan.tx.inputs, signed.txid); } catch { /* broadcast already happened; activity row below records it */ }
         if (account) {
           recordWalletActivity(account, {
             kind: "bitcoin-send",
@@ -295,7 +301,7 @@ export function BitcoinSend({
         );
       }
       setTxHash(txid);
-      lockUtxos(address, review.plan.tx.inputs, txid);
+      try { lockUtxos(address, review.plan.tx.inputs, txid); } catch { /* broadcast already happened; activity row below records it */ }
       if (account) {
         recordWalletActivity(account, {
           kind: "bitcoin-send",

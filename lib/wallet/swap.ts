@@ -190,7 +190,7 @@ export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = LEG
       throw new Error("The quote expired before signing. Get a fresh quote — nothing was sent.");
     }
     await assertSignerOnBase(signer, owner);
-    return guardBroadcast(() => router.exactInputSingle(params, { value: quote.amountIn }), "Swap");
+    return guardBroadcast(() => router.exactInputSingle(params, { value: quote.amountIn, chainId: 8453 }), "Swap");
   }
 
   const token = new Contract(getAddress(quote.tokenIn), ERC20_SPEND_ABI, signer);
@@ -210,6 +210,7 @@ export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = LEG
       tokenAddress: quote.tokenIn,
       spender: SWAP_ROUTER_02_BASE,
       amount: quote.amountIn,
+      chainId: 8453,
       assertBeforeSign: () => assertSignerOnBase(signer, owner),
     });
     // Approval can outlive the quote; never execute a stale quote after it.
@@ -223,5 +224,5 @@ export async function swap(wallet: HDNodeWallet, quote: Quote, slippageBps = LEG
     throw new Error("The quote expired before signing. Get a fresh quote — nothing was sent.");
   }
   await assertSignerOnBase(signer, owner);
-  return guardBroadcast(() => router.exactInputSingle(params), "Swap");
+  return guardBroadcast(() => router.exactInputSingle(params, { chainId: 8453 }), "Swap");
 }

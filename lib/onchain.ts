@@ -202,21 +202,35 @@ function toCollection(raw: {
   };
 }
 
-/** Read every registered collection in bounded pages for complete portfolio and gallery scans. */
-export async function readAllRegistry(pageSize = 48): Promise<ReadResult<ChainCollection[]>> {
+/**
+ * Read registered collections in bounded pages. Without `limit` this
+ * is the complete registry (portfolio/gallery scans; safety-capped at
+ * 10,000 rows). With `limit`, only enough pages to return that many
+ * rows are read -- callers with an output cap (the sitemap's 500
+ * collection URLs) must not page through an arbitrarily large
+ * registry, and a capped read is not subject to the complete-scan
+ * safety limit.
+ */
+export async function readAllRegistry(
+  pageSize = 48,
+  limit?: number
+): Promise<ReadResult<ChainCollection[]>> {
   const config = await loadChainConfig();
   if (!config.registry) return { data: [], error: null, configured: false, status: "unconfigured" };
+  const safePageSize = Number.isFinite(pageSize) && pageSize >= 1 ? Math.floor(pageSize) : 48;
+  const safeLimit =
+    limit !== undefined && Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : undefined;
   try {
     const registry = new Contract(config.registry, REGISTRY_ABI, getProvider());
     const totalRaw = BigInt(await registry.collectionCount());
-    if (totalRaw > 10000n) {
+    if (safeLimit === undefined && totalRaw > 10000n) {
       return { data: [], error: "The registry exceeds the current browser indexing safety limit.", configured: true };
     }
-    const total = Number(totalRaw);
-    const offsets = Array.from({ length: Math.ceil(total / pageSize) }, (_, i) => i * pageSize);
+    const total = safeLimit === undefined ? Number(totalRaw) : Math.min(Number(totalRaw), safeLimit);
+    const offsets = Array.from({ length: Math.ceil(total / safePageSize) }, (_, i) => i * safePageSize);
     const pages = await mapBounded(offsets, 4, (offset) =>
-      registry.page(offset, Math.min(pageSize, total - offset)) as Promise<Parameters<typeof toCollection>[0][]>);
-    return { data: pages.flatMap((page) => page.map(toCollection)), error: null, configured: true };
+      registry.page(offset, Math.min(safePageSize, total - offset)) as Promise<Parameters<typeof toCollection>[0][]>);
+    return { data: pages.flatMap((page) => page.map(toCollection)).slice(0, total), error: null, configured: true };
   } catch (err) {
     return { data: [], error: explain(err), configured: true };
   }
@@ -371,6 +385,12 @@ export type ListingsResult = ReadResult<ChainListing[]> & {
    * unscanned — the result is a labelled partial scan, not the full set.
    */
   scanBoundHit?: boolean;
+  /**
+   * True when some listing/token/registry reads RPC-failed: those rows are
+   * unknown (withheld), never inactive — the result is a labelled partial
+   * scan and counts/floors derived from it are lower bounds.
+   */
+  partial?: boolean;
 };
 
 /** Listing ids scanned per marketplace before the labelled bound stops us. */
@@ -389,28 +409,40 @@ type ListingCandidate = { id: number; marketplace: string; kind: MarketplaceKind
 async function resolveTradableListings(
   candidates: ListingCandidate[],
   registryAddress: string
-): Promise<{ listings: ChainListing[]; registryUnknown: number; oversizedTokenIds: number }> {
-  if (!candidates.length) return { listings: [], registryUnknown: 0, oversizedTokenIds: 0 };
+): Promise<{ listings: ChainListing[]; registryUnknown: number; oversizedTokenIds: number; rpcFailures: number }> {
+  if (!candidates.length) return { listings: [], registryUnknown: 0, oversizedTokenIds: 0, rpcFailures: 0 };
   const tokenIface = new Interface(TOKEN_ABI);
   const registryIface = new Interface(REGISTRY_ABI);
   const collections = [...new Set(candidates.map((row) => row.collection.toLowerCase()))];
+  // Typed outcomes: an RPC failure is unknown (row withheld, scan
+  // labelled partial), never collapsed into "inactive / not owned /
+  // unapproved" the way an absent (reverted) answer is.
   const [tokenRows, registryRows] = await Promise.all([
-    multicall(candidates.flatMap((row) => [
+    multicallTyped(candidates.flatMap((row) => [
       { target: row.collection, iface: tokenIface, fragment: "tokenURI", args: [row.tokenId] },
       { target: row.collection, iface: tokenIface, fragment: "ownerOf", args: [row.tokenId] },
       { target: row.collection, iface: tokenIface, fragment: "getApproved", args: [row.tokenId] },
       { target: row.collection, iface: tokenIface, fragment: "isApprovedForAll", args: [row.seller, row.marketplace] },
     ])),
     registryAddress
-      ? multicall(collections.map((collection) => ({ target: registryAddress, iface: registryIface, fragment: "get", args: [collection] })))
+      ? multicallTyped(collections.map((collection) => ({ target: registryAddress, iface: registryIface, fragment: "get", args: [collection] })))
       : Promise.resolve(collections.map(() => null)),
   ]);
   const infoByCollection = new Map<string, { name: string; category: string; active: boolean | null }>();
   let registryUnknown = 0;
+  let rpcFailures = 0;
   collections.forEach((collection, i) => {
-    const raw = registryRows[i]?.[0] as { name: string; category: string; active: boolean } | undefined;
-    if (!raw && registryAddress) registryUnknown += 1;
-    infoByCollection.set(collection, raw ? { name: raw.name, category: raw.category, active: raw.active } : { name: "", category: "", active: registryAddress ? null : true });
+    const outcome = registryRows[i];
+    const raw = outcome?.status === "ok"
+      ? outcome.value[0] as { collection: string; name: string; category: string; active: boolean }
+      : undefined;
+    if (outcome?.status === "rpc-error") { registryUnknown += 1; rpcFailures += 1; }
+    // A zero registry row is a definitive "not registered" (inactive),
+    // not unknown; only an RPC failure leaves standing unknown.
+    const registered = raw && raw.collection.toLowerCase() !== ZERO_ADDRESS ? raw : undefined;
+    infoByCollection.set(collection, registered
+      ? { name: registered.name, category: registered.category, active: registered.active }
+      : { name: "", category: "", active: !registryAddress ? true : outcome?.status === "rpc-error" ? null : false });
   });
   let oversizedTokenIds = 0;
   const listings = candidates.flatMap((row, i) => {
@@ -418,8 +450,18 @@ async function resolveTradableListings(
       oversizedTokenIds += 1;
       return [];
     }
-    const [uri, owner, approved, approvedAll] = [0, 1, 2, 3].map((offset) => tokenRows[i * 4 + offset]?.[0]);
+    const outcomes = [0, 1, 2, 3].map((offset) => tokenRows[i * 4 + offset]);
+    const value = (offset: number) => outcomes[offset].status === "ok" ? outcomes[offset].value[0] : undefined;
+    const [uri, owner, approved, approvedAll] = [value(0), value(1), value(2), value(3)];
     const collectionInfo = infoByCollection.get(row.collection.toLowerCase())!;
+    // Owner/approval RPC failures make tradability unknown: withhold the
+    // row and count it, instead of rendering it inactive. A tokenURI
+    // RPC failure keeps the (proven tradable) row, labelled partial.
+    if (outcomes.slice(1).some((outcome) => outcome.status === "rpc-error")) {
+      rpcFailures += 1;
+      return [];
+    }
+    if (outcomes[0].status === "rpc-error") rpcFailures += 1;
     const stillOwned = String(owner ?? "").toLowerCase() === row.seller.toLowerCase();
     const stillApproved = String(approved ?? "").toLowerCase() === row.marketplace.toLowerCase() || Boolean(approvedAll);
     if (collectionInfo.active !== true || !stillOwned || !stillApproved) return [];
@@ -441,7 +483,7 @@ async function resolveTradableListings(
       tokenURI: String(uri ?? ""),
     }];
   });
-  return { listings, registryUnknown, oversizedTokenIds };
+  return { listings, registryUnknown, oversizedTokenIds, rpcFailures };
 }
 
 /**
@@ -460,13 +502,15 @@ export async function readListings(max = 24): Promise<ListingsResult> {
   try {
     const ifaceFor = (address: string) =>
       new Interface([...marketplaceAbi(marketplaces.find((m) => m.address === address)?.kind ?? "legacy-v1")]);
-    const counts = await multicall(addresses.map((address) => ({ target: address, iface: ifaceFor(address), fragment: "listingCount", args: [] })));
+    const counts = await multicallTyped(addresses.map((address) => ({ target: address, iface: ifaceFor(address), fragment: "listingCount", args: [] })));
     let total = 0;
     const cursors = addresses.map((address, index) => {
-      if (!counts[index]) {
-        throw new Error("Could not read the marketplace listing count from Base; the number of listings is unknown, not zero.");
+      if (counts[index].status !== "ok") {
+        throw new Error(counts[index].status === "rpc-error"
+          ? "Could not read the marketplace listing count from Base; the number of listings is unknown, not zero."
+          : "The marketplace contract did not answer listingCount(); its listings cannot be read.");
       }
-      const totalRaw = BigInt(counts[index]![0] as bigint);
+      const totalRaw = BigInt(counts[index].value[0] as bigint);
       if (totalRaw > 1_000_000n) throw new Error("Marketplace listing history exceeds the browser safety limit.");
       const count = Number(totalRaw);
       total += count;
@@ -481,6 +525,7 @@ export async function readListings(max = 24): Promise<ListingsResult> {
     const listings: ChainListing[] = [];
     let registryUnknown = 0;
     let oversizedTokenIds = 0;
+    let rpcFailures = 0;
     let scanBoundHit = false;
     // Newest-first windows, each window one Multicall3 eth_call instead of
     // one eth_call per listing. A window full of stale rows advances the
@@ -499,11 +544,14 @@ export async function readListings(max = 24): Promise<ListingsResult> {
         const ids = window.ids;
         cursor.end = window.nextEnd;
         cursor.scanned += ids.length;
-        const rows = await multicall(ids.map((id) => ({ target: cursor.address, iface: ifaceFor(cursor.address), fragment: "listings", args: [id] })));
+        const rows = await multicallTyped(ids.map((id) => ({ target: cursor.address, iface: ifaceFor(cursor.address), fragment: "listings", args: [id] })));
         const candidates: ListingCandidate[] = [];
         const kind = marketplaces.find((m) => m.address === cursor.address)?.kind ?? "legacy-v1";
         ids.forEach((id, i) => {
-          const decoded = decodeListingTuple(rows[i]);
+          // RPC-failed rows are unknown, not inactive: count them so the
+          // scan is labelled partial instead of silently dropping them.
+          if (rows[i].status === "rpc-error") { rpcFailures += 1; return; }
+          const decoded = decodeListingTuple(rows[i].status === "ok" ? rows[i].value : null);
           if (decoded && decoded.active) {
             candidates.push({ id, marketplace: cursor.address, kind, seller: decoded.seller, collection: decoded.collection, tokenId: decoded.tokenId, price: decoded.price, paymentToken: decoded.paymentToken });
           }
@@ -511,6 +559,7 @@ export async function readListings(max = 24): Promise<ListingsResult> {
         const resolved = await resolveTradableListings(candidates, config.registry);
         registryUnknown += resolved.registryUnknown;
         oversizedTokenIds += resolved.oversizedTokenIds;
+        rpcFailures += resolved.rpcFailures;
         const room = max - cursor.kept;
         const kept = resolved.listings.slice(0, room);
         cursor.kept += kept.length;
@@ -528,6 +577,9 @@ export async function readListings(max = 24): Promise<ListingsResult> {
     if (oversizedTokenIds) {
       notes.push(oversizedTokenIds + " " + OVERSIZED_TOKEN_ID_LABEL);
     }
+    if (rpcFailures) {
+      notes.push("Listing scan is partial: " + rpcFailures + " listing/token/registry read(s) failed on Base (RPC), so those listings are unknown — not inactive — and are withheld; counts and floors are lower bounds.");
+    }
     if (scanBoundHit) {
       notes.push("Listing scan hit its safety bound (" + bound.toLocaleString() + " listing ids per marketplace) before finding " + max + " tradable listings per marketplace; older active listings beyond the bound are not included.");
     }
@@ -537,6 +589,7 @@ export async function readListings(max = 24): Promise<ListingsResult> {
       configured: true,
       total,
       scanBoundHit,
+      partial: rpcFailures > 0 || scanBoundHit,
     };
   } catch (err) {
     return { data: [], error: explain(err), configured: true, total: 0 };
@@ -562,26 +615,28 @@ export async function readActiveListingForToken(
   try {
     const ifaceFor = (address: string) =>
       new Interface([...marketplaceAbi(marketplaces.find((m) => m.address === address)?.kind ?? "legacy-v1")]);
-    const pointers = await multicall(
+    const pointers = await multicallTyped(
       addresses.map((address) => ({ target: address, iface: ifaceFor(address), fragment: "activeListing", args: [collection, tokenId] }))
     );
     const failures: string[] = [];
     const candidates: ListingCandidate[] = [];
     await Promise.all(addresses.map(async (address, index) => {
-      const row = pointers[index];
-      if (!row) {
+      const outcome = pointers[index];
+      if (outcome.status !== "ok") {
+        // rpc-error = unknown; absent = marketplace did not answer the
+        // lookup. Neither may render as "not listed".
         failures.push(address);
         return;
       }
-      const pointer = BigInt(row[0] as bigint);
+      const pointer = BigInt(outcome.value[0] as bigint);
       if (pointer === 0n) return;
       const listingId = pointer - 1n;
       if (listingId > BigInt(Number.MAX_SAFE_INTEGER)) {
         failures.push(address);
         return;
       }
-      const rows = await multicall([{ target: address, iface: ifaceFor(address), fragment: "listings", args: [listingId] }]);
-      const decoded = decodeListingTuple(rows[0]);
+      const rows = await multicallTyped([{ target: address, iface: ifaceFor(address), fragment: "listings", args: [listingId] }]);
+      const decoded = decodeListingTuple(rows[0].status === "ok" ? rows[0].value : null);
       if (!decoded) {
         failures.push(address);
         return;
@@ -594,6 +649,7 @@ export async function readActiveListingForToken(
     }));
     const resolved = await resolveTradableListings(candidates, config.registry);
     if (resolved.registryUnknown) failures.push("registry");
+    if (resolved.rpcFailures) failures.push("token");
     if (resolved.oversizedTokenIds) {
       // Excluded, not rounded -- and labelled, so callers never render
       // this token as simply "not listed".

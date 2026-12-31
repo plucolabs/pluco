@@ -19,20 +19,47 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 // Nested dialogs share one lock; only the last close restores scrolling.
+// The lock sits on documentElement (the actual scroller; body overflow
+// alone lets some mobile browsers keep scrolling the page behind).
 let scrollLocks = 0;
 let lockedOverflow = "";
 
 function lockScroll() {
   if (scrollLocks === 0) {
-    lockedOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    lockedOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
   }
   scrollLocks += 1;
 }
 
 function unlockScroll() {
   scrollLocks = Math.max(0, scrollLocks - 1);
-  if (scrollLocks === 0) document.body.style.overflow = lockedOverflow;
+  if (scrollLocks === 0) document.documentElement.style.overflow = lockedOverflow;
+}
+
+/**
+ * Inert everything outside the dialog: walk from the container up to
+ * <body>, inerting each ancestor's siblings, so the page behind is out
+ * of the tab order, the accessibility tree and hit testing — not just
+ * focus-trapped. Returns a restore that puts each sibling's previous
+ * inert value back (nested dialogs layer correctly).
+ */
+function inertSiblings(container: HTMLElement) {
+  const touched: Array<{ el: HTMLElement; inert: boolean }> = [];
+  let node: HTMLElement | null = container;
+  while (node && node !== document.body) {
+    const parent: HTMLElement | null = node.parentElement;
+    if (!parent) break;
+    for (const sibling of Array.from(parent.children)) {
+      if (sibling === node || !(sibling instanceof HTMLElement)) continue;
+      touched.push({ el: sibling, inert: sibling.inert });
+      sibling.inert = true;
+    }
+    node = parent;
+  }
+  return () => {
+    for (const { el, inert } of touched) el.inert = inert;
+  };
 }
 
 // Open dialogs, oldest first. Only the last entry handles keys.
@@ -78,6 +105,7 @@ export function useDialog({
     const initial = initialFocus ? container?.querySelector<HTMLElement>(initialFocus) : null;
     (initial ?? focusables()[0] ?? container)?.focus();
     lockScroll();
+    const restoreInert = container ? inertSiblings(container) : () => {};
 
     function onKeyDown(event: KeyboardEvent) {
       // A dialog under another modal stays inert: the topmost one owns
@@ -112,9 +140,20 @@ export function useDialog({
         first.focus();
       }
     }
+    function onPointerDown(event: PointerEvent) {
+      if (dialogStack[dialogStack.length - 1] !== token) return;
+      // The opener toggle lives outside the dialog: its own click must
+      // close (not pointerdown-close then click-reopen).
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[aria-haspopup="dialog"], [aria-expanded="true"]')) return;
+      if (container && !container.contains(event.target as Node)) onCloseRef.current();
+    }
     document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+      restoreInert();
       const index = dialogStack.indexOf(token);
       if (index >= 0) dialogStack.splice(index, 1);
       unlockScroll();

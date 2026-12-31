@@ -1,7 +1,8 @@
 "use client";
 
 import { Contract, Interface } from "ethers";
-import { readAllRegistry, getProvider, multicall, mapBounded } from "@/lib/onchain";
+import { readAllRegistry, getProvider, multicallTyped, mapBounded } from "@/lib/onchain";
+import { classifyProbeFailure, probeCall } from "./probe-core";
 import type { MarketItem } from "./types";
 import { fetchMetadataJson, parseTokenMetadata, type TokenMetadata } from "./uri";
 
@@ -78,30 +79,47 @@ export async function readOwnedItems(address: string): Promise<OwnedItemsResult>
       if (count > MAX_TOKENS_PER_COLLECTION) partial = true;
       const bounded = Math.min(count, MAX_TOKENS_PER_COLLECTION);
       const iface = new Interface(OWNERSHIP_ABI);
-      const idRows = await multicall(Array.from({ length: bounded }, (_, index) => ({
+      const idRows = await multicallTyped(Array.from({ length: bounded }, (_, index) => ({
         target: collection.address, iface, fragment: "tokenOfOwnerByIndex", args: [address, index],
       })));
       tokenIds = idRows.map((row) => {
-        if (!row) throw new Error("Enumerable token read failed.");
-        const tokenId = BigInt(row[0] as bigint);
+        if (row.status !== "ok") {
+          // RPC failure is unknown, not "not enumerable": label partial
+          // before falling back to the minted-range scan.
+          if (row.status === "rpc-error") partial = true;
+          throw new Error("Enumerable token read failed.");
+        }
+        const tokenId = BigInt(row.value[0] as bigint);
         if (tokenId > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Token ID exceeds the supported portfolio range.");
         return Number(tokenId);
       });
       enumerable = true;
-    } catch {
-      // Many ERC-721 contracts do not implement ERC-721 Enumerable.
-      // Fall back only when the collection exposes an explicit minted counter.
+    } catch (cause) {
+      // Many ERC-721 contracts do not implement ERC-721 Enumerable
+      // (absent). An RPC failure is unknown — the fallback scan below
+      // still runs, but the result stays labelled partial.
+      if (classifyProbeFailure(cause) === "rpc-error") partial = true;
     }
 
     if (!enumerable) {
       let minted: number | null = null;
-      try {
-        const value = BigInt(await contract.totalMinted().catch(() => contract.totalSupply()));
+      const mintedProbe = await probeCall(() => contract.totalMinted());
+      const supplyProbe = mintedProbe.status === "ok" ? mintedProbe : await probeCall(() => contract.totalSupply());
+      if (supplyProbe.status === "ok") {
+        const value = BigInt(supplyProbe.value as bigint);
         if (value <= BigInt(Number.MAX_SAFE_INTEGER)) minted = Number(value);
-      } catch { /* Generic ERC-721 contracts may not expose a minted counter. */ }
+      } else if (supplyProbe.status === "rpc-error" || mintedProbe.status === "rpc-error") {
+        partial = true;
+      }
       if (minted !== null) {
         if (minted > MAX_TOKENS_PER_COLLECTION) partial = true;
-        tokenIds = Array.from({ length: Math.min(minted, MAX_TOKENS_PER_COLLECTION) }, (_, index) => index + 1);
+        // Include token 0: 0-based collections mint ids 0..minted-1,
+        // 1-based mint 1..minted. Scanning 0..bounded covers both; the
+        // non-existent endpoint reverts ownerOf and is dropped.
+        tokenIds = Array.from(
+          { length: Math.min(minted, MAX_TOKENS_PER_COLLECTION) + 1 },
+          (_, index) => index
+        );
       } else {
         // Generic ERC-721 fallback: discover recent incoming Transfer events,
         // then verify current ownership through ownerOf. The bounded window
@@ -131,10 +149,13 @@ export async function readOwnedItems(address: string): Promise<OwnedItemsResult>
     }
 
     // ownerOf (non-enumerable path) + tokenURI batch through
-    // Multicall3: one eth_call per 100 tokens instead of two per token.
-    // A null row drops that token, exactly the old per-token catch.
+    // Multicall3 with typed outcomes. Ownership must be proven: an
+    // ownerOf RPC failure withholds the token and labels the scan
+    // partial. A tokenURI failure (revert or RPC) never drops a token
+    // whose ownership is proven — it is retained with empty metadata
+    // and the scan is labelled partial.
     const tokenIface = new Interface(OWNERSHIP_ABI);
-    const tokenRows = await multicall(tokenIds.flatMap((tokenId) => [
+    const tokenRows = await multicallTyped(tokenIds.flatMap((tokenId) => [
       ...(enumerable ? [] : [{ target: collection.address, iface: tokenIface, fragment: "ownerOf", args: [tokenId] }]),
       { target: collection.address, iface: tokenIface, fragment: "tokenURI", args: [tokenId] },
     ]));
@@ -143,15 +164,19 @@ export async function readOwnedItems(address: string): Promise<OwnedItemsResult>
       const ownerRow = enumerable ? null : tokenRows[index * stride];
       const uriRow = tokenRows[index * stride + (stride - 1)];
       if (!enumerable) {
-        const owner = ownerRow ? String(ownerRow[0]) : "";
+        if (ownerRow?.status === "rpc-error") { partial = true; return null; }
+        const owner = ownerRow?.status === "ok" ? String(ownerRow.value[0]) : "";
         if (owner.toLowerCase() !== address.toLowerCase()) return null;
       }
-      if (!uriRow) return null;
-      return { tokenId, uri: String(uriRow[0]) };
+      if (uriRow.status !== "ok") {
+        partial = true;
+        return { tokenId, uri: "" };
+      }
+      return { tokenId, uri: String(uriRow.value[0]) };
     });
 
     const matches = owned.filter((entry): entry is { tokenId: number; uri: string } => entry !== null);
-    const uniqueUris = [...new Set(matches.map((entry) => entry.uri))];
+    const uniqueUris = [...new Set(matches.map((entry) => entry.uri).filter(Boolean))];
     const metadataByUri = new Map<string, TokenMetadata>(
       await mapConcurrent(uniqueUris, METADATA_CONCURRENCY, async (uri) => [uri, await readMetadata(uri)] as const)
     );

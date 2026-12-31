@@ -5,6 +5,7 @@ import { Interface, type InterfaceAbi } from "ethers";
 import Link from "next/link";
 import { ExternalLink, Loader2, Pause, Play, Plus, RefreshCw, Rocket, TriangleAlert } from "lucide-react";
 import { PageHero } from "@/components/layout/page-hero";
+import { GatewayImg } from "@/components/ui/gateway-img";
 import { useWallet } from "@/components/account/wallet-provider";
 import { trackWalletActivity } from "@/lib/wallet/activity";
 import { WalletButtons } from "@/components/account/wallet-buttons";
@@ -894,7 +895,7 @@ export default function LaunchPage() {
                 <div className="mt-3 flex flex-wrap gap-2">
                   {record.address && !record.delisted ? (
                     <button type="button" onClick={() => void retryRegistration(record)} disabled={registering || busy || !account}
-                      className="focus-ring inline-flex items-center gap-2 rounded-full bg-paper px-4 py-2.5 text-xs font-semibold text-ink disabled:opacity-50">
+                      className="focus-ring inline-flex min-h-11 items-center gap-2 rounded-full bg-paper px-4 py-2.5 text-xs font-semibold text-ink disabled:opacity-50">
                       {registering ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Rocket size={13} aria-hidden="true" />}
                       {registering ? "Working…" : record.registered ? "Set artwork onchain" : "Register this collection"}
                     </button>
@@ -953,7 +954,7 @@ export default function LaunchPage() {
                   value="Base"
                   disabled
                   aria-label="Blockchain: Base"
-                  className="mt-2 w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-mute"
+                  className="mt-2 min-h-11 w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-mute"
                 />
               </label>
               <label className="block">
@@ -1053,7 +1054,7 @@ export default function LaunchPage() {
               let wei: bigint | null = null;
               try { wei = parseEth(price); } catch { wei = null; }
               return wei !== null && (wei === BigInt(0) || wei > BigInt(1_000_000_000_000_000_000)) ? (
-                <label className="mt-4 flex items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                <label className="mt-4 flex min-h-11 items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
                   <input type="checkbox" disabled={busy} className="mt-1" checked={priceAck === wei.toString()}
                     onChange={(event) => setPriceAck(event.target.checked ? wei!.toString() : "")} />
                   <span>Mint price is exactly {formatEthExact(wei)} ETH and is fixed at deploy. I confirm this is intended.</span>
@@ -1061,7 +1062,7 @@ export default function LaunchPage() {
               ) : null;
             })()}
             {contractWarning ? (
-              <label className="mt-4 flex items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+              <label className="mt-4 flex min-h-11 items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
                 <input type="checkbox" disabled={busy} className="mt-1"
                   checked={contractAck === treasury.toLowerCase() + ":" + royaltyAddress.toLowerCase()}
                   onChange={(event) => setContractAck(event.target.checked ? treasury.toLowerCase() + ":" + royaltyAddress.toLowerCase() : "")} />
@@ -1124,15 +1125,13 @@ export default function LaunchPage() {
             <div className="mt-4 overflow-hidden rounded-2xl border border-line bg-ink/40">
               <div className="aspect-[16/6] bg-surface-2">
                 {bannerPreview || profile.bannerImage ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={bannerPreview || profile.bannerImage || ""} alt="" className="size-full object-cover" />
+                  <GatewayImg src={bannerPreview || profile.bannerImage || ""} alt="" className="size-full object-cover" />
                 ) : null}
               </div>
               <div className="p-4 pt-0">
                 <div className="relative z-10 -mt-7 mb-2 grid size-14 place-items-center overflow-hidden rounded-xl border-4 border-surface bg-surface-2 text-[16px] font-semibold uppercase text-paper">
                   {logoPreview || profile.coverImage ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={logoPreview || profile.coverImage || ""} alt="" className="size-full object-cover" />
+                    <GatewayImg src={logoPreview || profile.coverImage || ""} alt="" className="size-full object-cover" />
                   ) : (name.trim() || "P").slice(0, 1)}
                 </div>
                 <p className="break-words text-[16px] font-semibold text-paper">{name.trim() || "Your collection"}</p>
@@ -1172,7 +1171,7 @@ export default function LaunchPage() {
                 <p className="mt-3 break-all font-mono text-sm text-paper">{address}</p>
                 <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
                   <a
-                    className="link-underline text-body hover:text-paper"
+                    className="link-underline inline-flex min-h-11 items-center text-body hover:text-paper"
                     href={net.explorer + "/address/" + address}
                     target="_blank"
                     rel="noreferrer"
@@ -1181,19 +1180,19 @@ export default function LaunchPage() {
                   </a>
                   <button
                     type="button"
-                    className="link-underline inline-flex items-center gap-1 text-body hover:text-paper disabled:opacity-50"
+                    className="link-underline inline-flex min-h-11 items-center gap-1 text-body hover:text-paper disabled:opacity-50"
                     onClick={() => void toggleSale(saleOpen !== true)}
                     disabled={busy}
                   >
                     {saleOpen === null ? <RefreshCw size={12} aria-hidden="true" /> : saleOpen ? <Pause size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
                     {saleOpen === null ? "Check sale state" : saleOpen ? "Close the sale" : "Open the sale"}
                   </button>
-                  <Link className="link-underline inline-flex items-center gap-1 text-paper hover:text-white" href={`/mint?collection=${address}`}>
+                  <Link className="link-underline inline-flex min-h-11 items-center gap-1 text-paper hover:text-white" href={`/mint?collection=${address}`}>
                     <Plus size={12} aria-hidden="true" /> Create a piece in this collection
                   </Link>
                 </div>
                 {registrationHash ? (
-                  <a className="link-underline mt-3 inline-block text-[11px] text-body" href={net.explorer + "/tx/" + registrationHash} target="_blank" rel="noreferrer">
+                  <a className="link-underline mt-1 inline-flex min-h-11 items-center text-[11px] text-body" href={net.explorer + "/tx/" + registrationHash} target="_blank" rel="noreferrer">
                     <span className="inline-flex items-center gap-1">View registry registration <ExternalLink size={11} aria-hidden="true" /></span>
                   </a>
                 ) : null}

@@ -5,6 +5,7 @@ import { ArrowRight, Compass, Images, Loader2, RefreshCw, TriangleAlert, Users, 
 import { useCatalog } from "@/lib/market/use-catalog";
 import { formatEth } from "@/lib/market/format";
 import { EthIcon } from "@/components/ui/eth-icon";
+import { GatewayImg } from "@/components/ui/gateway-img";
 
 export default function AppHome() {
   const { catalog, loading, error, reload, stale } = useCatalog();
@@ -43,8 +44,7 @@ export default function AppHome() {
                 className="glass overflow-hidden rounded-2xl p-2 text-left transition hover:-translate-y-0.5"
               >
                 <div className="aspect-square overflow-hidden rounded-xl bg-surface-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- artwork is served from user-selected content gateways */}
-                  <img src={item.image!} alt={item.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                  <GatewayImg src={item.image!} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
                 </div>
                 <div className="flex items-center justify-between gap-2 px-1 pb-1 pt-2.5">
                   <p className="truncate text-[12.5px] font-medium text-paper">{item.name}</p>

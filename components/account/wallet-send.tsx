@@ -112,7 +112,7 @@ async function sendWalletAsset(options: WalletAssetTransfer): Promise<{ txHash: 
     // Any error after the send is attempted (except a wallet rejection
     // or a definite receipt failure) is outcome-unknown and locks.
     const tx = await guardBroadcast(
-      () => signer.sendTransaction({ to: recipient, value }),
+      () => signer.sendTransaction({ to: recipient, value, chainId: options.chainId }),
       symbol + " transfer",
       chainName,
       options.onSubmitted,
@@ -147,7 +147,7 @@ async function sendWalletAsset(options: WalletAssetTransfer): Promise<{ txHash: 
   );
   await options.assertBeforeSign?.();
   const tx = await guardBroadcast(
-    () => token.transfer(recipient, value),
+    () => token.transfer(recipient, value, { chainId: options.chainId }),
     "Token transfer",
     chainName,
     options.onSubmitted,

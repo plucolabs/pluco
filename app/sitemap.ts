@@ -56,7 +56,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // the static routes alone — a partial sitemap beats a broken one.
   // Delisted (inactive) collections are excluded, and the list is capped
   // at MAX_COLLECTION_URLS entries.
-  const registry = await guardedRead(readAllRegistry(), 5000);
+  // Read only enough registry rows to fill the cap: paging the whole
+  // registry to emit at most MAX_COLLECTION_URLS URLs is unbounded RPC
+  // work per sitemap regeneration as the registry grows. (Inactive /
+  // duplicate rows inside that window simply yield fewer URLs; the
+  // cap is a maximum, not a quota to backfill from deeper pages.)
+  const registry = await guardedRead(readAllRegistry(48, MAX_COLLECTION_URLS), 5000);
   if (registry && !registry.error && registry.configured) {
     const seen = new Set<string>();
     for (const collection of registry.data) {

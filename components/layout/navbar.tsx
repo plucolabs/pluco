@@ -141,6 +141,17 @@ export function Navbar() {
   }, []);
   const alertsWanted = Boolean(address) || hasWatchlist;
 
+  // The menu button and drawer exist only below xl: growing past that
+  // breakpoint must close the drawer, or it stays modal (scroll-locked,
+  // focus-trapped) over the desktop layout with no visible opener.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const query = window.matchMedia("(min-width: 1280px)");
+    const onChange = (event: MediaQueryListEvent) => { if (event.matches) setMenuOpen(false); };
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, [menuOpen]);
+
   function search(event: React.FormEvent) {
     event.preventDefault();
     const value = query.trim();
@@ -162,14 +173,23 @@ export function Navbar() {
       const options = Array.from(document.querySelectorAll<HTMLElement>("#" + listId + ' [role="option"]'));
       const listOpen = !searchDismissed && query.trim().length >= 2;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        if (!options.length) return;
+        if (!searchQueryReady) return;
         event.preventDefault();
         setSearchFocused(true);
+        if (!listOpen || !options.length) {
+          // Reopen a dismissed (unmounted) list: highlight the first
+          // option on ArrowDown once it renders; the clamp in
+          // onOptionsChange pulls it back if there are none.
+          setSearchDismissed(false);
+          setActiveOption(event.key === "ArrowDown" ? 0 : -1);
+          return;
+        }
         setSearchDismissed(false);
         setActiveOption((current) => {
+          const clamped = Math.min(current, options.length - 1);
           const next = event.key === "ArrowDown"
-            ? Math.min(options.length - 1, current + 1)
-            : Math.max(-1, current - 1);
+            ? Math.min(options.length - 1, clamped + 1)
+            : Math.max(-1, clamped - 1);
           options[next]?.scrollIntoView({ block: "nearest" });
           return next;
         });
@@ -263,7 +283,7 @@ export function Navbar() {
               </button>
             ) : null}
             {desktopSearchOpen ? (
-              <SearchResults id="navbar-search-results" activeIndex={activeOption} query={query} onNavigate={() => { setSearchFocused(false); setActiveOption(-1); setQuery(""); }} />
+              <SearchResults id="navbar-search-results" activeIndex={activeOption} query={query} onActiveChange={setActiveOption} onOptionsChange={(count) => setActiveOption((current) => Math.min(current, count - 1))} onNavigate={() => { setSearchFocused(false); setActiveOption(-1); setQuery(""); }} />
             ) : null}
           </form>
 
@@ -297,7 +317,12 @@ export function Navbar() {
                 >
                   {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
                 </button>
-            {alertsWanted ? <AlertsButton account={address} /> : null}
+            {/* The 44px alerts slot is always reserved (empty until an
+                account/watchlist mounts the button) so the compact bar
+                never shifts when alerts appear. */}
+            <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center">
+              {alertsWanted ? <AlertsButton account={address} /> : <span aria-hidden="true" className="h-11 w-11" />}
+            </span>
             {address ? (
               <button
                 type="button"
@@ -353,7 +378,7 @@ export function Navbar() {
                   {query ? <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); setActiveOption(-1); mobileSearchRef.current?.focus(); }} className="touch-target focus-ring absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-faint hover:text-paper"><X size={14} aria-hidden="true" /></button> : null}
                 </form>
                 {mobileSearchOpen ? (
-                  <SearchResults id="navbar-mobile-search-results" activeIndex={activeOption} query={query} variant="inline" onNavigate={() => { setMenuOpen(false); setActiveOption(-1); setQuery(""); }} />
+                  <SearchResults id="navbar-mobile-search-results" activeIndex={activeOption} query={query} variant="inline" onActiveChange={setActiveOption} onOptionsChange={(count) => setActiveOption((current) => Math.min(current, count - 1))} onNavigate={() => { setMenuOpen(false); setActiveOption(-1); setQuery(""); }} />
                 ) : null}
                 <nav className="mt-2 flex-1" aria-label="Menu">
                   {menuSections.map((section) => (
@@ -410,7 +435,7 @@ export function Navbar() {
             role="dialog"
             aria-modal="true"
             aria-label="Account"
-            className="fixed bottom-0 right-0 top-0 z-[111] flex w-[min(100%,320px)] flex-col overflow-y-auto overscroll-contain border-l border-line bg-ink px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6 shadow-2xl"
+            className="fixed bottom-0 right-0 top-0 z-[111] flex w-[min(100%,320px)] flex-col overflow-y-auto overscroll-contain border-l border-line bg-ink pl-6 pr-[max(1.5rem,env(safe-area-inset-right))] pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">

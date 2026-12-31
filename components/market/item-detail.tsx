@@ -168,11 +168,17 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   // Price breakdown from live contract reads: marketplace feeBps on the
   // listing's own marketplace, and EIP-2981 royaltyInfo for this token.
   // Unknowns stay null and render as dashes, never estimates.
-  const [breakdown, setBreakdown] = useState<{ forId: string; feeBps: number | null; royaltyWei: string | null } | null>(null);
+  const [breakdown, setBreakdown] = useState<{ key: string; feeBps: number | null; royaltyWei: string | null } | null>(null);
   const priceWeiForBreakdown = item?.priceAmount ?? item?.priceWei ?? null;
   const listingMarketplace = item?.listingMarketplace ?? null;
   const collectionKeyForBreakdown = item?.collectionKey ?? null;
   const tokenIdForBreakdown = item?.tokenId ?? null;
+  // Keyed by item + exact price + payment token + marketplace: a price
+  // change (royalty is price-dependent) clears the stale breakdown
+  // instead of showing the old royalty against the new price.
+  const breakdownKey = itemId && priceWeiForBreakdown
+    ? itemId + ":" + priceWeiForBreakdown + ":" + (item?.paymentToken ?? "") + ":" + (listingMarketplace ?? "")
+    : "";
   useEffect(() => {
     if (!itemId || !priceWeiForBreakdown || !collectionKeyForBreakdown || tokenIdForBreakdown === null) return;
     let live = true;
@@ -201,10 +207,11 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       })
       .catch(() => null);
     void Promise.all([feePromise, royaltyPromise]).then(([feeBps, royaltyWei]) => {
-      if (live) setBreakdown({ forId: itemId, feeBps, royaltyWei });
+      if (live) setBreakdown({ key: breakdownKey, feeBps, royaltyWei });
     });
     return () => { live = false; };
-  }, [itemId, priceWeiForBreakdown, listingMarketplace, collectionKeyForBreakdown, tokenIdForBreakdown]);
+  }, [itemId, priceWeiForBreakdown, listingMarketplace, collectionKeyForBreakdown, tokenIdForBreakdown, breakdownKey]);
+  const currentBreakdown = breakdown && breakdownKey && breakdown.key === breakdownKey ? breakdown : null;
 
   // Mutable-host metadata warning for the provenance block: read the
   // tokenURI itself (the catalog item does not carry it).
@@ -244,9 +251,9 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
     ? unknownPaymentTokenReason(item?.paymentSymbol ?? paymentTokenInfo(item?.paymentToken).symbol, item?.paymentToken)
     : null;
   const saleWouldRevert = Boolean(
-    priceAmount && breakdown && item && breakdown.forId === item.id &&
-    breakdown.feeBps !== null && breakdown.royaltyWei !== null &&
-    saleBreakdown(listingVersion, BigInt(priceAmount), breakdown.feeBps, BigInt(breakdown.royaltyWei)).wouldRevert
+    priceAmount && currentBreakdown && item &&
+    currentBreakdown.feeBps !== null && currentBreakdown.royaltyWei !== null &&
+    saleBreakdown(listingVersion, BigInt(priceAmount), currentBreakdown.feeBps, BigInt(currentBreakdown.royaltyWei)).wouldRevert
   );
 
   async function buy() {
@@ -543,7 +550,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
             {item.seller ? <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-faint"><Wallet size={14} aria-hidden="true" />seller {shortAddress(item.seller)}{isOwnListing ? <span className="font-sans text-mute">(you)</span> : null}</p> : null}
             {priceAmount ? (() => {
               const priceWei = BigInt(priceAmount);
-              const current = breakdown && breakdown.forId === item.id ? breakdown : null;
+              const current = currentBreakdown;
               const royaltyRaw = current && current.royaltyWei !== null ? BigInt(current.royaltyWei) : null;
               // Version-aware: V1 caps royalty at gross then underflows
               // (buy reverts) past price - fee; unified caps at price - fee.
@@ -717,7 +724,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
             <ListingManager key={item.id + ":" + item.listingId} listingId={item.listingId} seller={item.seller} priceWei={priceAmount} paymentToken={item.paymentToken} marketplaceAddress={item.listingMarketplace || ""} />
           ) : null}
 
-          <OfferPanel collection={item.collectionKey} tokenId={item.tokenId} />
+          <OfferPanel key={item.collectionKey + ":" + item.tokenId + ":" + (account?.toLowerCase() ?? "")} collection={item.collectionKey} tokenId={item.tokenId} />
 
 
                   <dl className="mt-4 divide-y divide-line rounded-2xl border border-line bg-surface text-[12px]">
@@ -752,7 +759,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
       {(() => {
         const traitKeys = new Set(item.traits.map((t) => t.type + "=" + t.value));
         const similar = siblings
-          .filter((row) => row.id !== item.id && row.priceEth !== null)
+          .filter((row) => row.id !== item.id && (row.listingId !== null || row.priceEth !== null || row.priceAmount))
           .map((row) => ({ row, shared: row.traits.filter((t) => traitKeys.has(t.type + "=" + t.value)).length }))
           .sort((a, b) => b.shared - a.shared || (a.row.priceWei !== null && b.row.priceWei !== null ? (BigInt(a.row.priceWei) < BigInt(b.row.priceWei) ? -1 : BigInt(a.row.priceWei) > BigInt(b.row.priceWei) ? 1 : 0) : (a.row.priceEth ?? Infinity) - (b.row.priceEth ?? Infinity)))
           .slice(0, 8)

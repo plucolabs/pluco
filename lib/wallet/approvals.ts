@@ -20,7 +20,7 @@
 import { Contract, Interface, formatUnits, getAddress, type Signer } from "ethers";
 import { chainTokens, evmChainById, ZERO_ADDRESS } from "../chains.ts";
 import { getChainProvider } from "../rpc.ts";
-import { receiptTimeoutError } from "../tx-errors.ts";
+import { guardBroadcast, outcomeUnknownError } from "../tx-errors.ts";
 import { assertGasAffordable, checkedContract, checkedRecipient } from "./assets.ts";
 import type { CustomToken } from "./custom-tokens.ts";
 
@@ -258,21 +258,11 @@ type SentTx = {
   wait: (confirms?: number, timeout?: number) => Promise<{ status: number | null } | null>;
 };
 
-async function awaitSent(tx: SentTx, label: string, chainName: string): Promise<string> {
-  let receipt: { status: number | null } | null;
-  try {
-    receipt = await tx.wait(1, 180_000);
-  } catch (cause) {
-    if (/timeout/i.test(cause instanceof Error ? cause.message : String(cause))) {
-      throw receiptTimeoutError(label, tx.hash, chainName);
-    }
-    throw cause;
-  }
-  if (!receipt || receipt.status !== 1) {
-    throw new Error(label + " did not confirm successfully on " + chainName + ". Check the explorer before retrying.");
-  }
-  return tx.hash;
-}
+// Every send below goes through guardBroadcast: user rejection
+// rethrows (nothing sent), status-0/cancelled replacement is a
+// definite failure, repriced+status-1 confirms, and ANY other
+// post-send error (timeout, network, other replacement) is
+// outcome-unknown carrying the hash so callers lock signing.
 
 /**
  * Send one ERC-721 the account owns, with any signer (embedded or
@@ -286,6 +276,8 @@ export async function sendErc721(options: {
   collection: string;
   tokenId: string;
   to: string;
+  /** EVM chain the collection lives on (pinned in tx overrides). */
+  chainId?: number;
   chainName?: string;
   nativeSymbol?: string;
   assertBeforeSign?: () => Promise<void>;
@@ -312,10 +304,14 @@ export async function sendErc721(options: {
     { nativeSymbol: options.nativeSymbol, chainName },
   );
   await options.assertBeforeSign?.();
-  const tx = (await nft.safeTransferFrom(options.account, recipient, id)) as SentTx;
-  options.onSubmitted?.(tx.hash);
-  const txHash = await awaitSent(tx, "NFT transfer", chainName);
-  return { txHash };
+  const tx = await guardBroadcast(
+    () => nft.safeTransferFrom(options.account, recipient, id, { chainId: options.chainId ?? 8453 }) as Promise<SentTx>,
+    "NFT transfer",
+    chainName,
+    options.onSubmitted,
+    180_000,
+  );
+  return { txHash: tx.hash };
 }
 
 /** Revoke an NFT operator approval (setApprovalForAll false), guarded like sends. */
@@ -324,6 +320,8 @@ export async function revokeNftOperator(options: {
   account: string;
   collection: string;
   operator: string;
+  /** EVM chain the collection lives on (pinned in tx overrides). */
+  chainId?: number;
   chainName?: string;
   nativeSymbol?: string;
   assertBeforeSign?: () => Promise<void>;
@@ -343,12 +341,24 @@ export async function revokeNftOperator(options: {
     { nativeSymbol: options.nativeSymbol, chainName },
   );
   await options.assertBeforeSign?.();
-  const tx = (await nft.setApprovalForAll(operator, false)) as SentTx;
-  options.onSubmitted?.(tx.hash);
-  const txHash = await awaitSent(tx, "Operator revoke", chainName);
-  const still = Boolean(await nft.isApprovedForAll(options.account, operator));
+  const tx = await guardBroadcast(
+    () => nft.setApprovalForAll(operator, false, { chainId: options.chainId ?? 8453 }) as Promise<SentTx>,
+    "Operator revoke",
+    chainName,
+    options.onSubmitted,
+    180_000,
+  );
+  const txHash = tx.hash;
+  let still: boolean;
+  try {
+    still = Boolean(await nft.isApprovedForAll(options.account, operator));
+  } catch (cause) {
+    // Post-broadcast re-read failure: outcome unknown, lock.
+    throw outcomeUnknownError("Operator revoke", txHash, chainName, cause);
+  }
   if (still) {
-    throw new Error("Revoke confirmed but the operator approval is still active. Check the explorer before retrying.");
+    throw outcomeUnknownError("Operator revoke", txHash, chainName,
+      new Error("Revoke confirmed but the operator approval is still active."));
   }
   return { txHash };
 }
@@ -705,11 +715,23 @@ export async function revokePermit2Allowance(options: {
     { nativeSymbol: options.nativeSymbol, chainName },
   );
   await options.assertBeforeSign?.();
-  const tx = (await permit2.approve(token, spender, 0n, 0)) as SentTx;
-  options.onSubmitted?.(tx.hash);
-  const txHash = await awaitSent(tx, "Permit2 revoke", chainName);
-  if ((await readAmount()) !== 0n) {
-    throw new Error("Revoke confirmed but the Permit2 allowance is still non-zero. Check the explorer before retrying.");
+  const tx = await guardBroadcast(
+    () => permit2.approve(token, spender, 0n, 0, { chainId: options.chainId }) as Promise<SentTx>,
+    "Permit2 revoke",
+    chainName,
+    options.onSubmitted,
+    180_000,
+  );
+  const txHash = tx.hash;
+  let remaining: bigint;
+  try {
+    remaining = await readAmount();
+  } catch (cause) {
+    throw outcomeUnknownError("Permit2 revoke", txHash, chainName, cause);
+  }
+  if (remaining !== 0n) {
+    throw outcomeUnknownError("Permit2 revoke", txHash, chainName,
+      new Error("Revoke confirmed but the Permit2 allowance is still non-zero."));
   }
   return { txHash };
 }

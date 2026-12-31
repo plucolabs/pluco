@@ -7,6 +7,7 @@ import { MarketItem } from "@/lib/market/types";
 import { readActiveListingForToken } from "@/lib/onchain";
 import { formatPaymentAmount } from "@/lib/contracts";
 import { Loader2, RefreshCw, ShoppingCart, Tag, TriangleAlert, X } from "lucide-react";
+import { GatewayImg } from "@/components/ui/gateway-img";
 
 /**
  * Basket of selected listings. The marketplace sells one listing per
@@ -31,7 +32,7 @@ function validWei(value: string | null | undefined): string | null {
 export function SweepTray({ items, account, onClear, onRemove }: { items: MarketItem[]; account?: string | null; onClear: () => void; onRemove: (id: string) => void }) {
   // Snapshot age: when the current selection (ids + shown prices) was
   // first painted. Totals are a snapshot until revalidated below.
-  const signature = items.map((item) => item.id + "@" + (validWei(item.priceWei) ?? item.priceAmount ?? "none") + ":" + (item.paymentSymbol ?? "")).join(",");
+  const signature = items.map((item) => item.id + "@" + (validWei(item.priceWei) ?? item.priceAmount ?? "none") + ":" + (item.paymentSymbol ?? "") + ":" + (item.listingId ?? "") + ":" + (item.listingMarketplace ?? "")).join(",");
   const [snapshot, setSnapshot] = useState<{ signature: string; at: number }>({ signature, at: 0 });
   const [now, setNow] = useState(0);
   if (snapshot.signature !== signature) setSnapshot({ signature, at: now });
@@ -41,7 +42,11 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
     const timer = window.setInterval(() => setNow(Date.now()), 15_000);
     return () => { window.clearTimeout(sync); window.clearInterval(timer); };
   }, []);
-  const [revalidated, setRevalidated] = useState<{ at: number; rows: Map<string, Revalidation> } | null>(null);
+  const [revalidatedState, setRevalidated] = useState<{ signature: string; at: number; rows: Map<string, Revalidation> } | null>(null);
+  // A revalidation is only valid for the exact selection it read: any
+  // selection/price change invalidates it (stale rows never pose as a
+  // revalidated total for the new basket).
+  const revalidated = revalidatedState?.signature === signature ? revalidatedState : null;
   const [revalidating, setRevalidating] = useState(false);
   const [revalidateError, setRevalidateError] = useState("");
 
@@ -61,6 +66,7 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
 
   async function revalidate() {
     if (revalidating) return;
+    const forSignature = signature;
     setRevalidating(true);
     setRevalidateError("");
     try {
@@ -75,7 +81,7 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
           error: result.error,
         });
       }));
-      setRevalidated({ at: Date.now(), rows });
+      setRevalidated({ signature: forSignature, at: Date.now(), rows });
       setNow(Date.now());
     } catch (cause) {
       setRevalidateError(cause instanceof Error ? cause.message : "Revalidation failed — totals remain the snapshot below.");
@@ -122,8 +128,7 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
           {items.map((item) => (
             <li key={item.id} className="flex min-h-11 items-center gap-2 rounded-xl border border-line bg-surface px-2 py-1.5">
               <span className="h-8 w-8 shrink-0 overflow-hidden border border-line-strong bg-surface-2">
-                {/* eslint-disable-next-line @next/next/no-img-element -- marketplace art comes from arbitrary gateways */}
-                {item.image ? <img src={item.image} alt="" aria-hidden="true" className="h-full w-full object-cover" /> : <span aria-hidden="true" className="grid h-full place-items-center text-[9px] text-faint">#{item.tokenId}</span>}
+                {item.image ? <GatewayImg src={item.image} alt="" aria-hidden="true" className="h-full w-full object-cover" /> : <span aria-hidden="true" className="grid h-full place-items-center text-[9px] text-faint">#{item.tokenId}</span>}
               </span>
               <Link href={"/items/" + encodeURIComponent(item.id) + "/"} className="focus-ring min-w-0 flex-1">
                 <span className="block truncate text-[12px] font-medium text-paper">{item.name}</span>

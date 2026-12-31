@@ -61,22 +61,53 @@ export function parseUtxoLocks(json: unknown, now = Date.now()): UtxoLock[] {
     .slice(0, MAX_UTXO_LOCKS);
 }
 
-export function loadUtxoLocks(address: string, now = Date.now()): UtxoLock[] {
-  const key = storageKey(address);
-  if (!key) return [];
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? parseUtxoLocks(JSON.parse(raw), now) : [];
-  } catch {
-    return [];
+/** Storage could not be read/written/verified: locks are unknown, so
+ * every caller must fail closed (never plan/sign as if unlocked). */
+export class UtxoLockStorageError extends Error {
+  readonly code = "UTXO_LOCK_STORAGE";
+  constructor(message = "Bitcoin UTXO locks could not be stored in this browser, so signing is blocked to avoid a double-spend. Enable site storage and try again; nothing was signed.") {
+    super(message);
+    this.name = "UtxoLockStorageError";
   }
 }
 
-function saveUtxoLocks(address: string, locks: UtxoLock[]): UtxoLock[] {
-  const parsed = parseUtxoLocks(locks);
+export function loadUtxoLocks(address: string, now = Date.now()): UtxoLock[] {
   const key = storageKey(address);
-  if (key) {
-    try { window.localStorage.setItem(key, JSON.stringify(parsed)); } catch { /* storage unavailable */ }
+  if (!key) return [];
+  let raw: string | null;
+  try {
+    raw = window.localStorage.getItem(key);
+  } catch {
+    throw new UtxoLockStorageError();
+  }
+  if (!raw) return [];
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    throw new UtxoLockStorageError();
+  }
+  if (!Array.isArray(json)) throw new UtxoLockStorageError();
+  return parseUtxoLocks(json, now);
+}
+
+function saveUtxoLocks(address: string, locks: UtxoLock[], now = Date.now()): UtxoLock[] {
+  const parsed = parseUtxoLocks(locks, now);
+  const key = storageKey(address);
+  if (!key) throw new UtxoLockStorageError();
+  try {
+    window.localStorage.setItem(key, JSON.stringify(parsed));
+  } catch {
+    throw new UtxoLockStorageError();
+  }
+  // Verify by re-reading: a write that did not stick (quota, private
+  // mode, another tab overwriting) must fail closed, not pretend the
+  // coins are locked.
+  const reread = loadUtxoLocks(address, now);
+  const byOutpoint = new Map(reread.map((lock) => [lock.outpoint, lock]));
+  for (const lock of parsed) {
+    const stored = byOutpoint.get(lock.outpoint);
+    if (!stored || stored.spentBy !== lock.spentBy) throw new UtxoLockStorageError();
   }
   return parsed;
 }
@@ -88,12 +119,24 @@ export function lockUtxos(
   spentBy: string | null,
   now = Date.now(),
 ): UtxoLock[] {
+  if (new Set(outpoints.map((row) => outpointKey(row.txid, row.vout))).size > MAX_UTXO_LOCKS) {
+    throw new UtxoLockStorageError(
+      "This Bitcoin transaction spends more than " + MAX_UTXO_LOCKS +
+      " inputs, above the UTXO-lock safety limit, so it cannot be locked against a double-spend. Nothing was signed.",
+    );
+  }
   const byKey = new Map(loadUtxoLocks(address, now).map((lock) => [lock.outpoint, lock]));
   for (const outpoint of outpoints) {
     const key = outpointKey(outpoint.txid, outpoint.vout);
     byKey.set(key, { outpoint: key, spentBy: spentBy?.toLowerCase() ?? null, lockedAt: now });
   }
-  return saveUtxoLocks(address, [...byKey.values()]);
+  if (byKey.size > MAX_UTXO_LOCKS) {
+    // The persisted cap would evict older pending locks: fail closed.
+    throw new UtxoLockStorageError(
+      "Too many Bitcoin UTXOs are already locked by pending broadcasts to lock this transaction safely. Wait for a confirmation, then try again; nothing was signed.",
+    );
+  }
+  return saveUtxoLocks(address, [...byKey.values()], now);
 }
 
 /** Locked outpoint keys ("txid:vout") currently in force for an address. */
@@ -112,7 +155,7 @@ export function pruneUtxoLocks(
 ): UtxoLock[] {
   const live = new Set(liveOutpoints.map((row) => outpointKey(row.txid, row.vout)));
   const remaining = loadUtxoLocks(address, now).filter((lock) => live.has(lock.outpoint));
-  return saveUtxoLocks(address, remaining);
+  return saveUtxoLocks(address, remaining, now);
 }
 
 /** True when any of these outpoints is locked by a different transaction. */
@@ -132,20 +175,65 @@ export function conflictingLock(
  * transaction (same spentBy txid) is not a conflict. On conflict
  * nothing is written and the caller must not sign.
  */
+export type TryLockUtxosResult = {
+  locked: boolean;
+  conflict: UtxoLock | null;
+  /** Why locking failed, when it did (absent on success). */
+  reason?: "conflict" | "storage" | "too-many-inputs";
+};
+
 export function tryLockUtxos(
   address: string,
   outpoints: readonly { txid: string; vout: number }[],
   spentBy: string,
   now = Date.now(),
-): { locked: boolean; conflict: UtxoLock | null } {
-  const existing = loadUtxoLocks(address, now);
+): TryLockUtxosResult {
   const keys = new Set(outpoints.map((row) => outpointKey(row.txid, row.vout)));
-  const conflict = existing.find(
-    (lock) => keys.has(lock.outpoint) && lock.spentBy !== spentBy.toLowerCase(),
-  ) ?? null;
-  if (conflict) return { locked: false, conflict };
-  lockUtxos(address, outpoints, spentBy, now);
+  if (keys.size > MAX_UTXO_LOCKS) {
+    return { locked: false, conflict: null, reason: "too-many-inputs" };
+  }
+  try {
+    const existing = loadUtxoLocks(address, now);
+    const conflict = existing.find(
+      (lock) => keys.has(lock.outpoint) && lock.spentBy !== spentBy.toLowerCase(),
+    ) ?? null;
+    if (conflict) return { locked: false, conflict, reason: "conflict" };
+    const total = new Set([...existing.map((lock) => lock.outpoint), ...keys]);
+    if (total.size > MAX_UTXO_LOCKS) {
+      return { locked: false, conflict: null, reason: "too-many-inputs" };
+    }
+    // lockUtxos writes AND verify-re-reads; storage failure throws and
+    // is reported as a failed lock — never as "locked" or "unlocked".
+    lockUtxos(address, outpoints, spentBy, now);
+  } catch (cause) {
+    if (cause instanceof UtxoLockStorageError) {
+      return { locked: false, conflict: null, reason: "storage" };
+    }
+    throw cause;
+  }
   return { locked: true, conflict: null };
+}
+
+/**
+ * tryLockUtxos under the Web Locks API when available, so the
+ * check+write is atomic across tabs (localStorage alone has no
+ * compare-and-swap). Without Web Locks the synchronous check+write+
+ * verify-re-read in tryLockUtxos is the fallback.
+ */
+export async function tryLockUtxosLocked(
+  address: string,
+  outpoints: readonly { txid: string; vout: number }[],
+  spentBy: string,
+  now = Date.now(),
+): Promise<TryLockUtxosResult> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (locks && typeof locks.request === "function") {
+    return locks.request(
+      "pluco-btc-utxo-locks:" + address.trim().toLowerCase(),
+      async () => tryLockUtxos(address, outpoints, spentBy, now),
+    );
+  }
+  return tryLockUtxos(address, outpoints, spentBy, now);
 }
 
 /**
@@ -164,7 +252,7 @@ export function unlockUtxos(
   const remaining = loadUtxoLocks(address, now).filter(
     (lock) => !(keys.has(lock.outpoint) && lock.spentBy === spentBy.toLowerCase()),
   );
-  return saveUtxoLocks(address, remaining);
+  return saveUtxoLocks(address, remaining, now);
 }
 
 /**

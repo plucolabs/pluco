@@ -68,9 +68,11 @@ export type OwnersResult = {
 };
 
 /**
- * Distinct holders by ownerOf over token ids 1..minted (the PLUCO mint
- * convention, same assumption as the portfolio scan). Burned or unreadable
- * tokens are skipped; a scan where nothing resolves reports null, not zero.
+ * Distinct holders by ownerOf over the minted ids. Collections may be
+ * 0-based (ids 0..minted-1) or 1-based (1..minted): token 0 is probed
+ * first and included when it exists; an RPC-failed probe scans both
+ * ranges and labels the result partial. Burned tokens are skipped; a
+ * scan where nothing resolves reports null, not zero.
  */
 export async function readCollectionOwners(address: string, minted: number | null): Promise<OwnersResult> {
   if (minted === null) return { owners: null, scanned: 0, partial: true, status: "unknown-supply", rpcFailures: 0 };
@@ -78,22 +80,39 @@ export async function readCollectionOwners(address: string, minted: number | nul
   const bounded = Math.min(minted, OWNER_SCAN_CAP);
   const token = new Contract(address, TOKEN_ABI, getProvider());
   let rpcFailures = 0;
-  const holders = await mapConcurrent(
-    Array.from({ length: bounded }, (_, index) => index + 1),
-    async (tokenId) => {
-      try {
-        return String(await token.ownerOf(tokenId)).toLowerCase();
-      } catch (cause) {
-        // A revert means that token is absent/burned; an RPC failure
-        // means its holder is unknown. Only the latter is counted here.
-        if (classifyProbeFailure(cause) === "rpc-error") rpcFailures += 1;
-        return null;
-      }
+  const readOwner = async (tokenId: number): Promise<string | null> => {
+    try {
+      return String(await token.ownerOf(tokenId)).toLowerCase();
+    } catch (cause) {
+      // A revert means that token is absent/burned; an RPC failure
+      // means its holder is unknown. Only the latter is counted here.
+      if (classifyProbeFailure(cause) === "rpc-error") rpcFailures += 1;
+      return null;
     }
-  );
+  };
+  // Probe token 0: present => 0-based ids 0..bounded-1; definitively
+  // absent => 1-based 1..bounded; RPC-failed => scan 0..bounded and
+  // stay partial (the probe failure already counted).
+  let zeroOwner: string | null = null;
+  let zeroState: "present" | "absent" | "unknown" = "unknown";
+  try {
+    zeroOwner = String(await token.ownerOf(0)).toLowerCase();
+    zeroState = "present";
+  } catch (cause) {
+    if (classifyProbeFailure(cause) === "rpc-error") rpcFailures += 1;
+    else zeroState = "absent";
+  }
+  const ids = zeroState === "present"
+    ? Array.from({ length: bounded - 1 }, (_, index) => index + 1)
+    : zeroState === "absent"
+      ? Array.from({ length: bounded }, (_, index) => index + 1)
+      : Array.from({ length: bounded }, (_, index) => index + 1);
+  const rest = await mapConcurrent(ids, readOwner);
+  const holders = zeroState === "present" ? [zeroOwner, ...rest] : rest;
+  const attempted = zeroState === "unknown" ? bounded + 1 : bounded;
   const resolved = holders.filter((holder): holder is string => Boolean(holder));
   const status = scanStatus({
-    attempted: bounded, resolved: resolved.length, rpcFailures, capped: minted > OWNER_SCAN_CAP,
+    attempted, resolved: resolved.length, rpcFailures, capped: minted > OWNER_SCAN_CAP,
   });
   return {
     owners: resolved.length ? new Set(resolved).size : null,
@@ -159,25 +178,68 @@ export async function readCollectionItems(
   const key = address.toLowerCase();
   const token = new Contract(address, TOKEN_ABI, getProvider());
   let rpcFailures = 0;
-  const uriRows = await mapConcurrent(
-    Array.from({ length: bounded }, (_, index) => index + 1),
-    async (tokenId): Promise<{ tokenId: number; uri: string | null }> => {
-      try {
-        return { tokenId, uri: String(await token.tokenURI(tokenId)) || null };
-      } catch (cause) {
-        if (classifyProbeFailure(cause) === "rpc-error") rpcFailures += 1;
-        return { tokenId, uri: null };
-      }
+  type UriRow = { tokenId: number; uri: string | null; rpcFailed: boolean };
+  const readUri = async (tokenId: number): Promise<UriRow> => {
+    try {
+      return { tokenId, uri: String(await token.tokenURI(tokenId)), rpcFailed: false };
+    } catch (cause) {
+      const rpcFailed = classifyProbeFailure(cause) === "rpc-error";
+      if (rpcFailed) rpcFailures += 1;
+      return { tokenId, uri: null, rpcFailed };
     }
-  );
+  };
+  // Probe token 0 (0-based collections mint it; 1-based revert). An
+  // RPC-failed probe keeps token 0 in the scan and labels it partial.
+  const zeroRow = await readUri(0);
+  const zeroPresent = zeroRow.uri !== null || zeroRow.rpcFailed;
+  const restIds = zeroPresent && !zeroRow.rpcFailed
+    ? Array.from({ length: bounded - 1 }, (_, index) => index + 1)
+    : Array.from({ length: bounded }, (_, index) => index + 1);
+  const uriRows: UriRow[] = [
+    ...(zeroPresent ? [zeroRow] : []),
+    ...(await mapConcurrent(restIds, readUri)),
+  ];
   const uniqueUris = [...new Set(uriRows.flatMap((row) => (row.uri ? [row.uri] : [])))];
   const metadataByUri = new Map<string, TokenMetadata>(
     await mapBounded(uniqueUris, METADATA_CONCURRENCY, async (uri) => [uri, await readTokenMetadata(uri)] as const)
   );
   const emptyMeta: TokenMetadata = { name: null, image: null, traits: [] };
-  const rows = uriRows.map(({ tokenId, uri }): MarketItem | null => {
+  const rows = uriRows.map(({ tokenId, uri, rpcFailed }): MarketItem | null => {
     const existing = listedByToken.get(tokenId);
-    if (!uri) return existing ?? null;
+    if (!uri) {
+      if (existing) return existing;
+      if (uri === "") {
+        // tokenURI answered with an empty string: token exists, no metadata.
+        return {
+          id: key + ":" + tokenId, collectionKey: key, collectionName, category,
+          tokenId, name: collectionName + " #" + tokenId, image: null,
+          priceEth: null, priceWei: null, listingId: null,
+          listingMarketplace: null, seller: null, traits: [],
+          rarityRank: null, source: "chain",
+        };
+      }
+      // RPC-failed tokenURI: the token is in the minted range but its
+      // metadata is unknown — retain it (labelled partial) instead of
+      // silently dropping it. A definitive revert stays absent/burned.
+      if (!rpcFailed) return null;
+      return {
+        id: key + ":" + tokenId,
+        collectionKey: key,
+        collectionName,
+        category,
+        tokenId,
+        name: collectionName + " #" + tokenId,
+        image: null,
+        priceEth: null,
+        priceWei: null,
+        listingId: null,
+        listingMarketplace: null,
+        seller: null,
+        traits: [],
+        rarityRank: null,
+        source: "chain",
+      };
+    }
     const meta = metadataByUri.get(uri) ?? emptyMeta;
     if (existing) {
       return {
@@ -206,12 +268,14 @@ export async function readCollectionItems(
     };
   });
   const found = rows.filter((row): row is MarketItem => row !== null);
-  // Listed tokens beyond the scan cap still belong in the grid.
+  // Listed tokens belong in the grid regardless of scan bounds: token 0,
+  // tokens beyond the cap, and tokens whose tokenURI reverted alike.
+  const foundIds = new Set(found.map((item) => item.tokenId));
   for (const item of listed) {
-    if (item.tokenId > bounded) found.push(item);
+    if (!foundIds.has(item.tokenId)) found.push(item);
   }
   const status = scanStatus({
-    attempted: bounded,
+    attempted: uriRows.length,
     resolved: uriRows.filter((row) => row.uri !== null).length,
     rpcFailures,
     capped: minted > ITEM_SCAN_CAP,

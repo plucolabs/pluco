@@ -60,8 +60,7 @@ function FeaturedCard({ item, large }: { item: MarketItem; large?: boolean }) {
     >
       <div className={large ? "aspect-[4/3] sm:aspect-auto sm:h-full sm:min-h-[368px]" : "aspect-[4/3]"}>
         {item.image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={item.image} alt={item.name} loading={large ? "eager" : "lazy"} fetchPriority={large ? "high" : "auto"} decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
+          <GatewayImg src={item.image} alt="" loading={large ? "eager" : "lazy"} fetchPriority={large ? "high" : "auto"} decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
         ) : (
           <ArtworkUnavailable label={item.name} />
         )}
@@ -293,7 +292,7 @@ export function CategoryStrip() {
           </div>
           <Link href="/explore" className="link-underline inline-flex min-h-11 shrink-0 items-center gap-1.5 text-[12.5px] text-mute hover:text-paper"><Compass size={14} aria-hidden="true" />Explore all</Link>
         </div>
-        <div className="scrollbar-hide mt-6 flex gap-3 overflow-x-auto px-1 pb-1 pt-1 [mask-image:linear-gradient(90deg,#000_92%,transparent)]">
+        <div tabIndex={0} role="region" aria-label="Browse by category" className="scrollbar-hide -mx-2 mt-4 flex gap-3 overflow-x-auto p-2 [mask-image:linear-gradient(90deg,#000_92%,transparent)]">
           {categories.map((category) => {
             const CategoryIcon = categoryIcon(category);
             return (
@@ -357,8 +356,7 @@ export function NotableCollections() {
               <Link key={row.key} href={collectionHref(row)} className="lift group overflow-hidden rounded-2xl border border-line bg-surface focus-ring">
                 <div className="aspect-[16/9] overflow-hidden bg-surface-2">
                   {cover ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={cover} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]" />
+                    <GatewayImg src={cover} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]" />
                   ) : (
                     <ArtworkUnavailable label={row.name} />
                   )}

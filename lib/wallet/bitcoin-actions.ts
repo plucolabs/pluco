@@ -69,6 +69,17 @@ export function bitcoinBroadcastOutcomeForStatus(status: number): BitcoinBroadca
   return status >= 400 && status < 500 && status !== 429 ? "rejected" : "unknown";
 }
 
+/**
+ * Node replies meaning this exact transaction is already accepted:
+ * in the mempool, already known, or already in the block chain.
+ * That is a broadcast SUCCESS (the coins are spent), never a definite
+ * rejection — treating it as rejected would release the UTXO locks
+ * and invite a conflicting double-spend plan.
+ */
+export function isBitcoinAlreadyBroadcastMessage(text: string): boolean {
+  return /already in (the )?(mempool|block ?chain)|txn-already-(in-mempool|known)|transaction already (in|known|exists)|already in block chain/i.test(text);
+}
+
 /** True when a broadcast error definitively means "not accepted". */
 export function isDefiniteBitcoinBroadcastRejection(cause: unknown): boolean {
   return cause instanceof BitcoinBroadcastError && cause.outcome === "rejected";
@@ -76,10 +87,19 @@ export function isDefiniteBitcoinBroadcastRejection(cause: unknown): boolean {
 
 /**
  * Broadcast a fully signed raw Bitcoin transaction. Returns the txid
- * mempool.space reports. Failures throw BitcoinBroadcastError with the
- * status carried on the error (never a silent success).
+ * mempool.space reports, verified against `expectedTxid` (the signed
+ * tx's own txid) when given: a mismatch, an already-in-mempool/block
+ * chain reply without an expected txid, and every other unreadable
+ * outcome throw BitcoinBroadcastError outcome-unknown (locks stay);
+ * already-accepted with a matching expected txid is success.
  */
-export async function broadcastBitcoinTransaction(rawTxHex: string): Promise<string> {
+export async function broadcastBitcoinTransaction(
+  rawTxHex: string,
+  expectedTxid?: string | null,
+): Promise<string> {
+  const expected = expectedTxid && /^[0-9a-fA-F]{64}$/.test(expectedTxid)
+    ? expectedTxid.toLowerCase()
+    : null;
   if (!/^[0-9a-fA-F]+$/.test(rawTxHex) || rawTxHex.length < 20 || rawTxHex.length % 2 !== 0) {
     throw new BitcoinBroadcastError(
       "The signed Bitcoin transaction is malformed, so nothing was broadcast.",
@@ -116,6 +136,17 @@ export async function broadcastBitcoinTransaction(rawTxHex: string): Promise<str
     );
   }
   if (!response.ok) {
+    if (isBitcoinAlreadyBroadcastMessage(text)) {
+      // Already in mempool / block chain: success for this exact tx.
+      // Without the expected txid we cannot prove it is ours, so that
+      // stays outcome-unknown — never a rejection that unlocks UTXOs.
+      if (expected) return expected;
+      throw new BitcoinBroadcastError(
+        "Bitcoin broadcast reports the transaction is already in the mempool/block chain, so the outcome is unknown (locks stay).",
+        response.status,
+        "unknown",
+      );
+    }
     const outcome = bitcoinBroadcastOutcomeForStatus(response.status);
     const detail = text ? text.slice(0, 180) : "mempool.space responded " + response.status;
     throw new BitcoinBroadcastError(
@@ -133,5 +164,16 @@ export async function broadcastBitcoinTransaction(rawTxHex: string): Promise<str
       "unknown",
     );
   }
-  return text.toLowerCase();
+  const returnedTxid = text.toLowerCase();
+  if (expected && returnedTxid !== expected) {
+    // A different txid than the one signed: something was accepted but
+    // it is not provably this transaction — unknown, locks stay.
+    throw new BitcoinBroadcastError(
+      "mempool.space returned a different transaction id (" + returnedTxid +
+        ") than the signed transaction (" + expected + "), so the outcome is unknown.",
+      response.status,
+      "unknown",
+    );
+  }
+  return returnedTxid;
 }

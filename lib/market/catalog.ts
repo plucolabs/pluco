@@ -53,6 +53,8 @@ export type Catalog = {
   supplyError?: string | null;
   /** True when the listing scan stopped at its safety bound (labelled partial). */
   listingsScanBoundHit?: boolean;
+  /** True when listing reads RPC-failed: withheld rows are unknown, not inactive. */
+  listingsPartial?: boolean;
 };
 
 function summarize(
@@ -110,6 +112,7 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
       registryError: registryResult.error,
       listingsError: listingsResult.error,
       listingsScanBoundHit: listingsResult.scanBoundHit ?? false,
+      listingsPartial: listingsResult.partial ?? false,
     };
   }
 
@@ -288,6 +291,7 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
           ? "Minted supply for " + mintedResult.supplyRpcFailures + " collection(s) could not be read from Base, so their item counts are unknown — not zero."
           : null,
         listingsScanBoundHit: listingsResult.scanBoundHit ?? false,
+        listingsPartial: listingsResult.partial ?? false,
       };
     }
 
@@ -296,8 +300,19 @@ const ITEM_TOKEN_ABI = [
   "function tokenURI(uint256 tokenId) view returns (string)",
 ];
 
-/** A directly-read item; listingUnknown means "not listed" must not be claimed. */
-export type LoadedItem = MarketItem & { listingUnknown?: boolean };
+/**
+ * A directly-read item; listingUnknown means "not listed" must not be
+ * claimed. collectionRegistered/collectionActive are the registry
+ * standing as actually read (null = registry read failed/unconfigured,
+ * i.e. unknown -- never presented as unregistered); SEO indexing of
+ * the item page is gated on registered+active, exactly like the
+ * collection page.
+ */
+export type LoadedItem = MarketItem & {
+  listingUnknown?: boolean;
+  collectionRegistered: boolean | null;
+  collectionActive: boolean | null;
+};
 
 /**
  * Read one token straight from Base with a typed outcome, so owned and
@@ -388,6 +403,11 @@ export async function loadItemProbe(id: string, signal?: AbortSignal): Promise<P
       rarityRank: null,
       source: "chain",
       listingUnknown: !listing && Boolean(listingResult.error),
+      collectionRegistered:
+        registeredResult.error || !registeredResult.configured
+          ? null
+          : registered !== null,
+      collectionActive: registered ? registered.active : null,
     },
   };
 }

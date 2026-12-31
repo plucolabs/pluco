@@ -39,34 +39,28 @@ test("metadata builder rejects missing titles, excessive fields and non-public i
   assert.throws(() => buildArtworkMetadata("Title", "", "data:image/png;base64,abc"), /URL is invalid/);
 });
 
-test("manual Supabase setup and versioned migration stay aligned and allow metadata JSON", () => {
+test("manual Supabase setup is deprecated; migrations carry the final policies", () => {
   const manual = readFileSync(new URL("../supabase/pluco-artwork-storage.sql", import.meta.url), "utf8");
   const migration = readFileSync(new URL("../supabase/migrations/20261224000100_pluco_artwork_storage.sql", import.meta.url), "utf8");
-  // The manual file is the synced equivalent of bucket + wallet-account +
-  // public-read migrations: same bucket insert, the wallet-account
-  // function, wallet-only write policies, and the public SELECT policy.
-  const statementStart = "insert into storage.buckets";
-  const insertOf = (sql) => sql.slice(sql.indexOf(statementStart), sql.indexOf("drop policy if exists")).trim();
-  // Bucket insert in the manual file matches the bucket migration's insert
-  // (the migration's own policies follow it there).
-  assert.ok(insertOf(manual).startsWith(statementStart));
-  assert.match(insertOf(manual), /'application\/json'/);
-  assert.match(manual, /create or replace function public\.pluco_is_wallet_account\(\)/);
-  for (const policy of ["upload", "replace", "delete"]) {
-    const pattern = new RegExp(
-      `create policy "PLUCO users ${policy} their own artwork"[\\s\\S]*?public\\.pluco_is_wallet_account\\(\\)`,
-    );
-    assert.match(manual, pattern, `${policy} policy must require a wallet account`);
-  }
-  const publicReadMigration = readFileSync(
-    new URL("../supabase/migrations/20261230000200_pluco_artwork_public_read.sql", import.meta.url),
+  // The manual file must never again be an applyable copy of the
+  // policies: it fell behind (no quota/moderation, broad public SELECT
+  // that lets anon list the bucket). It points at the migrations and
+  // raises if run.
+  assert.match(manual, /DEPRECATED/);
+  assert.match(manual, /raise exception/);
+  assert.match(manual, /20261231000300_storage_listing_profiles_hardening\.sql/);
+  assert.doesNotMatch(manual, /create policy/);
+  // Final storage state: no broad public SELECT (public URLs still
+  // resolve via the public bucket; listing stops), owner-folder
+  // listing only, profiles limited to public columns.
+  const hardening = readFileSync(
+    new URL("../supabase/migrations/20261231000300_storage_listing_profiles_hardening.sql", import.meta.url),
     "utf8",
   );
-  for (const sql of [manual, publicReadMigration]) {
-    assert.match(sql, /create policy "PLUCO artwork is public to read"/);
-    assert.match(sql, /on storage\.objects for select to public/);
-    assert.match(sql, /using \(bucket_id = 'pluco-artwork'\)/);
-  }
+  assert.match(hardening, /drop policy if exists "PLUCO artwork is public to read" on storage\.objects/);
+  assert.doesNotMatch(hardening, /create policy "PLUCO artwork is public to read"/);
+  assert.match(hardening, /create policy "PLUCO users read their own artwork"[\s\S]*?for select to authenticated/);
+  assert.match(hardening, /grant select \(id, username, avatar_url\) on table public\.profiles/);
   assert.match(migration, /'application\/json'/);
   assert.match(migration, /to authenticated/);
   assert.match(migration, /\(select auth\.uid\(\)::text\)/);

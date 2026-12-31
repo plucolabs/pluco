@@ -258,7 +258,10 @@ async function sendApproval(
   );
   await options.assertBeforeSign?.();
   const tx = await guardBroadcast(
-    () => token.approve(options.spender, amount),
+    // Pin chainId in the contract overrides: if the wallet switched
+    // chains after assertBeforeSign, the send must fail, not land on
+    // the wrong chain.
+    () => token.approve(options.spender, amount, { chainId: options.chainId ?? 8453 }),
     label === "revoke" ? "Allowance revoke" : "Token approval",
     options.chainName,
     options.onSubmitted,
@@ -370,7 +373,7 @@ export async function sendToken(wallet: HDNodeWallet, tokenAddress: string, to: 
   }
   await assertGasAffordable(signer, owner, () => token.transfer.estimateGas(recipient, value) as Promise<bigint>, "token transfer");
   await assertSignerOnBase(signer, owner);
-  return guardBroadcast(() => token.transfer(recipient, value), "Token transfer", "Base", undefined, RECEIPT_TIMEOUT_MS);
+  return guardBroadcast(() => token.transfer(recipient, value, { chainId: 8453 }), "Token transfer", "Base", undefined, RECEIPT_TIMEOUT_MS);
 }
 
 /** Send ETH. Awaits the confirmed receipt. */
@@ -393,7 +396,7 @@ export async function sendEth(wallet: HDNodeWallet, to: string, amount: string) 
       "Amount plus Base gas exceeds your ETH balance (" + formatUnits(balance, 18) + " ETH). Nothing was sent."
     );
   }
-  return guardBroadcast(() => signer.sendTransaction({ to: recipient, value }), "ETH transfer", "Base", undefined, RECEIPT_TIMEOUT_MS);
+  return guardBroadcast(() => signer.sendTransaction({ to: recipient, value, chainId: 8453 }), "ETH transfer", "Base", undefined, RECEIPT_TIMEOUT_MS);
 }
 
 /** Send an ERC-721 token the wallet owns. Token id is a decimal string. Awaits the receipt. */
@@ -412,5 +415,5 @@ export async function sendNft(wallet: HDNodeWallet, collection: string, to: stri
   await nft.safeTransferFrom.staticCall(owner, recipient, id);
   await assertGasAffordable(signer, owner, () => nft.safeTransferFrom.estimateGas(owner, recipient, id) as Promise<bigint>, "NFT transfer");
   await assertSignerOnBase(signer, owner);
-  return guardBroadcast(() => nft.safeTransferFrom(owner, recipient, id), "NFT transfer", "Base", undefined, RECEIPT_TIMEOUT_MS);
+  return guardBroadcast(() => nft.safeTransferFrom(owner, recipient, id, { chainId: 8453 }), "NFT transfer", "Base", undefined, RECEIPT_TIMEOUT_MS);
 }

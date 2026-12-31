@@ -19,7 +19,7 @@ import { formatEthExact } from "@/lib/market/format";
 import { classifyTxError } from "@/lib/tx-errors";
 import { classifyCollection, mintFeeBlockReason, uriAlreadyMinted, verifySha256Pin, type CollectionCapabilities } from "@/components/creator/batch-c-core";
 import { COLLECTION_ARTIFACT } from "@/lib/contracts";
-import { probeCall } from "@/lib/market/probe-core";
+import { classifyProbeFailure, probeCall } from "@/lib/market/probe-core";
 import { staticCallOrThrow } from "@/lib/market/trade-preflight";
 
 const FEE_INTERFACE = new Interface([
@@ -199,6 +199,10 @@ export default function MintPage() {
   const [uploaderNonce, setUploaderNonce] = useState(0);
   const [lastCreated, setLastCreated] = useState<{ tokenId: string; kind: string } | null>(null);
   const [dupCheck, setDupCheck] = useState<{ key: string; state: "checking" | "found" | "clear" | "partial"; tokenId: string } | null>(null);
+  // Explicit acknowledgement for a partial duplicate scan, keyed to the
+  // exact collection + URI it was ticked for.
+  const [partialDupAck, setPartialDupAck] = useState("");
+  const [forgetPendingKey, setForgetPendingKey] = useState("");
   const [registryInfo, setRegistryInfo] = useState<{
     contract: string;
     state: "loading" | "active" | "inactive" | "unregistered" | "unknown";
@@ -495,24 +499,36 @@ export default function MintPage() {
     return null;
   }
 
-  /** Scan existing tokenURIs (bounded) + this device's minted record. */
+  /** Scan existing tokenURIs (bounded) + this device's minted record.
+   *  Token 0 is included (0-based collections); a definitive revert at
+   *  either endpoint is absent, only RPC failures make the scan partial. */
   async function scanDuplicateUri(target: string): Promise<{ found: string | null; partial: boolean }> {
     if (uriAlreadyMinted(target, loadMintedUris(contract))) return { found: "recorded on this device", partial: false };
     const read = getBaseProvider();
     const nft = new Contract(contract, ["function tokenURI(uint256 tokenId) view returns(string)"], read);
-    const total = minted ?? 0;
+    if (minted === null) return { found: null, partial: true };
+    const total = minted;
     const cap = Math.min(total, 1000);
     let failures = 0;
-    for (let start = 1; start <= cap; start += 25) {
+    for (let start = 0; start <= cap; start += 25) {
       const ids = Array.from({ length: Math.min(25, cap - start + 1) }, (_, i) => start + i);
       const rows = await Promise.all(ids.map(async (id) => {
         try { return { id, uri: String(await nft.tokenURI(id)) }; }
-        catch { failures++; return { id, uri: "" }; }
+        catch (cause) {
+          if (classifyProbeFailure(cause) === "rpc-error") failures++;
+          return { id, uri: "" };
+        }
       }));
       const hit = rows.find((row) => row.uri.trim() === target.trim());
       if (hit) return { found: "#" + hit.id, partial: false };
     }
     return { found: null, partial: total > cap || failures > 0 };
+  }
+
+  /** Partial duplicate scan: minting needs an explicit acknowledgement
+   *  for this exact collection + URI, never silent proceed. */
+  function partialDupBlocked(target: string): boolean {
+    return partialDupAck !== contract.toLowerCase() + "\n" + target.trim();
   }
 
   // Live duplicate warning as the URI is entered.
@@ -580,7 +596,11 @@ export default function MintPage() {
         setStatus("This exact metadata URI is already minted in this collection (" + dup.found + "). Minting it again would duplicate the piece — nothing was sent. Upload different artwork/metadata for a new piece.");
         return;
       }
-      if (dup.partial) setStatus("Duplicate scan was partial (large collection or unreadable tokens); no exact match was found in the scanned range. Checking public metadata…");
+      if (dup.partial && partialDupBlocked(target)) {
+        setDupCheck({ key: contract.toLowerCase() + "\n" + target, state: "partial", tokenId: "" });
+        setStatus("Duplicate scan was partial (large collection or unreadable tokens), so a duplicate beyond the scan cannot be ruled out. Minting is blocked until you tick the partial-scan acknowledgement above — nothing was sent.");
+        return;
+      }
       await verifyPublicTokenMetadata(target);
       setStatus("Metadata and artwork are publicly reachable. Confirm the transaction in your wallet…");
       await switchChain(config.chainId);
@@ -688,6 +708,11 @@ export default function MintPage() {
       const dup = await scanDuplicateUri(uri.trim());
       if (dup.found) {
         setStatus("This exact metadata URI is already minted in this collection (" + dup.found + "). Creating it again would duplicate the piece — nothing was sent.");
+        return;
+      }
+      if (dup.partial && partialDupBlocked(uri.trim())) {
+        setDupCheck({ key: contract.toLowerCase() + "\n" + uri.trim(), state: "partial", tokenId: "" });
+        setStatus("Duplicate scan was partial (large collection or unreadable tokens), so a duplicate beyond the scan cannot be ruled out. Creating is blocked until you tick the partial-scan acknowledgement above — nothing was sent.");
         return;
       }
       await verifyPublicTokenMetadata(uri.trim());
@@ -837,7 +862,7 @@ export default function MintPage() {
                 disabled={busy}
                 onChange={(event) => setSelectedContract(event.target.value)}
                 aria-label="Collection to create the item in"
-                className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2.5 text-sm text-paper disabled:opacity-50"
+                className="focus-ring mt-2 min-h-11 w-full rounded-lg border border-line bg-ink px-3 py-2.5 text-sm text-paper disabled:opacity-50"
               >
                 {ownCollections.map((row) => (
                   <option key={row.address} value={row.address}>{row.name} ({short(row.address)})</option>
@@ -851,7 +876,7 @@ export default function MintPage() {
                 {account
                   ? "Your registered collections, plus the selected one. Manage them in "
                   : "Connect a wallet to see your registered collections, or paste a collection address below. Manage collections in "}
-                <Link href="/studio" className="link-underline text-body">Creator Studio</Link>.
+                <Link href="/studio" className="link-underline inline-flex min-h-11 items-center text-body">Creator Studio</Link>.
               </span>
             </label>
             <div className="mb-5 flex gap-2">
@@ -876,12 +901,32 @@ export default function MintPage() {
               </button>
             </div>
             {pendingMints.map((record) => (
-              <p key={pendingMintKey(record)} role="alert" className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
-                A mint transaction is still pending ({record.hash.slice(0, 10)}…) for metadata URI {record.uri}
-                {account && record.account.toLowerCase() !== account.toLowerCase() ? <> from another wallet (<span className="break-all font-mono">{record.account}</span>)</> : ""}.
-                Minting the same URI again is blocked until it confirms and verifies, or fails, so you cannot create a duplicate by accident.
-                {net ? <> <a className="link-underline text-body" href={net.explorer + "/tx/" + record.hash} target="_blank" rel="noreferrer">View transaction</a></> : null}
-              </p>
+              <div key={pendingMintKey(record)} role="alert" className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                <p>
+                  A mint transaction is still pending ({record.hash.slice(0, 10)}…) for metadata URI {record.uri}
+                  {account && record.account.toLowerCase() !== account.toLowerCase() ? <> from another wallet (<span className="break-all font-mono">{record.account}</span>)</> : ""}.
+                  Minting the same URI again is blocked until it confirms and verifies, or fails, so you cannot create a duplicate by accident.
+                  {net ? <> <a className="link-underline inline-flex min-h-11 items-center text-body" href={net.explorer + "/tx/" + record.hash} target="_blank" rel="noreferrer">View transaction</a></> : null}
+                </p>
+                {forgetPendingKey === pendingMintKey(record) ? (
+                  <p className="mt-2 text-body">
+                    Forget this pending record only if you checked the transaction on BaseScan and it failed, or you accept that minting this URI again could duplicate a piece that actually minted.{" "}
+                    <button type="button" className="link-underline inline-flex min-h-11 items-center text-paper"
+                      onClick={() => { removePendingMint(record); setForgetPendingKey(""); setStatus("Pending mint record forgotten for " + record.uri + ". If that transaction actually minted, minting the same URI again would duplicate the piece."); }}>
+                      Confirm forget
+                    </button>{" "}
+                    <button type="button" className="link-underline inline-flex min-h-11 items-center text-paper"
+                      onClick={() => setForgetPendingKey("")}>
+                      Keep record
+                    </button>
+                  </p>
+                ) : (
+                  <button type="button" className="link-underline mt-1 inline-flex min-h-11 items-center text-body"
+                    onClick={() => setForgetPendingKey(pendingMintKey(record))}>
+                    Forget this pending record
+                  </button>
+                )}
+              </div>
             ))}
             {!contract ? (
               <>
@@ -891,7 +936,7 @@ export default function MintPage() {
                 </p>
                 <Link
                   href="/launch"
-                  className="focus-ring mt-5 inline-flex rounded-full bg-paper px-6 py-3 text-sm font-semibold text-ink"
+                  className="focus-ring mt-5 inline-flex min-h-11 items-center rounded-full bg-paper px-6 py-3 text-sm font-semibold text-ink"
                 >
                   <Plus size={14} className="mr-1.5" aria-hidden="true" /> Launch a collection
                 </Link>
@@ -914,7 +959,7 @@ export default function MintPage() {
                 {soldOut ? (
                   <p role="alert" className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-body">
                     This collection is sold out ({minted} / {supply} minted), so minting is disabled.
-                    Pieces already minted may be listed by their owners in the <Link href="/marketplace" className="link-underline text-paper">PLUCO marketplace</Link>.
+                    Pieces already minted may be listed by their owners in the <Link href="/marketplace" className="link-underline inline-flex min-h-11 items-center text-paper">PLUCO marketplace</Link>.
                   </p>
                 ) : null}
                 {registryBlocksMint ? (
@@ -924,7 +969,7 @@ export default function MintPage() {
                       : "This collection is not registered in the PLUCO registry, so paid minting through PLUCO is disabled until its owner registers it in Creator Studio."}
                   </p>
                 ) : registryForContract?.state === "unknown" ? (
-                  <label className="mb-4 flex items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                  <label className="mb-4 flex min-h-11 items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
                     <input type="checkbox" disabled={busy} className="mt-1"
                       checked={unknownRegistryAck === contract.toLowerCase()}
                       onChange={(event) => setUnknownRegistryAck(event.target.checked ? contract.toLowerCase() : "")} />
@@ -964,9 +1009,12 @@ export default function MintPage() {
                       This exact metadata URI is already minted in this collection ({dupCheck.tokenId}). Minting is blocked — upload different artwork/metadata for a new piece.
                     </p>
                   ) : dupCheck.state === "partial" ? (
-                    <p role="status" className="mb-4 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-body">
-                      No exact duplicate found in the scanned tokenURIs, but the scan was partial (large collection or unreadable tokens), so a duplicate beyond the scan cannot be ruled out.
-                    </p>
+                    <label className="mb-4 flex items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                      <input type="checkbox" disabled={busy} className="mt-1"
+                        checked={partialDupAck === dupCheck.key}
+                        onChange={(event) => setPartialDupAck(event.target.checked ? dupCheck.key : "")} />
+                      <span>No exact duplicate found in the scanned tokenURIs, but the scan was partial (large collection or unreadable tokens), so a duplicate beyond the scan cannot be ruled out. I accept minting anyway — minting stays blocked until this is ticked.</span>
+                    </label>
                   ) : dupCheck.state === "checking" ? (
                     <p role="status" className="mb-4 text-[12px] text-faint">Checking this URI against existing pieces in the collection…</p>
                   ) : null
@@ -987,7 +1035,7 @@ export default function MintPage() {
                   <span className="mt-2 block text-xs leading-5 text-faint">This must link to a public ERC-721 metadata JSON document containing the piece name and image URL. It is not an image upload field.</span>
                 </label>
                 {isCollectionOwner && !soldOut && caps?.paidMint ? (
-                  <label className="mt-4 flex items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
+                  <label className="mt-4 flex min-h-11 items-start gap-2 border border-line bg-ink/40 p-3 text-[12px] leading-5 text-gold">
                     <input type="checkbox" checked={ownerPaidConfirmed} disabled={busy}
                       onChange={(event) => setOwnerPaidConfirmed(event.target.checked)} className="mt-1" />
                     <span>
@@ -1000,7 +1048,7 @@ export default function MintPage() {
                 <button
                   type="button"
                   onClick={() => void mint()}
-                  disabled={busy || !priceLoaded || open === false || !uri.trim() || soldOut || Boolean(feeBlock) || dupCheck?.state === "found" || registryBlocksMint || (registryForContract?.state === "unknown" && unknownRegistryAck !== contract.toLowerCase()) || pendingBlocksUri || (isCollectionOwner && !ownerPaidConfirmed)}
+                  disabled={busy || !priceLoaded || open === false || !uri.trim() || soldOut || Boolean(feeBlock) || (dupCheck?.key === contract.toLowerCase() + "\n" + uri.trim() && (dupCheck.state === "found" || (dupCheck.state === "partial" && partialDupAck !== dupCheck.key))) || registryBlocksMint || (registryForContract?.state === "unknown" && unknownRegistryAck !== contract.toLowerCase()) || pendingBlocksUri || (isCollectionOwner && !ownerPaidConfirmed)}
                   className="focus-ring mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-6 py-4 text-sm font-semibold text-ink disabled:opacity-50"
                 >
                   {busy || !priceLoaded
@@ -1028,7 +1076,7 @@ export default function MintPage() {
                   <button
                     type="button"
                     onClick={() => void reserveMint()}
-                    disabled={busy || !uri.trim() || pendingBlocksUri || dupCheck?.state === "found"}
+                    disabled={busy || !uri.trim() || pendingBlocksUri || (dupCheck?.key === contract.toLowerCase() + "\n" + uri.trim() && (dupCheck.state === "found" || (dupCheck.state === "partial" && partialDupAck !== dupCheck.key)))}
                     className="focus-ring mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line px-6 py-4 text-sm font-semibold text-paper disabled:opacity-50"
                   >
                     {busy
@@ -1060,15 +1108,15 @@ export default function MintPage() {
             {account && error ? <p role="alert" className="mt-3 text-sm leading-6 text-body">{error}</p> : null}
             {current?.error ? <div className="mt-3 text-sm leading-6 text-body">
               <p role="alert">{current.error}</p>
-              <button type="button" onClick={() => setRefresh((value) => value + 1)} className="focus-ring mt-2 inline-flex items-center gap-1.5 underline"><RefreshCw size={12} aria-hidden="true" /> Retry loading mint details</button>
+              <button type="button" onClick={() => setRefresh((value) => value + 1)} className="focus-ring mt-2 inline-flex min-h-11 items-center gap-1.5 underline"><RefreshCw size={12} aria-hidden="true" /> Retry loading mint details</button>
             </div> : null}
             {status ? <p id="mint-status" role={/add the|not a valid|sold out|not active|already|duplicate|failed|rejected|unknown|could not|only the|connect|no collection|still loading|changed|warning/i.test(status) ? "alert" : "status"} className="mt-4 text-sm leading-6 text-paper">{status}</p> : null}
             {txHash && net ? (
               <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-3 text-[13px]">
-                <a className="link-underline text-body hover:text-paper" href={net.explorer + "/tx/" + txHash} target="_blank" rel="noreferrer">
+                <a className="link-underline inline-flex min-h-11 items-center text-body hover:text-paper" href={net.explorer + "/tx/" + txHash} target="_blank" rel="noreferrer">
                   <span className="inline-flex items-center gap-1">View transaction <ExternalLink size={12} aria-hidden="true" /></span>
                 </a>
-                <Link className="link-underline text-body hover:text-paper" href={"/collections/" + contract + "/"}>
+                <Link className="link-underline inline-flex min-h-11 items-center text-body hover:text-paper" href={"/collections/" + contract + "/"}>
                   View collection on PLUCO
                 </Link>
               </div>

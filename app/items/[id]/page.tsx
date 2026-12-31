@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { Loader2 } from "lucide-react";
 import { Suspense, cache } from "react";
 import { ItemDetail } from "@/components/market/item-detail";
-import { loadItemById } from "@/lib/market/catalog";
-import type { MarketItem } from "@/lib/market/types";
+import { loadItemById, type LoadedItem } from "@/lib/market/catalog";
+import { collectionIndexable, collectionRegistryState } from "@/lib/market/structure-core";
 import { notFound } from "next/navigation";
 import { absoluteUrl, canonicalItemId, guardedRead, serializeJsonLd, socialImage, truncateMetadataText } from "@/lib/seo";
 import { createTtlCache } from "@/lib/server-guard";
@@ -39,10 +39,13 @@ export function generateStaticParams(): { id: string }[] {
  * or a recovered RPC appears quickly while repeat hits on a dead
  * upstream do not re-hammer it. In-flight reads are deduped.
  */
-const itemSeoCache = createTtlCache<MarketItem | null>({
+const itemSeoCache = createTtlCache<LoadedItem | null>({
   positiveTtlMs: 60_000,
   negativeTtlMs: 30_000,
-  isNegative: (item) => item === null,
+  // Unread, unregistered, delisted and registry-unknown items are all
+  // negative: they re-read sooner, so a collection that registers (or
+  // a registry read that recovers) becomes indexable quickly.
+  isNegative: (item) => !itemIndexable(item),
   maxEntries: 500,
 });
 
@@ -52,7 +55,7 @@ const itemSeoCache = createTtlCache<MarketItem | null>({
  * page; an unread token falls back to a descriptive title and the shared
  * card. Cached per request so generateMetadata and the page share one read.
  */
-const loadItemSeo = cache(async (id: string): Promise<MarketItem | null> =>
+const loadItemSeo = cache(async (id: string): Promise<LoadedItem | null> =>
   itemSeoCache.getOrLoad(id, () =>
     // AbortController deadline: at 3s the signal fires and the
     // metadata fetch leg is cancelled, not merely raced.
@@ -60,7 +63,25 @@ const loadItemSeo = cache(async (id: string): Promise<MarketItem | null> =>
   )
 );
 
-function itemTitleDescription(id: string, item: MarketItem | null) {
+/**
+ * Indexable only when the token was read AND its collection is
+ * confirmed registered+active in the registry -- the same rule as
+ * the collection page. A token in an unregistered/delisted contract,
+ * or one whose registry standing could not be read, keeps its
+ * direct-link page but stays out of search indexes instead of
+ * minting an indexable soft-404 for an arbitrary contract:tokenId.
+ */
+function itemIndexable(item: LoadedItem | null): boolean {
+  if (!item) return false;
+  return collectionIndexable(
+    collectionRegistryState({
+      registered: item.collectionRegistered,
+      active: item.collectionActive,
+    })
+  );
+}
+
+function itemTitleDescription(id: string, item: LoadedItem | null) {
   // Creator-controlled names are capped before titles/descriptions/JSON-LD.
   const name = item?.name?.trim() ? truncateMetadataText(item.name, 80) : null;
   const collectionName = item?.collectionName?.trim() ? truncateMetadataText(item.collectionName, 80) : null;
@@ -92,9 +113,10 @@ export async function generateMetadata({
   return {
     title,
     description,
-    // A token that could not be read (nonexistent or RPC failure) is not
-    // indexable; the canonical form still points at the clean URL.
-    ...(item ? {} : { robots: { index: false, follow: true } }),
+    // Only a read token in a registered+active collection is
+    // indexable (see itemIndexable); the canonical form still points
+    // at the clean URL either way.
+    ...(itemIndexable(item) ? {} : { robots: { index: false, follow: true } }),
     alternates: { canonical },
     openGraph: {
       type: "website",

@@ -451,7 +451,7 @@ export default function AppWallet() {
   const receiveLabel = receiveIsBitcoin ? "Bitcoin" : chainNameForId(receiveChain);
 
   return (
-    <main className="mx-auto w-full max-w-[620px] px-4 sm:px-0">
+    <main className="mx-auto w-full max-w-[620px]">
       <p className="text-[11px] uppercase tracking-[.28em] text-faint">Portfolio</p>
       <h1 className="mt-2 text-[21px] font-semibold text-paper">EVM Wallet</h1>
       <p className="mt-1.5 text-[12px] leading-6 text-mute">

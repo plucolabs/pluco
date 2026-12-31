@@ -81,9 +81,24 @@ export function parseWalletActivity(json: unknown): WalletActivity[] {
       bridge: typeof row.bridge === "string" && row.bridge ? row.bridge.slice(0, 64) : undefined,
       settlement: typeof row.settlement === "string" && row.settlement ? row.settlement.slice(0, 200) : undefined,
     });
-    if (out.length >= MAX_ACTIVITY) break;
   }
-  return out.sort((a, b) => b.at - a.at);
+  return capWalletActivity(out);
+}
+
+/**
+ * Cap the stored list WITHOUT ever evicting a pending/unknown row:
+ * those rows are the persisted signing locks, so dropping one to make
+ * room for settled history would silently unlock a flow whose outcome
+ * is still unknown. Settled (confirmed/failed) rows fill only the
+ * slots left under the cap; if pending/unknown alone exceed the cap,
+ * they are all kept (the list grows past the cap until they settle).
+ */
+export function capWalletActivity(rows: WalletActivity[], max = MAX_ACTIVITY): WalletActivity[] {
+  const sorted = [...rows].sort((a, b) => b.at - a.at);
+  const locked = sorted.filter((row) => row.status === "pending" || row.status === "unknown");
+  const settled = sorted.filter((row) => row.status !== "pending" && row.status !== "unknown");
+  const settledSlots = Math.max(0, max - locked.length);
+  return [...locked, ...settled.slice(0, settledSlots)].sort((a, b) => b.at - a.at);
 }
 
 export function loadWalletActivity(account: string): WalletActivity[] {
@@ -185,6 +200,37 @@ export function unknownSendLock(rows: WalletActivity[]): WalletActivity | null {
   return rows.find(
     (row) => row.kind === "send" && row.status === "unknown" && row.settlement !== UNKNOWN_SEND_CHECKED,
   ) ?? null;
+}
+
+/** Same checked/unlocked marker, for the swap surface's lock rows. */
+export const UNKNOWN_SWAP_CHECKED = UNKNOWN_SEND_CHECKED;
+
+/**
+ * The persisted swap-signing lock for an account, if any: the newest
+ * swap/approval/approval-revoke row still pending or outcome-unknown
+ * and not yet checked/unlocked. Restores the swap lock after a
+ * remount/reload (a pending row is a submission whose receipt wait
+ * was interrupted) and is re-checked before every signature, so a
+ * lock taken in another tab/flow is honoured here too.
+ *
+ * One exception: a cross-chain swap whose SOURCE leg is known settled
+ * (source receipt confirmed, or BTC broadcast accepted) stays
+ * `pending` only for LI.FI destination settlement — signing a new
+ * swap cannot double-spend that source leg, so it does not lock.
+ */
+export function swapSigningLock(rows: WalletActivity[]): WalletActivity | null {
+  const sorted = [...rows].sort((a, b) => b.at - a.at);
+  return sorted.find((row) => {
+    if (row.kind !== "swap" && row.kind !== "approval" && row.kind !== "approval-revoke") return false;
+    if (row.settlement === UNKNOWN_SWAP_CHECKED) return false;
+    if (row.status === "unknown") return true;
+    if (row.status !== "pending") return false;
+    const crossChain = typeof row.toChainId === "number" && row.toChainId !== row.chainId;
+    const sourceSettled = crossChain && typeof row.settlement === "string" &&
+      (/^Source transaction confirmed/.test(row.settlement) ||
+        /^Bitcoin broadcast; awaiting LI\.FI settlement/.test(row.settlement));
+    return !sourceSettled;
+  }) ?? null;
 }
 
 /** Rows reconciliation should poll: pending or outcome-unknown. */

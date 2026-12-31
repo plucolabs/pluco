@@ -109,30 +109,102 @@ const FALLBACK: AppChainConfig = finalize({
   marketplace: FALLBACK_RAW.marketplace ?? LEGACY_V1.marketplace,
 });
 
+/**
+ * Distinguishable sentinel for "config.json could not be loaded":
+ * loadChainConfig resolves to this exact fallback object on failure
+ * (never a fresh copy), so identity distinguishes a load failure from
+ * a real config whose values happen to match the defaults. Callers
+ * that must not act on guessed config (the swap quote fee gate) check
+ * isChainConfigFallback and block instead of treating the fallback's
+ * fee gate as authoritative. Caching behaviour is unchanged.
+ */
+export const CHAIN_CONFIG_FALLBACK: AppChainConfig = FALLBACK;
+
+export function isChainConfigFallback(config: AppChainConfig): boolean {
+  return config === CHAIN_CONFIG_FALLBACK;
+}
+
 let cachedSuccess: AppChainConfig | null = null;
+let cachedSuccessAt = 0;
 let inFlight: Promise<AppChainConfig> | null = null;
 let lastFailureAt = 0;
 /** Normal callers reuse the fallback briefly; intent/connect retries force. */
 export const CHAIN_CONFIG_FAILURE_COOLDOWN_MS = 30_000;
+/**
+ * Server-side success TTL. A browser tab keeps its config for the page
+ * session (below), but a long-lived Worker isolate must not pin the
+ * config it first read forever: contract-address / fee-gate changes in
+ * public/config.json reach server renders (SEO, sitemap) within a
+ * minute, matching the ISR window those renders already use.
+ */
+export const CHAIN_CONFIG_SERVER_TTL_MS = 60_000;
+
+/** True when a cached success may still be served. Client: session-long. */
+export function chainConfigCacheFresh(
+  cachedAt: number,
+  now: number,
+  isServer: boolean
+): boolean {
+  if (!cachedAt) return false;
+  if (!isServer) return true;
+  return now - cachedAt < CHAIN_CONFIG_SERVER_TTL_MS;
+}
+
+/**
+ * Where config.json is fetched from. Browser: same-origin relative
+ * path. Server: the deployment's own origin when one is configured
+ * (PLUCO_SITE_ORIGIN, e.g. a preview/custom-domain deployment reading
+ * ITS config instead of production's), else the canonical production
+ * origin. Only https origins are honored (http only for localhost
+ * preview), and only the origin part is used -- a configured value
+ * can never redirect the fetch to an arbitrary path or host with
+ * credentials. This module is shared with the client bundle, so the
+ * Workers ASSETS binding is not reachable from here; an origin fetch
+ * with the 60s server TTL above is the same-origin route available.
+ */
+export function chainConfigUrl(basePath: string, isServer: boolean): string {
+  if (!isServer) return basePath + "/config.json";
+  const configured = process.env.PLUCO_SITE_ORIGIN?.trim();
+  if (configured) {
+    try {
+      const url = new URL(configured);
+      const localHttp =
+        url.protocol === "http:" &&
+        (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+      if ((url.protocol === "https:" || localHttp) && !url.username && !url.password) {
+        return url.origin + basePath + "/config.json";
+      }
+    } catch {
+      // Malformed configured origin: fall through to canonical.
+    }
+  }
+  return "https://pluco.vectolith.workers.dev" + basePath + "/config.json";
+}
 
 /**
  * Load public/config.json. A successful load is cached for the page
- * session; a FAILURE is never cached forever — it returns the fallback
+ * session in the browser and for CHAIN_CONFIG_SERVER_TTL_MS on the
+ * server; a FAILURE is never cached forever — it returns the fallback
  * for now and the next call after a short cooldown (or any call with
  * `{ retry: true }`, used on sign-in intent/connect) fetches again, so
  * a transient config outage cannot permanently hide the Privy app id
- * or WalletConnect project id until reload.
+ * or WalletConnect project id until reload. An expired server cache
+ * whose refresh fails keeps serving the last good config (and retries
+ * after the failure cooldown) rather than dropping to the fallback.
  */
 export function loadChainConfig(options: { retry?: boolean } = {}): Promise<AppChainConfig> {
-  if (cachedSuccess) return Promise.resolve(cachedSuccess);
+  const isServer = typeof window === "undefined";
+  if (cachedSuccess && chainConfigCacheFresh(cachedSuccessAt, Date.now(), isServer)) {
+    return Promise.resolve(cachedSuccess);
+  }
   if (inFlight) return inFlight;
   if (!options.retry && lastFailureAt && Date.now() - lastFailureAt < CHAIN_CONFIG_FAILURE_COOLDOWN_MS) {
-    return Promise.resolve(FALLBACK);
+    return Promise.resolve(cachedSuccess ?? FALLBACK);
   }
 
   inFlight = (async () => {
     const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
-    const configUrl = typeof window === "undefined" ? "https://pluco.vectolith.workers.dev" + basePath + "/config.json" : basePath + "/config.json";
+    const configUrl = chainConfigUrl(basePath, isServer);
     try {
       const res = await fetch(configUrl, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
       if (!res.ok) throw new Error("config.json responded " + res.status);
@@ -156,11 +228,13 @@ export function loadChainConfig(options: { retry?: boolean } = {}): Promise<AppC
             : FALLBACK_RAW.privyAppId,
       });
       cachedSuccess = config;
+      cachedSuccessAt = Date.now();
       lastFailureAt = 0;
       return config;
     } catch {
       lastFailureAt = Date.now();
-      return FALLBACK;
+      // Stale-but-real beats the compiled-in fallback on refresh failure.
+      return cachedSuccess ?? FALLBACK;
     } finally {
       inFlight = null;
     }

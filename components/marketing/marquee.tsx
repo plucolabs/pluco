@@ -11,8 +11,8 @@ export function Marquee({
 }) {
   const group = (hidden?: boolean) => (
     <div className="marquee-group" aria-hidden={hidden || undefined}>
-      {items.map((item) => (
-        <span key={item} className="marquee-item">
+      {items.map((item, index) => (
+        <span key={item + "-" + index} className="marquee-item">
           {item}
         </span>
       ))}

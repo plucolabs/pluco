@@ -992,6 +992,12 @@ export function validatePsbtForP2wpkh(psbtHex: string, address: string, publicKe
   if (psbt.tx.inputs.length === 0 || psbt.tx.outputs.length === 0) {
     throw new Error("The Bitcoin transaction is empty.");
   }
+  if (psbt.tx.inputs.length > MAX_BITCOIN_INPUTS) {
+    throw new Error(
+      "This Bitcoin transaction spends " + psbt.tx.inputs.length + " inputs, above this wallet's " +
+      MAX_BITCOIN_INPUTS + "-input safety limit (its UTXOs could not all be locked). Nothing was signed.",
+    );
+  }
   let totalIn = 0n;
   for (let i = 0; i < psbt.tx.inputs.length; i += 1) {
     const txIn = psbt.tx.inputs[i];
@@ -1245,9 +1251,16 @@ export function parseMempoolUtxos(json: unknown): BitcoinUtxo[] {
   return out;
 }
 
+/** Hard input cap: UTXO locks persist at most this many outpoints, so
+ * a transaction spending more could not be fully locked against a
+ * double-spend plan. Sends/PSBTs above it are rejected pre-signing. */
+export const MAX_BITCOIN_INPUTS = 200;
+
 /** Parse a BTC decimal string ("0.0012") into satoshis without floats. */
 export function parseBtcToSats(input: string): bigint {
-  const clean = String(input ?? "").trim().replace(/,/g, "");
+  // Strict: commas are rejected, never stripped — "1,5" must not
+  // silently become 15 BTC (or "0,001" become 1 BTC).
+  const clean = String(input ?? "").trim();
   if (!/^\d+(\.\d{1,8})?$/.test(clean)) {
     throw new Error("Enter a BTC amount with up to 8 decimal places.");
   }
@@ -1350,6 +1363,12 @@ export function planBitcoinSend(input: {
   let total = 0n;
   for (const utxo of spendable) {
     selected.push(utxo);
+    if (selected.length > MAX_BITCOIN_INPUTS) {
+      throw new Error(
+        "This send would need more than " + MAX_BITCOIN_INPUTS +
+        " Bitcoin inputs, above this wallet's safety limit. Consolidate small UTXOs first (send a smaller amount or receive a larger UTXO) — nothing was sent.",
+      );
+    }
     total += utxo.value;
     const withChangeVsize = estimateP2wpkhVsize(selected.length, [recipientScript, changeScript]);
     const withChangeFee = BigInt(withChangeVsize * feeRate);

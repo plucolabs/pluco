@@ -25,12 +25,13 @@ import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE } from "@/lib/market/collection-
 import { shortAddress, readAllRegistry } from "@/lib/onchain";
 import { classifyCollection, loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE, type CollectionCapabilities } from "@/components/creator/batch-c-core";
 import { readCollectionMetadata, type CollectionMetadata } from "@/lib/collection-metadata";
-import { probeCall } from "@/lib/market/probe-core";
+import { classifyProbeFailure, probeCall } from "@/lib/market/probe-core";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
 import { compact, formatEth, formatEthExact } from "@/lib/market/format";
 import { classifyTxError } from "@/lib/tx-errors";
 import { EthIcon } from "@/components/ui/eth-icon";
+import { GatewayImg } from "@/components/ui/gateway-img";
 import {
   CollectionProfileFields,
   EMPTY_PROFILE_FORM,
@@ -468,7 +469,16 @@ export function CreatorStudio() {
     let submittedHash = "";
     try {
       const collection = await signerContract(row.address, COLLECTION_WRITE);
-      const currentUri = String(await collection.contractURI.staticCall());
+      const currentProbe = await probeCall(() => collection.contractURI.staticCall());
+      if (currentProbe.status === "rpc-error") {
+        setNotice("contractURI could not be read from Base (RPC failure), so whether it is already set is unknown — nothing was sent. Retry in a moment; the retry record is kept.");
+        return;
+      }
+      if (currentProbe.status === "absent") {
+        setNotice("This collection contract has no contractURI() to set (the call reverted), so artwork shows on PLUCO via the registry only. Nothing was sent.");
+        return;
+      }
+      const currentUri = String(currentProbe.value);
       if (currentUri === profileRetry.uri) {
         clearProfileRetry();
         setNotice("contractURI already points at the published profile — nothing was sent.");
@@ -539,15 +549,15 @@ export function CreatorStudio() {
       // Collections launched before contract metadata have no contractURI();
       // that is reported honestly, never as success.
       const collection = await signerContract(row.address, COLLECTION_WRITE);
-      let currentUri: string | null = null;
-      try {
-        currentUri = String(await collection.contractURI.staticCall());
-      } catch {
-        currentUri = null;
-      }
-      if (currentUri === null) {
+      const currentProbe = await probeCall(() => collection.contractURI.staticCall());
+      if (currentProbe.status === "rpc-error") {
+        // Unknown, not absent: never claim "no contractURI" on an RPC
+        // failure. Keep the retry record so only this step is retried.
+        persistProfileRetry(row.address, uri);
+        setNotice("Collection profile updated on PLUCO, but contractURI could not be read from Base (RPC failure), so whether the artwork is set onchain is unknown. Use “Retry contractURI only” below — it reuses the published profile URI.");
+      } else if (currentProbe.status === "absent") {
         setNotice("Collection profile updated on PLUCO. This collection was launched before contract metadata, so it has no contractURI — its artwork shows on PLUCO via the registry, but BaseScan/OpenSea/wallets cannot read it from the contract.");
-      } else if (currentUri === uri) {
+      } else if (String(currentProbe.value) === uri) {
         clearProfileRetry();
         setNotice("Collection profile updated. The square artwork, banner and links now show on PLUCO and onchain (contractURI).");
       } else {
@@ -677,27 +687,46 @@ export function CreatorStudio() {
       if (!config.registry) throw new Error("The PLUCO registry is not configured.");
       const read = getBaseProvider();
       const registryRead = new Contract(config.registry, REGISTRY_ABI, read);
-      if (await registryRead.isRegistered(target)) {
-        const active = Boolean(await registryRead.isActive(target).catch(() => false));
-        setNotice(active
-          ? "That collection is already registered and active — nothing was sent. Refresh to see it above."
-          : "That collection is already registered but delisted (hidden from discovery, listings unbuyable). Relist it from its settings above if this wallet registered it; registering again would revert.");
+      const registeredProbe = await probeCall(() => registryRead.isRegistered(target));
+      if (registeredProbe.status === "rpc-error") {
+        throw new Error("Registry status for that collection could not be read from Base (RPC failure), so whether it is already registered is unknown — nothing was sent. Retry in a moment.");
+      }
+      if (registeredProbe.status === "ok" && registeredProbe.value) {
+        const activeProbe = await probeCall(() => registryRead.isActive(target));
+        setNotice(activeProbe.status === "rpc-error"
+          ? "That collection is already registered, but whether it is active or delisted could not be read from Base (RPC failure) — that standing is unknown, not delisted. Nothing was sent; refresh in a moment."
+          : activeProbe.status === "ok" && activeProbe.value
+            ? "That collection is already registered and active — nothing was sent. Refresh to see it above."
+            : "That collection is already registered but delisted (hidden from discovery, listings unbuyable). Relist it from its settings above if this wallet registered it; registering again would revert.");
         await refresh(true);
         return;
       }
       // Prechecks with honest errors before any transaction is offered:
       // the address must hold contract code and answer as an ERC-721, and
       // when it exposes owner() only that wallet can register it.
-      const code = await read.getCode(target).catch(() => "0x");
+      let code: string;
+      try {
+        code = await read.getCode(target);
+      } catch {
+        throw new Error("Whether contract code exists at that address could not be read from Base (RPC failure) — that is unknown, not an empty address. Nothing was sent; retry in a moment.");
+      }
       if (!code || code === "0x") {
         throw new Error("No contract code at that address on Base. Check the address — nothing was sent.");
       }
       const probe = new Contract(target, COLLECTION_READ, read);
-      const isErc721 = await probe.supportsInterface("0x80ac58cd").catch(() => null);
+      const erc721Probe = await probeCall(() => probe.supportsInterface("0x80ac58cd"));
+      if (erc721Probe.status === "rpc-error") {
+        throw new Error("ERC-721 support could not be read from Base (RPC failure), so it is unknown — not absent. Nothing was sent; retry in a moment.");
+      }
+      const isErc721 = erc721Probe.status === "ok" ? Boolean(erc721Probe.value) : null;
       if (isErc721 === false) {
         throw new Error("That contract does not report ERC-721 support, so the registry would reject it. Nothing was sent.");
       }
-      const contractOwner = String(await probe.owner().catch(() => ""));
+      const ownerProbe = await probeCall(() => probe.owner());
+      if (ownerProbe.status === "rpc-error") {
+        throw new Error("The contract owner could not be read from Base (RPC failure), so ownership is unknown — not unverifiable-by-absence. Nothing was sent; retry in a moment.");
+      }
+      const contractOwner = ownerProbe.status === "ok" ? String(ownerProbe.value) : "";
       if ((!contractOwner || isErc721 === null) && !importOwnershipAck) {
         throw new Error("Ownership of this contract could not be verified (owner() " + (contractOwner ? "read" : "unreadable") + ", ERC-721 support " + (isErc721 === null ? "unknown" : "confirmed") + "). Registering a collection you may not own can misattribute it — tick the unverifiable-ownership acknowledgement below only if you accept that, then register again. Nothing was sent.");
       }
@@ -711,7 +740,11 @@ export function CreatorStudio() {
       }
       let name = importName.trim();
       if (!name) {
-        name = String(await probe.name().catch(() => ""));
+        const nameProbe = await probeCall(() => probe.name());
+        if (nameProbe.status === "rpc-error") {
+          throw new Error("The collection name could not be read from Base (RPC failure), so it is unknown. Enter the collection name, or retry in a moment — nothing was sent.");
+        }
+        name = nameProbe.status === "ok" ? String(nameProbe.value) : "";
       }
       if (!name) throw new Error("Could not read a name from that contract. Enter the collection name, then register.");
       let metadataURI = "";
@@ -768,8 +801,13 @@ export function CreatorStudio() {
           if (uriSubmittedHash && classifyTxError(error).kind === "receipt-timeout") {
             lockUnknownOutcome(uriSubmittedHash, "contractURI");
             done += " The contractURI transaction (" + uriSubmittedHash + ") was submitted but unconfirmed, so whether the artwork is set onchain is unknown; Studio stays locked until it resolves or you confirm you checked BaseScan.";
+          } else if (!uriSubmittedHash && classifyProbeFailure(error) === "absent") {
+            done += " This contract does not accept contractURI (the call reverted), so artwork shows on PLUCO via the registry.";
           } else {
-            done += " This contract does not accept contractURI, so artwork shows on PLUCO via the registry.";
+            // RPC failure or wallet rejection: unknown/not sent, never
+            // "does not accept contractURI". Keep a retry record.
+            persistProfileRetry(target, metadataURI);
+            done += " Setting contractURI did not complete (" + errorMessage(error, "transaction failed") + "), so whether the artwork is set onchain is unknown. Use “Retry contractURI only” in its settings — it reuses the published profile URI.";
           }
         }
       }
@@ -1162,8 +1200,7 @@ export function CreatorStudio() {
                 <article key={row.address} id={"collection-" + row.address} className="scroll-mt-24 overflow-hidden rounded-2xl border border-line bg-surface">
                   {row.meta?.bannerImage ? (
                     <div className="h-24 overflow-hidden bg-surface-2 sm:h-32">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={row.meta.bannerImage} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                      <GatewayImg src={row.meta.bannerImage} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
                     </div>
                   ) : null}
                   <div className="p-5 sm:p-6">
@@ -1171,8 +1208,7 @@ export function CreatorStudio() {
                       <div className="flex min-w-0 items-start gap-4">
                         <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl border border-line bg-surface-2 text-[16px] font-semibold uppercase text-paper">
                           {cover ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                            <GatewayImg src={cover} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
                           ) : (
                             row.name.slice(0, 1)
                           )}

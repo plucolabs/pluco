@@ -11,7 +11,7 @@ test("shared dialog hook: Escape, trap, scroll lock, focus restore", () => {
   const hook = read("components/ui/use-dialog.ts");
   assert.match(hook, /event\.key === "Escape"/);
   assert.match(hook, /event\.key !== "Tab"/);
-  assert.match(hook, /document\.body\.style\.overflow = "hidden"/);
+  assert.match(hook, /document\.documentElement\.style\.overflow = "hidden"/);
   assert.match(hook, /previouslyFocused\.focus/);
   for (const file of [
     "components/account/walletconnect-modal.tsx",

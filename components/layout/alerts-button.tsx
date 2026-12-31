@@ -19,22 +19,28 @@ export function AlertsButton({ account }: { account: string | null }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
+  // Every close path marks alerts seen: toggle, close button, Escape,
+  // outside click, and following any link out of the panel.
+  function closePanel(restoreFocus = false) {
+    markAllSeen();
+    setOpen(false);
+    if (restoreFocus) buttonRef.current?.focus();
+  }
+  const closePanelRef = useRef(closePanel);
+  useEffect(() => { closePanelRef.current = closePanel; });
+
   useEffect(() => {
     if (!open) return;
     closeRef.current?.focus();
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setOpen(false);
-        buttonRef.current?.focus();
-      }
+      if (event.key === "Escape") closePanelRef.current(true);
     }
     function onClick(event: MouseEvent) {
       if (ref.current && !ref.current.contains(event.target as Node)) {
         // Non-modal popover: no focus trap, but closing must not drop
         // keyboard focus to <body> when it was inside the panel.
         const focusInside = ref.current.contains(document.activeElement);
-        setOpen(false);
-        if (focusInside) buttonRef.current?.focus();
+        closePanelRef.current(focusInside);
       }
     }
     document.addEventListener("keydown", onKey);
@@ -55,8 +61,8 @@ export function AlertsButton({ account }: { account: string | null }) {
         aria-controls="navbar-alerts-panel"
         aria-expanded={open}
         onClick={() => {
-          if (open) markAllSeen();
-          setOpen((value) => !value);
+          if (open) closePanel();
+          else setOpen(true);
         }}
         className="focus-ring relative inline-flex h-11 w-11 items-center justify-center rounded-full text-body transition hover:bg-paper/[.06] hover:text-paper"
       >
@@ -69,14 +75,14 @@ export function AlertsButton({ account }: { account: string | null }) {
       </button>
 
       {open ? (
-        <div id="navbar-alerts-panel" className="fixed inset-x-3 top-[52px] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-[calc(100%+8px)] sm:w-[340px]" role="dialog" aria-label="Alerts">
+        <div id="navbar-alerts-panel" className="fixed inset-x-3 top-[60px] z-[100] max-h-[calc(100dvh-72px)] overflow-y-auto overscroll-contain border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-[calc(100%+8px)] sm:max-h-[calc(100dvh-76px)] sm:w-[340px]" role="dialog" aria-label="Alerts">
           <div className="flex items-center justify-between gap-3">
             <p className="text-[14px] font-semibold text-paper">Alerts</p>
             <span className="flex items-center gap-1">
-            <Link href="/watchlist/" onClick={() => { markAllSeen(); setOpen(false); }} className="focus-ring inline-flex h-11 items-center gap-1.5 text-[12px] font-medium text-mute hover:text-paper">
+            <Link href="/watchlist/" onClick={() => closePanel()} className="focus-ring inline-flex h-11 items-center gap-1.5 text-[12px] font-medium text-mute hover:text-paper">
               <Heart size={14} aria-hidden="true" /> Watchlist
             </Link>
-            <button ref={closeRef} type="button" aria-label="Close alerts" onClick={() => { markAllSeen(); setOpen(false); buttonRef.current?.focus(); }} className="focus-ring grid h-11 w-11 place-items-center rounded-full text-mute hover:text-paper"><X size={16} aria-hidden="true" /></button>
+            <button ref={closeRef} type="button" aria-label="Close alerts" onClick={() => closePanel(true)} className="focus-ring grid h-11 w-11 place-items-center rounded-full text-mute hover:text-paper"><X size={16} aria-hidden="true" /></button>
             </span>
           </div>
           {alerts.length === 0 ? (
@@ -90,7 +96,7 @@ export function AlertsButton({ account }: { account: string | null }) {
                 <li key={alert.id}>
                   <Link
                     href={"/items/" + encodeURIComponent(alert.itemId) + "/"}
-                    onClick={() => setOpen(false)}
+                    onClick={() => closePanel()}
                     className="focus-ring flex min-h-11 items-center justify-between gap-3 py-2 text-[12.5px] leading-5 text-body hover:text-paper"
                   >
                     <span className="min-w-0 break-words">

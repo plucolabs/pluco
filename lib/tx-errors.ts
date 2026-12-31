@@ -37,6 +37,8 @@ type ErrorLike = {
   hash?: unknown;
   receipt?: { status?: unknown; hash?: unknown; transactionHash?: unknown } | null;
   replacement?: { hash?: unknown } | null;
+  /** ethers TRANSACTION_REPLACED: cancelled flag (reason is above). */
+  cancelled?: unknown;
   error?: unknown;
   info?: { error?: unknown } | null;
   cause?: unknown;
@@ -89,22 +91,54 @@ export function isUserRejection(cause: unknown): boolean {
     /user (rejected|denied|cancelled|canceled)|request rejected|rejected the request/i.test(text);
 }
 
+export type ReplacedOutcome = "confirmed" | "failed" | "unknown";
+
 /**
- * The only post-broadcast outcomes that definitively unlock a flow: a
- * receipt with status 0 (reverted), or a replacement transaction that
- * arrived with its own receipt (ethers TRANSACTION_REPLACED). Every
- * other error after a hash exists / a send was attempted is outcome
- * unknown — the transaction may still land, so signing stays locked.
+ * Classify an ethers TRANSACTION_REPLACED error by its reason + the
+ * replacement receipt status:
+ * - "repriced" + status 1: same to/value/data at a higher fee — the
+ *   original intent CONFIRMED onchain under the replacement hash.
+ * - "cancelled" (any status) or status 0: the original definitively
+ *   did not settle — FAILED, signing may unlock.
+ * - any other replacement ("replaced", missing/unknown reason) with
+ *   status 1: a DIFFERENT transaction settled in its place; what it
+ *   did is not this flow's outcome — UNKNOWN, signing stays locked.
+ * Returns null when the error is not a replaced-transaction error.
+ */
+export function replacedTransactionOutcome(cause: unknown): ReplacedOutcome | null {
+  for (const record of chain(cause)) {
+    if (record.code !== "TRANSACTION_REPLACED") continue;
+    const status = record.receipt && typeof record.receipt === "object"
+      ? Number(record.receipt.status)
+      : Number.NaN;
+    const reason = typeof record.reason === "string" ? record.reason : null;
+    if (reason === "repriced" && status === 1) return "confirmed";
+    // ethers sets cancelled=true for BOTH "cancelled" and "replaced", so
+    // the flag alone proves nothing: only the explicit "cancelled"
+    // reason (or a status-0 replacement receipt) is a definite failure.
+    if (reason === "cancelled" || status === 0) return "failed";
+    return "unknown";
+  }
+  return null;
+}
+
+/**
+ * The only post-broadcast outcomes that definitively unlock a flow as
+ * FAILED: a receipt with status 0 (reverted), or a replacement that
+ * cancelled the original / reverted itself. A repriced replacement
+ * that confirmed is a success (see replacedTransactionOutcome), and
+ * any other replacement is outcome-unknown — neither is a definite
+ * failure. Every other error after a hash exists / a send was
+ * attempted is outcome unknown, so signing stays locked.
  */
 export function isDefiniteReceiptFailure(cause: unknown): boolean {
   const records = chain(cause);
   if (records.some((record) => record.code === "RECEIPT_FAILED")) return true;
+  if (replacedTransactionOutcome(cause) === "failed") return true;
+  if (replacedTransactionOutcome(cause) !== null) return false;
   for (const record of records) {
     const receipt = record.receipt;
-    if (receipt && typeof receipt === "object") {
-      if (Number(receipt.status) === 0) return true;
-      if (record.code === "TRANSACTION_REPLACED") return true;
-    }
+    if (receipt && typeof receipt === "object" && Number(receipt.status) === 0) return true;
   }
   return false;
 }
@@ -138,7 +172,7 @@ export function receiptFailedError(
 ): Error & { code: string; txHash: string } {
   const error = new Error(
     label + " did not confirm successfully on " + chainName +
-    " (receipt status " + String(status ?? "none") + "). It reverted or was replaced, so nothing settled from this transaction. Tx: " + txHash
+    " (receipt status " + String(status ?? "none") + "). It reverted or was cancelled, so nothing settled from this transaction. Tx: " + txHash
   ) as Error & { code: string; txHash: string };
   error.code = "RECEIPT_FAILED";
   error.txHash = txHash;
@@ -166,12 +200,19 @@ export async function awaitBroadcastReceipt<T extends BroadcastTxLike>(
   try {
     receipt = await tx.wait(1, timeoutMs);
   } catch (cause) {
+    // Repriced + status 1: the same transaction confirmed at a higher
+    // fee under the replacement hash — that is a confirmation, not a
+    // failure. The original hash is returned so activity rows recorded
+    // at submission settle against the hash they were keyed by.
+    if (replacedTransactionOutcome(cause) === "confirmed") return tx;
     if (isDefiniteReceiptFailure(cause)) {
       const records = chain(cause);
       const receiptRecord = records.find((record) => record.receipt && typeof record.receipt === "object");
       const status = receiptRecord?.receipt?.status;
       throw receiptFailedError(label, tx.hash, chainName, typeof status === "number" ? status : null);
     }
+    // Includes other replacements with status 1: a different
+    // transaction settled, so this flow's outcome stays unknown/locked.
     throw outcomeUnknownError(label, tx.hash, chainName, cause);
   }
   if (receipt && receipt.status === 1) return tx;
@@ -199,6 +240,10 @@ export async function guardBroadcast<T extends BroadcastTxLike>(
   } catch (cause) {
     if (isUserRejection(cause)) throw cause;
     if (isDefiniteReceiptFailure(cause)) throw cause;
+    // A replaced error surfacing from the send itself is never a
+    // definite failure unless cancelled/status-0 (handled above):
+    // repriced-confirmed here has no tx object to return, and other
+    // replacements are unknown — both lock as outcome-unknown.
     throw outcomeUnknownError(label, hashFromRecords(chain(cause)), chainName, cause);
   }
   onSubmitted?.(tx.hash);
@@ -215,8 +260,23 @@ export function classifyTxError(cause: unknown, fallback = "The transaction fail
   const text = records.map(textOf).join(" ");
   const txHash = hashFromRecords(records);
 
-  // Definite post-broadcast failure (receipt status 0, or replaced with
-  // a receipt): the only outcome that unlocks a flow after broadcast.
+  // Replaced but not a definite failure (repriced-confirmed escaping
+  // the receipt wait, or another transaction replaced this one): never
+  // "failed" — lock as outcome-unknown and check the explorer.
+  const replacedOutcome = replacedTransactionOutcome(cause);
+  if (replacedOutcome !== null && replacedOutcome !== "failed") {
+    return {
+      kind: "receipt-timeout",
+      message: replacedOutcome === "confirmed"
+        ? "The transaction was repriced and confirmed under a replacement hash — check the explorer before retrying; do not submit again." +
+          (txHash ? " Tx: " + txHash : "")
+        : "The transaction was replaced by a different transaction, so its outcome is unknown — check the explorer before retrying; do not submit again until you know what settled." +
+          (txHash ? " Tx: " + txHash : ""),
+      txHash,
+    };
+  }
+  // Definite post-broadcast failure (receipt status 0, or a cancelled /
+  // reverted replacement): the only outcome that unlocks a flow.
   if (isDefiniteReceiptFailure(cause)) {
     const own = cause instanceof Error ? cause.message : "";
     return {

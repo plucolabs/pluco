@@ -38,7 +38,14 @@ export type RateLimiterOptions = {
   sharedCapacity?: number;
   /** Sustained rate: tokens refilled per second. */
   refillPerSecond: number;
-  /** Hard cap on tracked keys; oldest keys are evicted beyond it. */
+  /**
+   * Hard cap on tracked keys (including the pinned shared bucket).
+   * Beyond it, only fully-refilled buckets may be evicted -- a bucket
+   * that is still drained is active state, and evicting it would hand
+   * that client a fresh burst. When every tracked bucket is active,
+   * new keys consume from the shared aggregate bucket instead of
+   * growing the map or resetting anyone.
+   */
   maxKeys?: number;
   /** Clock override for tests. */
   now?: () => number;
@@ -61,27 +68,61 @@ export function createRateLimiter({
     throw new Error("Invalid rate limiter options");
   }
   const buckets = new Map<string, { tokens: number; updatedAt: number }>();
+  // The shared bucket is pinned from construction: it is the overflow
+  // bucket for new keys when the map is full of active buckets, so it
+  // must always exist and must never be evicted -- evicting it would
+  // reset the aggregate limit for every unidentified client at once.
+  buckets.set(SHARED_CLIENT_KEY, { tokens: sharedCapacity, updatedAt: now() });
+  const capacityFor = (key: string) =>
+    key === SHARED_CLIENT_KEY ? sharedCapacity : capacity;
+  const refillFor = (key: string) =>
+    key === SHARED_CLIENT_KEY
+      ? refillPerSecond * (sharedCapacity / capacity)
+      : refillPerSecond;
+  /** Tokens a bucket would hold at `at` after refill (not mutated). */
+  const refilledTokens = (
+    key: string,
+    bucket: { tokens: number; updatedAt: number },
+    at: number
+  ) =>
+    Math.min(
+      capacityFor(key),
+      bucket.tokens + (Math.max(0, at - bucket.updatedAt) / 1000) * refillFor(key)
+    );
   return {
     consume(key: string, cost = 1): RateLimitDecision {
+      if (!(cost > 0) || !Number.isFinite(cost)) {
+        throw new Error("Invalid rate limiter cost");
+      }
       const at = now();
-      const keyCapacity = key === SHARED_CLIENT_KEY ? sharedCapacity : capacity;
-      const keyRefill = key === SHARED_CLIENT_KEY
-        ? refillPerSecond * (sharedCapacity / capacity)
-        : refillPerSecond;
-      let bucket = buckets.get(key);
-      if (!bucket) {
-        // Bound memory: evict oldest-inserted keys before growing.
-        while (buckets.size >= maxKeys) {
-          const oldest = buckets.keys().next().value;
-          if (oldest === undefined) break;
-          buckets.delete(oldest);
+      let effectiveKey = key;
+      if (!buckets.has(effectiveKey) && buckets.size >= maxKeys) {
+        // Bound memory WITHOUT resetting anyone: evict only buckets
+        // that have fully refilled (evicting those loses no state --
+        // a fresh bucket starts full) and never the shared bucket.
+        // Oldest-inserted first. If every bucket is still active
+        // (partially drained), the new key shares the aggregate
+        // bucket: key churn can neither grow the map nor mint fresh
+        // per-client bursts by pushing victims out.
+        for (const [candidate, bucket] of buckets) {
+          if (buckets.size < maxKeys) break;
+          if (candidate === SHARED_CLIENT_KEY) continue;
+          if (refilledTokens(candidate, bucket, at) >= capacityFor(candidate)) {
+            buckets.delete(candidate);
+          }
         }
+        if (buckets.size >= maxKeys) effectiveKey = SHARED_CLIENT_KEY;
+      }
+      const keyCapacity = capacityFor(effectiveKey);
+      const keyRefill = refillFor(effectiveKey);
+      let bucket = buckets.get(effectiveKey);
+      if (!bucket) {
         bucket = { tokens: keyCapacity, updatedAt: at };
-        buckets.set(key, bucket);
+        buckets.set(effectiveKey, bucket);
       } else {
         // Refresh insertion order so eviction drops truly stale keys.
-        buckets.delete(key);
-        buckets.set(key, bucket);
+        buckets.delete(effectiveKey);
+        buckets.set(effectiveKey, bucket);
         const elapsedSeconds = Math.max(0, at - bucket.updatedAt) / 1000;
         bucket.tokens = Math.min(keyCapacity, bucket.tokens + elapsedSeconds * keyRefill);
         bucket.updatedAt = at;
@@ -410,5 +451,70 @@ export function createConcurrencyCap(
     },
     active: () => activeCount,
     queued: () => queue.length,
+  };
+}
+
+/**
+ * Per-key concurrency cap: at most maxPerKey concurrent runs for any
+ * one key (a metadata host), on top of whatever global cap the caller
+ * composes inside. One hostile/slow host can therefore hold only its
+ * own slice of the global cap instead of monopolizing every slot.
+ * Key state is bounded (maxKeys): idle keys are dropped as soon as
+ * they drain, and a new key beyond maxKeys busy keys is rejected
+ * rather than growing the map without bound.
+ */
+export type KeyedConcurrencyCap = {
+  run<T>(key: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T>;
+  /** Keys with active or queued work. */
+  keys(): number;
+};
+
+export function createKeyedConcurrencyCap(
+  maxPerKey: number,
+  maxQueuePerKey = 32,
+  maxKeys = 256
+): KeyedConcurrencyCap {
+  if (!(maxPerKey >= 1) || !(maxQueuePerKey >= 0) || !(maxKeys >= 1)) {
+    throw new Error("Invalid keyed concurrency cap options");
+  }
+  const caps = new Map<string, ConcurrencyCap>();
+  return {
+    async run<T>(key: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+      let cap = caps.get(key);
+      if (!cap) {
+        if (caps.size >= maxKeys) {
+          // Reclaim drained keys first; reject only when maxKeys keys
+          // are genuinely busy.
+          for (const [candidate, candidateCap] of caps) {
+            if (candidateCap.active() === 0 && candidateCap.queued() === 0) {
+              caps.delete(candidate);
+            }
+          }
+          if (caps.size >= maxKeys) {
+            throw new Error("Keyed concurrency cap: too many busy keys");
+          }
+        }
+        cap = createConcurrencyCap(maxPerKey, maxQueuePerKey);
+        caps.set(key, cap);
+      }
+      try {
+        return await cap.run(fn, signal);
+      } finally {
+        // Drop drained key state so the map tracks busy keys only.
+        // Deferred a microtask: the inner cap releases its slot in a
+        // finally chained after resolve, so checking synchronously
+        // here would still see this run as active. A concurrent run
+        // that already grabbed this cap keeps its reference and its
+        // slot accounting; it just will not be found by later runs,
+        // which is safe because a drained cap holds no active work
+        // to bound.
+        queueMicrotask(() => {
+          if (cap.active() === 0 && cap.queued() === 0 && caps.get(key) === cap) {
+            caps.delete(key);
+          }
+        });
+      }
+    },
+    keys: () => caps.size,
   };
 }

@@ -73,7 +73,8 @@ test("dialog hook: topmost-only keys, container trap, focus restore guard", () =
   // Backdrops are mouse-only: never in the tab order.
   assert.equal((navbar.match(/tabIndex=\{-1\}\n\s+onClick=\{\(\) => set(?:Open|MenuOpen)\(false\)\}/g) ?? []).length, 2);
   // Non-modal popovers restore focus on outside-click close, no trap.
-  assert.match(read("components/layout/alerts-button.tsx"), /focusInside[\s\S]*?buttonRef\.current\?\.focus\(\)/);
+  assert.match(read("components/layout/alerts-button.tsx"), /closePanelRef\.current\(focusInside\)/);
+  assert.match(read("components/layout/alerts-button.tsx"), /if \(restoreFocus\) buttonRef\.current\?\.focus\(\)/);
   assert.match(read("components/account/wallet-button.tsx"), /focusInside[\s\S]*?openerRef\.current\?\.focus\(\)/);
 });
 

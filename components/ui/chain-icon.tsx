@@ -9,6 +9,7 @@
  */
 
 import { CHAIN_LOGOS, type ChainKey } from "@/lib/chains";
+import { asset } from "@/lib/asset";
 
 export function ChainIcon({
   chain,
@@ -22,7 +23,7 @@ export function ChainIcon({
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={CHAIN_LOGOS[chain]}
+      src={asset(CHAIN_LOGOS[chain])}
       alt=""
       aria-hidden="true"
       width={size}

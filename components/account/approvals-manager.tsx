@@ -247,6 +247,7 @@ export function ApprovalsManager() {
         account,
         collection: row.collection,
         operator: row.operator,
+        chainId: 8453,
         assertBeforeSign: assertNow,
         onSubmitted: (hash) => {
           recordWalletActivity(account, {

@@ -134,7 +134,17 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   const hadAccount = useRef<string | null>(null);
   useEffect(() => {
     if (account) {
+      const previous = hadAccount.current;
       hadAccount.current = account;
+      if (previous && previous.toLowerCase() !== account.toLowerCase()) {
+        // Direct account switch (no signed-out gap): end the previous
+        // wallet's Supabase session so it cannot go stale under the
+        // new account. The sign-out is bound to the previous address,
+        // so a session the new wallet already created is never cleared.
+        void import("@/lib/wallet-session")
+          .then(({ signOutWalletSupabaseSession }) => signOutWalletSupabaseSession(previous))
+          .catch(() => undefined);
+      }
       return;
     }
     const disconnected = hadAccount.current;

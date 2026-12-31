@@ -7,6 +7,7 @@
  * least two characters, so plain page views pay no extra RPC load.
  */
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { ArrowRightLeft, CircleUser, Hash, LayoutGrid, TriangleAlert } from "lucide-react";
 import { CURATED_TOKENS, tokenPagePath } from "@/lib/tokens";
@@ -21,6 +22,8 @@ export function SearchResults({
   variant = "dropdown",
   id = "search-results",
   activeIndex = -1,
+  onActiveChange,
+  onOptionsChange,
 }: {
   query: string;
   onNavigate: () => void;
@@ -29,18 +32,25 @@ export function SearchResults({
   id?: string;
   /** Keyboard-highlighted option index across tokens then collections. */
   activeIndex?: number;
+  /** Pointer hover moves the same highlight the keyboard drives. */
+  onActiveChange?: (index: number) => void;
+  /** Reports the rendered option count so the combobox can clamp its
+   *  active index when results shrink under it. */
+  onOptionsChange?: (count: number) => void;
 }) {
   const q = query.trim();
   const { catalog, loading, error, reload } = useCatalog(220, q.length >= 2);
-  if (q.length < 2) return null;
 
-  const tokens = rankTokens(q, CURATED_TOKENS);
-  const collections = rankCollections(q, catalog?.collections ?? []);
+  const tokens = q.length >= 2 ? rankTokens(q, CURATED_TOKENS) : [];
+  const collections = q.length >= 2 ? rankCollections(q, catalog?.collections ?? []) : [];
   const duplicates = duplicateNameKeys(catalog?.collections ?? []);
   // Pasted contract address / "<contract>:<tokenId>" routes directly,
   // even before (or without) a catalog read.
-  const patternRoutes = searchPatternRoutes(q) ?? [];
+  const patternRoutes = q.length >= 2 ? searchPatternRoutes(q) ?? [] : [];
   const catalogFailed = Boolean(error) && !catalog;
+  const optionCount = patternRoutes.length + tokens.length + collections.length;
+  useEffect(() => { onOptionsChange?.(optionCount); }, [optionCount, onOptionsChange]);
+  if (q.length < 2) return null;
   if (!tokens.length && !collections.length && !patternRoutes.length && !loading) {
     return (
       <div id={id} role="listbox" aria-label="Search results" aria-busy={loading || undefined} className={variant === "dropdown" ? "absolute inset-x-0 top-[calc(100%+8px)] z-[100] border border-line bg-ink p-4 shadow-[0_24px_60px_rgba(0,0,0,.5)]" : "mb-3 border border-line bg-surface p-4"}>
@@ -81,6 +91,7 @@ export function SearchResults({
                 tabIndex={-1}
                 href={route.href}
                 onClick={onNavigate}
+                onMouseEnter={() => onActiveChange?.(index)}
                 className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === index ? "bg-paper/[.08]" : "")}
               >
                 {route.kind === "profile" ? <CircleUser size={16} aria-hidden="true" className="shrink-0 text-mute" /> : route.kind === "item" ? <Hash size={16} aria-hidden="true" className="shrink-0 text-mute" /> : <LayoutGrid size={16} aria-hidden="true" className="shrink-0 text-mute" />}
@@ -111,6 +122,7 @@ export function SearchResults({
                   tabIndex={-1}
                   href={tokenPagePath(token)}
                   onClick={onNavigate}
+                  onMouseEnter={() => onActiveChange?.(patternRoutes.length + index)}
                   className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === patternRoutes.length + index ? "bg-paper/[.08]" : "")}
                 >
                   <TokenIcon symbol={token.symbol} address={token.address} size={32} chain="base" />
@@ -142,6 +154,7 @@ export function SearchResults({
                     tabIndex={-1}
                     href={"/collections/" + collection.address + "/"}
                     onClick={onNavigate}
+                    onMouseEnter={() => onActiveChange?.(patternRoutes.length + tokens.length + index)}
                     className={"focus-ring flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-paper/[.05] " + (activeIndex === patternRoutes.length + tokens.length + index ? "bg-paper/[.08]" : "")}
                   >
                     <span className="min-w-0 flex-1">

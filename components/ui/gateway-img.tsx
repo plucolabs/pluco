@@ -17,7 +17,10 @@ type GatewayImgProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> & {
 };
 
 export function GatewayImg({ src, alt = "", onError, ...rest }: GatewayImgProps) {
-  const candidates = useMemo(() => imageUriCandidates(src), [src]);
+  const candidates = useMemo(
+    () => (src.startsWith("blob:") ? [src] : imageUriCandidates(src)),
+    [src],
+  );
   // Index is keyed by src so a new artwork restarts at its first gateway.
   const [walk, setWalk] = useState<{ src: string; index: number }>({ src, index: 0 });
   const index = walk.src === src ? Math.min(walk.index, Math.max(0, candidates.length - 1)) : 0;

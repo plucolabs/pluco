@@ -12,6 +12,15 @@ import {
 import { verifyPublicTokenMetadata } from "./metadata-validation";
 
 /**
+ * Cache lifetime for uploaded artwork/metadata: one hour, not a year.
+ * Object names are unique per upload, but a moderation takedown or a
+ * replaced object must stop being served from browser/CDN caches
+ * promptly -- a year-long cache-control would keep blocked content
+ * alive in caches long after the object is deleted.
+ */
+export const ARTWORK_CACHE_CONTROL_SECONDS = "3600";
+
+/**
  * Read the account folder and enforce the per-account upload quota
  * before anything is written. Fails closed: if existing usage cannot
  * be read, the upload does not proceed (server-side enforcement is in
@@ -65,7 +74,7 @@ export async function uploadArtworkAndMetadata(
   const storage = supabase.storage.from(ARTWORK_BUCKET);
 
   const imageResult = await storage.upload(imagePath, file, {
-    cacheControl: "31536000",
+    cacheControl: ARTWORK_CACHE_CONTROL_SECONDS,
     contentType: file.type,
     upsert: false,
   });
@@ -100,7 +109,7 @@ export async function uploadArtworkAndMetadata(
     metadataPath,
     new Blob([JSON.stringify(metadata, null, 2)], { type: "application/json" }),
     {
-      cacheControl: "31536000",
+      cacheControl: ARTWORK_CACHE_CONTROL_SECONDS,
       contentType: "application/json",
       upsert: false,
     },
@@ -147,7 +156,7 @@ async function uploadProfileImage(
   const path = userId + "/collection-" + kind + "-" + crypto.randomUUID() + "." + extension;
   const storage = supabase.storage.from(ARTWORK_BUCKET);
   const result = await storage.upload(path, file, {
-    cacheControl: "31536000",
+    cacheControl: ARTWORK_CACHE_CONTROL_SECONDS,
     contentType: file.type,
     upsert: false,
   });
@@ -200,7 +209,7 @@ export async function uploadCollectionProfile(
     const result = await storage.upload(
       path,
       new Blob([JSON.stringify(profile, null, 2)], { type: "application/json" }),
-      { cacheControl: "31536000", contentType: "application/json", upsert: false }
+      { cacheControl: ARTWORK_CACHE_CONTROL_SECONDS, contentType: "application/json", upsert: false }
     );
     if (result.error) {
       throw new Error("The collection profile could not be saved: " + result.error.message);

@@ -96,6 +96,25 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
     return map;
   }, [collections]);
 
+  // Prune selections the refreshed catalog no longer offers (a category,
+  // collection or trait value that vanished would otherwise filter the
+  // grid to empty with its chip gone from the rail).
+  if (items.length > 0) {
+    const liveCategories = new Set(categoryOptions.map((option) => option.key));
+    const liveCollections = new Set(collectionOptions.map((option) => option.key));
+    // (Trait facets are top-N truncated, so a selected trait outside the
+    // facet list is not stale — its chip still clears it. Categories and
+    // collections are complete lists, so absence there is real.)
+    const categories = filters.categories.filter((key) => liveCategories.has(key));
+    const selectedCollections = filters.collections.filter((key) => liveCollections.has(key));
+    if (
+      categories.length !== filters.categories.length ||
+      selectedCollections.length !== filters.collections.length
+    ) {
+      setFilters({ ...filters, categories, collections: selectedCollections });
+    }
+  }
+
   const filtered = useMemo(() => applyFilters(items, filters), [items, filters]);
   const extent = useMemo(() => priceExtent(items), [items]);
   // Basket holds every selected item, even ones the current filters hide.
@@ -105,7 +124,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
     setBasket((current) => (current.includes(id) ? current.filter((value) => value !== id) : [...current, id]));
   }
 
-      const listedCount = items.filter((item) => item.priceEth !== null).length;
+      const listedCount = items.filter((item) => item.listingId !== null || item.priceEth !== null || item.priceAmount).length;
       const registeredCount = catalog?.registeredCollections ?? null;
       const trending = useMemo(
         () =>
@@ -133,7 +152,7 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
     <div className={"market-enter " + (selected.length ? "pb-[380px] lg:pb-20" : "pb-20")}>
           <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {[
-              { label: "Listed in scan", value: catalogCountDisplay({ loading, sourceFailed: Boolean(catalog?.listingsError ?? error), hasUsableData: items.length > 0, count: listedCount, scanBoundHit: catalog?.listingsScanBoundHit }), icon: ListChecks },
+              { label: "Listed in scan", value: catalogCountDisplay({ loading, sourceFailed: Boolean(catalog?.listingsError ?? error), hasUsableData: items.length > 0, count: listedCount, scanBoundHit: catalog?.listingsScanBoundHit || catalog?.listingsPartial }), icon: ListChecks },
               { label: "Lowest ask in scan", value: extent ? formatEth(extent.min) + " ETH" : "—", icon: Tag },
               { label: "Collections in catalog", value: catalogCountDisplay({ loading, sourceFailed: Boolean(catalog?.registryError ?? error), hasUsableData: collections.length > 0, count: collections.length }), icon: Layers },
               { label: "Registered collections", value: registeredCount === null || (catalog?.registryError && !collections.length) ? "—" : compact(registeredCount), icon: Landmark },

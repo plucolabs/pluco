@@ -176,7 +176,7 @@ export function ArtworkUploader({
 
       <label className="mt-4 block">
         <span className="text-xs text-body">Artwork title</span>
-        <input value={name} disabled={locked} onChange={(event) => { invalidateUploaded(); setName(event.target.value); }} maxLength={100} placeholder="Name this piece" className="focus-ring mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper disabled:opacity-50" />
+        <input value={name} disabled={locked} onChange={(event) => { invalidateUploaded(); setName(event.target.value); }} maxLength={100} placeholder="Name this piece" className="focus-ring mt-2 min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-sm text-paper disabled:opacity-50" />
       </label>
       <label className="mt-3 block">
         <span className="text-xs text-body">Description <span className="text-faint">(optional)</span></span>
@@ -202,9 +202,8 @@ export function ArtworkUploader({
       <input
         ref={inputRef}
         type="file"
-        aria-label="Artwork image"
-        aria-invalid={statusIsFileError || undefined}
-        aria-describedby={statusIsFileError ? statusId : undefined}
+        tabIndex={-1}
+        aria-hidden="true"
         accept="image/png,image/jpeg,image/webp,image/gif"
         className="sr-only"
         disabled={locked}
@@ -213,7 +212,7 @@ export function ArtworkUploader({
           event.currentTarget.value = "";
         }}
       />
-      <button type="button" disabled={locked} aria-describedby={statusIsFileError ? statusId : undefined} onClick={() => inputRef.current?.click()} className="focus-ring mt-3 flex w-full items-center gap-3 rounded-lg border border-dashed border-line-strong p-3 text-left transition hover:border-paper/50 disabled:opacity-50">
+      <button type="button" disabled={locked} aria-describedby={statusIsFileError ? statusId : undefined} onClick={() => inputRef.current?.click()} className="focus-ring mt-3 flex min-h-11 w-full items-center gap-3 rounded-lg border border-dashed border-line-strong p-3 text-left transition hover:border-paper/50 disabled:opacity-50">
         {preview ? (
           <Image src={preview} alt="Artwork preview" width={64} height={64} unoptimized className="h-16 w-16 rounded-md object-cover" />
         ) : (
@@ -226,7 +225,7 @@ export function ArtworkUploader({
         <UploadCloud size={16} aria-hidden="true" className="shrink-0 text-body" />
       </button>
 
-      <button type="button" onClick={() => void upload()} disabled={locked || !file || !name.trim()} className="focus-ring mt-3 flex w-full items-center justify-center gap-2 rounded-full bg-paper px-5 py-3 text-sm font-semibold text-ink disabled:opacity-45">
+      <button type="button" onClick={() => void upload()} disabled={locked || !file || !name.trim()} className="focus-ring mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-paper px-5 py-3 text-sm font-semibold text-ink disabled:opacity-45">
         {busy ? <Loader2 size={16} aria-hidden="true" className="animate-spin" /> : <UploadCloud size={16} aria-hidden="true" />}
         {busy ? "Uploading…" : uploaded ? "Re-upload artwork and metadata" : "Upload artwork and prepare piece"}
       </button>
@@ -246,7 +245,7 @@ export function ArtworkUploader({
       ) : null}
 
       {status ? <p id={statusId} role={statusIsError ? "alert" : "status"} className="mt-3 text-xs leading-5 text-body">{status}</p> : null}
-      <p className="mt-3 text-[11px] leading-5 text-faint">Files are stored in PLUCO’s public artwork bucket, under your wallet account (the first upload asks for one free sign-in signature); your connected wallet separately approves the mint transaction. See the <a href="/docs" className="link-underline inline-flex items-center gap-1 text-body"><BookOpen size={14} aria-hidden="true" />documentation</a> for details.</p>
+      <p className="mt-3 text-[11px] leading-5 text-faint">Files are stored in PLUCO’s public artwork bucket, under your wallet account (the first upload asks for one free sign-in signature); your connected wallet separately approves the mint transaction. See the <a href="/docs" className="link-underline inline-flex min-h-11 items-center gap-1 text-body"><BookOpen size={14} aria-hidden="true" />documentation</a> for details.</p>
     </div>
   );
 }

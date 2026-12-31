@@ -7,9 +7,26 @@
  */
 
 import { excludeWashSales } from "./display-core.ts";
-import type { ActivityEvent, CollectionActivityStats, MarketItem, ProtocolEarnings } from "@plucolabs/pluco-types";
+import type { CollectionActivityStats as BaseCollectionActivityStats, ProtocolEarnings } from "@plucolabs/pluco-types";
+import type { ActivityEvent, MarketItem } from "./types.ts";
 
-export type { CollectionActivityStats, ProtocolEarnings } from "@plucolabs/pluco-types";
+export type { ProtocolEarnings } from "@plucolabs/pluco-types";
+
+/**
+ * Sale stats with last sale tracked per currency plus the newest sale in
+ * any currency. lastSaleEth is the newest ETH sale only; a newer USDC
+ * sale sets lastSaleUsdc (raw micro-USDC) and the lastSaleAmount /
+ * lastSalePaymentToken / lastSaleSymbol triple, and lastSaleAt always
+ * stamps the newest priced sale whatever its currency — a USDC sale is
+ * never invisible and never dressed up as ETH.
+ */
+export type CollectionActivityStats = BaseCollectionActivityStats & {
+  lastSaleUsdc?: string | null;
+  lastSaleUsdcAt?: number | null;
+  lastSaleAmount?: string | null;
+  lastSalePaymentToken?: string | null;
+  lastSaleSymbol?: "ETH" | "USDC" | null;
+};
 
 /** Active listings scanned per marketplace when building the catalog. */
 const CATALOG_SCAN_CAP_PER_MARKETPLACE = 220;
@@ -28,7 +45,7 @@ export const ACTIVITY_WINDOW_LABEL = "last ~66 minutes";
 export const ACTIVITY_STATS_NOTE =
   "Sales and volume cover only the " + ACTIVITY_WINDOW_LABEL + " \u2014 not a lifetime total.";
 
-export const EMPTY_ACTIVITY_STATS: CollectionActivityStats = {
+export const EMPTY_ACTIVITY_STATS: BaseCollectionActivityStats = {
   sales: 0,
   volumeEth: 0,
   lastSaleEth: null,
@@ -51,17 +68,37 @@ export function activityStatsByCollection(
   events: ActivityEvent[]
 ): Map<string, CollectionActivityStats> {
   const stats = new Map<string, CollectionActivityStats>();
+  const ethLastAt = new Map<string, number>();
   for (const event of excludeWashSales(events)) {
     if (event.kind !== "sale") continue;
     const key = collectionKeyOf(event.itemId);
     const row = stats.get(key) ?? { ...EMPTY_ACTIVITY_STATS };
     row.sales += 1;
-    if (event.priceEth !== null && Number.isFinite(event.priceEth)) {
-      row.volumeEth += event.priceEth;
-      if (row.lastSaleAt === null || (event.at ?? 0) >= row.lastSaleAt) {
-        row.lastSaleEth = event.priceEth;
-        row.lastSaleAt = event.at;
+    const ethPriced = event.priceEth !== null && Number.isFinite(event.priceEth);
+    const amountPriced = typeof event.priceAmount === "string" && /^\d+$/.test(event.priceAmount);
+    if (ethPriced) row.volumeEth += event.priceEth as number;
+    // Per-currency last sale: each currency's newest is tracked on its
+    // own clock, so an older ETH sale never overwrites a newer USDC
+    // sale (or vice versa) as "the" last sale.
+    if (ethPriced && (row.lastSaleEth === null || (event.at ?? 0) >= (ethLastAt.get(key) ?? -Infinity))) {
+      row.lastSaleEth = event.priceEth;
+      ethLastAt.set(key, event.at ?? 0);
+    }
+    if (!ethPriced && amountPriced && event.paymentSymbol === "USDC" &&
+        (row.lastSaleUsdc == null || (event.at ?? 0) >= (row.lastSaleUsdcAt ?? -Infinity))) {
+      row.lastSaleUsdc = event.priceAmount;
+      row.lastSaleUsdcAt = event.at;
+    }
+    // Newest priced sale in any currency.
+    if ((ethPriced || amountPriced) &&
+        (row.lastSaleAt === null || (event.at ?? 0) >= row.lastSaleAt)) {
+      const isNewestOverall = row.lastSaleAt === null || (event.at ?? 0) >= row.lastSaleAt;
+      if (isNewestOverall && (!ethPriced || row.lastSaleAmount !== undefined)) {
+        row.lastSaleAmount = amountPriced ? event.priceAmount : null;
+        row.lastSalePaymentToken = event.paymentToken ?? null;
+        row.lastSaleSymbol = ethPriced ? "ETH" : event.paymentSymbol ?? null;
       }
+      row.lastSaleAt = event.at;
     }
     stats.set(key, row);
   }
@@ -74,11 +111,17 @@ export function listedPercent(listedCount: number, itemCount: number | null | un
   return Math.min(100, (listedCount / itemCount) * 100);
 }
 
-/** Distinct sellers among listed items — a real lower bound on holder spread. */
+/** A listed item in any currency: ETH price, ERC-20 amount, or listing id. */
+export function isListedItem(item: Pick<MarketItem, "listingId" | "priceEth"> & Partial<Pick<MarketItem, "priceAmount">>): boolean {
+  return item.listingId != null || item.priceEth !== null ||
+    (typeof item.priceAmount === "string" && /^\d+$/.test(item.priceAmount));
+}
+
+/** Distinct sellers among listed items (USDC listings included). */
 export function distinctSellers(items: MarketItem[]): number {
   const sellers = new Set<string>();
   for (const item of items) {
-    if (item.priceEth !== null && item.seller) sellers.add(item.seller.toLowerCase());
+    if (isListedItem(item) && item.seller) sellers.add(item.seller.toLowerCase());
   }
   return sellers.size;
 }

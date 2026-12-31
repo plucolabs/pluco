@@ -1,5 +1,5 @@
 /** Onchain URI handling for token metadata and artwork. */
-import { createConcurrencyCap } from "../server-guard.ts";
+import { createConcurrencyCap, createKeyedConcurrencyCap } from "../server-guard.ts";
 
 export const IPFS_GATEWAY = "https://gateway.lighthouse.storage/ipfs/";
 
@@ -8,6 +8,24 @@ export const IPFS_GATEWAYS = [IPFS_GATEWAY, "https://4everland.io/ipfs/", "https
 
 /** Hard cap for a metadata JSON body, however it arrives. */
 export const MAX_METADATA_BYTES = 512 * 1024;
+
+/**
+ * Hard cap on a creator-supplied URL's length. Real metadata/artwork
+ * URLs are far shorter; an unbounded URL string is memory/DOM weight
+ * in every surface that renders it and a smuggling vector for
+ * parser-differential tricks. Applied in parsePublicHttpsUrl, so
+ * every https path (fetch, image, href, social card) inherits it.
+ */
+export const MAX_PUBLIC_URL_CHARS = 2048;
+
+/**
+ * Hard cap on an inline data: image URI (characters). Inline raster
+ * art is legitimate, but an unbounded data URI in token metadata is
+ * megabytes of base64 copied into every card/page that renders the
+ * item. 1M chars is ~768 KiB of image -- generous for artwork,
+ * bounded for abuse.
+ */
+export const MAX_DATA_IMAGE_CHARS = 1024 * 1024;
 
 /**
  * True when an ipfs:// URI carries an actual CID path (Qm… or bafy…).
@@ -22,6 +40,9 @@ export function isResolvableIpfs(uri: string): boolean {
 /** CID path of a resolvable ipfs:// URI ("bafy…/meta.json"), else null. */
 export function ipfsPath(uri: string): string | null {
   const trimmed = uri.trim();
+  // Same length bound as https URLs: a gateway rewrite must not be a
+  // way to smuggle an unbounded URL past MAX_PUBLIC_URL_CHARS.
+  if (trimmed.length > MAX_PUBLIC_URL_CHARS) return null;
   if (!trimmed.startsWith("ipfs://") || !isResolvableIpfs(trimmed)) return null;
   const path = trimmed.replace(/^ipfs:\/\/(ipfs\/)?/, "");
   if (/[?#\\]/.test(path)) return null;
@@ -193,9 +214,11 @@ function isPrivateIpv6(host: string): boolean {
  */
 export function parsePublicHttpsUrl(value: string | null | undefined): URL | null {
   if (!value) return null;
+  const trimmed = value.trim();
+  if (trimmed.length > MAX_PUBLIC_URL_CHARS) return null;
   let url: URL;
   try {
-    url = new URL(value.trim());
+    url = new URL(trimmed);
   } catch {
     return null;
   }
@@ -239,7 +262,9 @@ const SAFE_IMAGE_DATA = /^data:image\/(png|jpeg|gif|webp|avif)[;,]/i;
 export function safeImageUri(uri: string): string {
   const normalized = normalizeUri(uri);
   if (!normalized) return "";
-  if (SAFE_IMAGE_DATA.test(normalized)) return normalized;
+  if (SAFE_IMAGE_DATA.test(normalized)) {
+    return normalized.length <= MAX_DATA_IMAGE_CHARS ? normalized : "";
+  }
   const parsed = parsePublicHttpsUrl(normalized);
   return parsed ? parsed.toString() : "";
 }
@@ -435,6 +460,24 @@ export async function fetchPublicText(
     signal,
   }: { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal } = {}
 ): Promise<string | null> {
+  // Same per-host + global caps as fetchPublicJson: a text read to a
+  // creator host is the same socket load and must not bypass them.
+  // Queue-full / aborted-while-queued resolves null (unknown).
+  try {
+    return await runMetadataFetch(url, signal, () =>
+      fetchPublicTextOnce(url, timeoutMs, maxBytes, signal)
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPublicTextOnce(
+  url: string,
+  timeoutMs: number,
+  maxBytes: number,
+  signal?: AbortSignal
+): Promise<string | null> {
   const response = await fetchPublicHttps(url, { timeoutMs, signal });
   if (!response) return null;
   if (!response.ok) {
@@ -499,6 +542,40 @@ async function fetchPublicJsonOnce(
 export const METADATA_FETCH_CONCURRENCY = 16;
 const metadataFetchCap = createConcurrencyCap(METADATA_FETCH_CONCURRENCY, 256);
 
+/**
+ * Per-host slice of the global cap: at most this many concurrent
+ * fetches to any one creator host, so a single slow/hostile host
+ * (or one collection whose every token points at it) cannot hold
+ * all 16 global slots and starve every other metadata read.
+ */
+export const METADATA_FETCH_PER_HOST_CONCURRENCY = 4;
+const metadataHostCap = createKeyedConcurrencyCap(
+  METADATA_FETCH_PER_HOST_CONCURRENCY,
+  64,
+  256
+);
+
+/**
+ * Run one metadata fetch under the per-host cap (outer, so a host's
+ * queued work does not occupy global slots) and the global cap
+ * (inner). Host is the initial URL's hostname; redirect hops are
+ * still re-validated per hop by fetchPublicHttps.
+ */
+async function runMetadataFetch<T>(
+  url: string,
+  signal: AbortSignal | undefined,
+  fn: () => Promise<T>
+): Promise<T> {
+  let host = "";
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    host = "";
+  }
+  const runGlobal = () => metadataFetchCap.run(fn, signal);
+  return host ? metadataHostCap.run(host, runGlobal, signal) : runGlobal();
+}
+
 export async function fetchPublicJson(
   url: string,
   {
@@ -513,9 +590,8 @@ export async function fetchPublicJson(
     if (signal?.aborted) return null;
     let raw: unknown;
     try {
-      raw = await metadataFetchCap.run(
-        () => fetchPublicJsonOnce(candidate, timeoutMs, maxBytes, signal),
-        signal
+      raw = await runMetadataFetch(candidate, signal, () =>
+        fetchPublicJsonOnce(candidate, timeoutMs, maxBytes, signal)
       );
     } catch {
       // Queue full or aborted while queued: metadata is unknown for

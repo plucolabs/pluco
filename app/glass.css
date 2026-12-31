@@ -63,8 +63,8 @@ footer {
   border: 1px solid transparent;
   border-radius: 1rem;
   box-shadow: var(--glass-sheen), var(--glass-shadow);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  /* No backdrop-filter: cards tile whole grids and each blurred surface
+     repaints on scroll. Header/footer/nav chrome keeps the glass blur. */
 }
 
 /* Inputs stay bare; the pill or panel around them carries the glass. */

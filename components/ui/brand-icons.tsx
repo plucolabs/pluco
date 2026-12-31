@@ -1,3 +1,5 @@
+import { asset } from "@/lib/asset";
+
 /** Official brand marks (simple-icons paths, brand colors). Generic UI actions stay lucide.
  * Decorative by default: every call site already names the brand in text
  * or in the control's aria-label, so the mark itself stays out of the
@@ -34,7 +36,7 @@ export function BaseIcon({ size = 16, className = "", "aria-hidden": ariaHidden 
   const decorative = ariaHidden !== false && ariaHidden !== "false";
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src="/tokens/base.webp" alt={decorative ? "" : "Base"} aria-hidden={decorative || undefined} width={size} height={size} loading="lazy" decoding="async" className={className} />
+    <img src={asset("/tokens/base.webp")} alt={decorative ? "" : "Base"} aria-hidden={decorative || undefined} width={size} height={size} loading="lazy" decoding="async" className={className} />
   );
 }
 
@@ -45,6 +47,6 @@ export function MetaMaskIcon({ size = 16, className = "", "aria-hidden": ariaHid
   const decorative = ariaHidden !== false && ariaHidden !== "false";
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src="/brand/metamask-fox.svg" alt={decorative ? "" : "MetaMask"} aria-hidden={decorative || undefined} width={size} height={size} className={className} />
+    <img src={asset("/brand/metamask-fox.svg")} alt={decorative ? "" : "MetaMask"} aria-hidden={decorative || undefined} width={size} height={size} className={className} />
   );
 }

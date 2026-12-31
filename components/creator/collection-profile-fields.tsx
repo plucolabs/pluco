@@ -11,6 +11,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
+import { GatewayImg } from "@/components/ui/gateway-img";
 import { uploadCollectionProfile } from "@/lib/artwork-storage";
 import { imageDimensionIssue, isSquareDimensions, squareCropRect, validateArtworkFile, validateArtworkFileContents } from "@/lib/artwork";
 import { ensureWalletSupabaseSession } from "@/lib/wallet-session";
@@ -137,6 +138,10 @@ function ImagePicker({
   onRemoveExisting: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  // Generation guard: async validation/crop for an earlier pick (or a
+  // pick since removed) must never overwrite the current selection.
+  const pickGeneration = useRef(0);
+  useEffect(() => () => { pickGeneration.current += 1; }, []);
   const [issue, setIssue] = useState("");
   // The center-crop note is information, not an error: it announces as a
   // status and must not mark the picker invalid.
@@ -165,6 +170,8 @@ function ImagePicker({
           const next = event.currentTarget.files?.[0] ?? null;
           event.currentTarget.value = "";
           if (!next) return;
+          const generation = ++pickGeneration.current;
+          const isCurrent = () => pickGeneration.current === generation;
           const problem = validateArtworkFile(next);
           setIssue(problem ?? "");
           setIssueIsError(Boolean(problem));
@@ -174,6 +181,7 @@ function ImagePicker({
             // decode) is accepted: a decompression bomb must not reach
             // an <img> or storage just because its byte size is small.
             void validateArtworkFileContents(next).then((contentIssue) => {
+              if (!isCurrent()) return;
               if (contentIssue) { setIssue(contentIssue); setIssueIsError(true); return; }
               onChange(next);
             });
@@ -181,10 +189,15 @@ function ImagePicker({
           }
           void cropToSquareFile(next)
             .then((cropped) => {
+              if (!isCurrent()) return;
               onChange(cropped);
               if (cropped !== next) { setIssue("Center-cropped to a square (1:1) — that is how it will show everywhere."); setIssueIsError(false); }
             })
-            .catch((error) => { setIssue(error instanceof Error ? error.message : "Could not read that image."); setIssueIsError(true); });
+            .catch((error) => {
+              if (!isCurrent()) return;
+              setIssue(error instanceof Error ? error.message : "Could not read that image.");
+              setIssueIsError(true);
+            });
         }}
       />
       <button
@@ -198,8 +211,7 @@ function ImagePicker({
         }
       >
         {shown ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={shown} alt={label + " preview"} className="size-full object-cover" />
+          <GatewayImg src={shown} alt="" className="size-full object-cover" />
         ) : (
           <span className="flex flex-col items-center gap-1.5 p-4 text-center">
             <ImagePlus size={18} className="text-faint" aria-hidden="true" />
@@ -213,7 +225,7 @@ function ImagePicker({
           <button
             type="button"
             aria-label={"Remove " + label.toLowerCase()}
-            onClick={() => { setIssue(""); if (file) onChange(null); else onRemoveExisting(); }}
+            onClick={() => { pickGeneration.current += 1; setIssue(""); if (file) onChange(null); else onRemoveExisting(); }}
             className="inline-flex min-h-11 shrink-0 items-center gap-1 px-2 text-[11px] text-body underline-offset-4 hover:text-paper hover:underline"
           >
             <X size={11} aria-hidden="true" /> Remove

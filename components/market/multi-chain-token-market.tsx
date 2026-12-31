@@ -68,9 +68,9 @@ import {
   type BitcoinPsbtSummary,
 } from "@/lib/wallet/bitcoin";
 import { broadcastBitcoinTransaction, isDefiniteBitcoinBroadcastRejection } from "@/lib/wallet/bitcoin-actions";
-import { conflictingLock, isDefiniteSigningRejection, loadUtxoLocks, lockUtxos, tryLockUtxos, unlockUtxos } from "@/lib/wallet/bitcoin-utxo-locks";
-import { recordWalletActivity, updateWalletActivity } from "@/lib/wallet/activity";
-import { loadChainConfig } from "@/lib/chain-config";
+import { conflictingLock, isDefiniteSigningRejection, loadUtxoLocks, lockUtxos, tryLockUtxosLocked, unlockUtxos } from "@/lib/wallet/bitcoin-utxo-locks";
+import { UNKNOWN_SWAP_CHECKED, loadWalletActivity, recordWalletActivity, swapSigningLock, updateWalletActivity } from "@/lib/wallet/activity";
+import { isChainConfigFallback, loadChainConfig } from "@/lib/chain-config";
 import {
   applyLifiFeeParams,
   feeDisclosureRows,
@@ -270,7 +270,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState("");
   const [txHash, setTxHash] = useState("");
-  const [unknownOutcome, setUnknownOutcome] = useState<{ hash: string | null } | null>(null);
+  const [unknownOutcome, setUnknownOutcome] = useState<{ hash: string | null; chainId?: number } | null>(null);
   const [btcPsbt, setBtcPsbt] = useState<BitcoinPsbtSummary | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [existingAllowance, setExistingAllowance] = useState<bigint | null>(null);
@@ -284,8 +284,12 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   useEffect(() => {
     let live = true;
     void loadChainConfig()
-      .then((config) => { if (live) setLifiFeeEnabled(config.lifiIntegratorFeeEnabled === true); })
-      .catch(() => { if (live) setLifiFeeEnabled(false); });
+      .then((config) => {
+        // Config-load failure (fallback sentinel) is NOT fee-off: the
+        // gate stays unknown (null) and quoting blocks on it below.
+        if (live) setLifiFeeEnabled(isChainConfigFallback(config) ? null : config.lifiIntegratorFeeEnabled === true);
+      })
+      .catch(() => { if (live) setLifiFeeEnabled(null); });
     return () => { live = false; };
   }, []);
   const quoteGeneration = useRef(0);
@@ -326,8 +330,26 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       previousAccount.current = account;
       invalidateQuote();
       setExistingAllowance(null);
+      setUnknownOutcome(null);
     }
   }, [account, invalidateQuote]);
+
+  // Shared swap-signing lock check, re-read from persisted activity:
+  // a pending/unknown swap (or approval) row locks signing across
+  // remounts, reloads and tabs — component state alone is not proof
+  // the previous submission settled.
+  const refreshSwapLock = useCallback((): boolean => {
+    if (!account) return false;
+    const lock = swapSigningLock(loadWalletActivity(account));
+    if (!lock) return false;
+    setUnknownOutcome({ hash: lock.txHash, chainId: lock.chainId });
+    setTxHash(lock.txHash);
+    return true;
+  }, [account]);
+  // Restore the lock when the account arrives / on mount.
+  useEffect(() => {
+    if (account && !inFlight.current) refreshSwapLock();
+  }, [account, refreshSwapLock]);
 
   const loadChainTokens = useCallback(async (targetChain: number, force = false) => {
     if (!isSupportedEvmChainId(targetChain)) return;
@@ -548,11 +570,18 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     // must not pin the fee gate off (0% disclosure, lost fee) for the
     // session. A cached success returns immediately; the gate state
     // used here is bound into the quote snapshot below.
+    if (!silent && refreshSwapLock()) {
+      setFailure("A previous swap was submitted, outcome unknown — check the explorer and unlock below before signing again.");
+      return;
+    }
+    // Config failure blocks the quote: the fallback sentinel means
+    // config.json never loaded, so its fee gate is a guess — never
+    // quote fee-off (lost fee / wrong disclosure) on a guess.
     const lifiFeeEnabled = await loadChainConfig({ retry: true })
-      .then((config) => config.lifiIntegratorFeeEnabled === true)
+      .then((config) => isChainConfigFallback(config) ? null : config.lifiIntegratorFeeEnabled === true)
       .catch(() => null);
     if (lifiFeeEnabled === null) {
-      if (!silent) setFailure("Loading swap configuration — try again in a moment.");
+      if (!silent) setFailure("Swap configuration could not be loaded, so no quote was requested. Try again in a moment.");
       return;
     }
     setLifiFeeEnabled(lifiFeeEnabled);
@@ -770,13 +799,13 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     } finally {
       if (current === requestId.current) setLoadingQuote(false);
     }
-  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, from, fromChainName, invalidateQuote, slippage, to, unverified]);
+  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, from, fromChainName, invalidateQuote, refreshSwapLock, slippage, to, unverified]);
 
   const executeSwap = useCallback(async () => {
     if (!TRADING_ENABLED) { setFailure("Trading is temporarily paused by the operator."); return; }
     if (!quote || !account || (from.chainId !== BITCOIN_CHAIN_ID && !provider)) { setFailure("Connect a wallet and request a fresh quote first."); return; }
     if (inFlight.current) return;
-    if (unknownOutcome) { setFailure("A previous swap was submitted, outcome unknown — check the explorer and unlock below before signing again."); return; }
+    if (unknownOutcome || refreshSwapLock()) { setFailure("A previous swap was submitted, outcome unknown — check the explorer and unlock below before signing again."); return; }
     if (Date.now() - quoteAt > 30_000) {
       invalidateQuote();
       setFailure("This quote has expired. Request a fresh quote before signing.");
@@ -867,10 +896,14 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         // a lock taken by another tab/flow after the check above is
         // caught here, and these coins cannot be re-planned meanwhile.
         const expectedTxid = txidOf(parsePsbt(psbtHex).tx);
-        const lockAttempt = tryLockUtxos(bitcoinAddress, psbtInputs, expectedTxid);
+        const lockAttempt = await tryLockUtxosLocked(bitcoinAddress, psbtInputs, expectedTxid);
         if (!lockAttempt.locked) {
-          throw new Error("This quote spends Bitcoin already locked by a pending broadcast (" +
-            (lockAttempt.conflict?.spentBy ?? "unknown tx") + "). Wait for it to confirm, then request a fresh quote; nothing was signed.");
+          throw new Error(lockAttempt.reason === "storage"
+            ? "Bitcoin UTXO locks could not be stored in this browser, so signing is blocked to avoid a double-spend. Enable site storage and request a fresh quote; nothing was signed."
+            : lockAttempt.reason === "too-many-inputs"
+              ? "This quote spends too many Bitcoin inputs to lock safely. Consolidate small UTXOs or request a smaller quote; nothing was signed."
+              : "This quote spends Bitcoin already locked by a pending broadcast (" +
+                (lockAttempt.conflict?.spentBy ?? "unknown tx") + "). Wait for it to confirm, then request a fresh quote; nothing was signed.");
         }
         let signed: Awaited<ReturnType<typeof signPsbtP2wpkh>>;
         try {
@@ -884,21 +917,24 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         } catch (signError) {
           // Only a definite user rejection releases the optimistic lock.
           if (isDefiniteSigningRejection(signError)) {
-            unlockUtxos(bitcoinAddress, psbtInputs, expectedTxid);
+            try { unlockUtxos(bitcoinAddress, psbtInputs, expectedTxid); } catch { /* locks remain: fail closed */ }
           }
           throw signError;
         }
         let txid: string;
         try {
-          txid = await broadcastBitcoinTransaction(signed.txHex);
+          txid = await broadcastBitcoinTransaction(signed.txHex, signed.txid);
+          if (txid.toLowerCase() !== signed.txid.toLowerCase()) {
+            throw new Error("Bitcoin broadcast returned a different txid than the signed transaction, so the outcome is unknown. Check " + signed.txid + " on mempool.space before retrying.");
+          }
         } catch (broadcastError) {
           if (isDefiniteBitcoinBroadcastRejection(broadcastError)) {
             // 4xx node rejection: definite, release the optimistic lock.
-            unlockUtxos(bitcoinAddress, psbtInputs, signed.txid);
+            try { unlockUtxos(bitcoinAddress, psbtInputs, signed.txid); } catch { /* locks remain: fail closed */ }
             throw broadcastError;
           }
           // 429/5xx/network: outcome unknown, locks stay.
-          lockUtxos(bitcoinAddress, psbtInputs, signed.txid);
+          try { lockUtxos(bitcoinAddress, psbtInputs, signed.txid); } catch { /* broadcast already happened; activity row below records it */ }
           recordWalletActivity(account, {
             kind: "swap",
             label: "Swap BTC to " + to.symbol + " on " + chainNameForId(to.chainId),
@@ -909,14 +945,14 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             status: "unknown",
             settlement: "Bitcoin broadcast reply lost — check mempool.space.",
           });
-          setUnknownOutcome({ hash: signed.txid });
+          setUnknownOutcome({ hash: signed.txid, chainId: BITCOIN_CHAIN_ID });
           setTxHash(signed.txid);
           throw new Error(
             "Bitcoin transaction signed but the broadcast reply was lost: outcome unknown. Check " +
             signed.txid + " on mempool.space before retrying; signing stays locked until you confirm you checked."
           );
         }
-        lockUtxos(bitcoinAddress, psbtInputs, txid);
+        try { lockUtxos(bitcoinAddress, psbtInputs, txid); } catch { /* broadcast already happened; activity row below records it */ }
         recordWalletActivity(account, {
           kind: "swap",
           label: "Swap BTC to " + to.symbol + " on " + chainNameForId(to.chainId),
@@ -1005,6 +1041,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             "The approval persists until spent or revoked, including if you abandon the swap — a revoke button will appear here."
           );
           setPendingApproval({ token: from.address, symbol: from.symbol, spender, account, decimals: from.decimals, chainId: swapChainId, amount: required.toString() });
+          let approvalHash: string | null = null;
           await approveExactAmount({
             signer,
             account,
@@ -1016,6 +1053,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             nativeSymbol,
             assertBeforeSign: assertNow,
             onSubmitted: (hash) => {
+              approvalHash = hash;
               setTxHash(hash);
               recordWalletActivity(account, {
                 kind: "approval",
@@ -1026,6 +1064,9 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
               setNotice("Token approval submitted. Waiting for " + swapChainName + " confirmation…");
             },
           });
+          // Settle the approval row: a stale pending row would keep
+          // the shared swap lock engaged after a confirmed approval.
+          if (approvalHash) updateWalletActivity(account, swapChainId, approvalHash, { status: "confirmed" });
           setExistingAllowance(required);
           await assertNow();
           invalidateQuote();
@@ -1049,7 +1090,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       if (!toAmountMinMatchesSlippage(BigInt(quote.estimate.toAmount), BigInt(quote.estimate.toAmountMin), Math.round(Math.min(3, Math.max(0.1, Number(slippage) || 0.5)) * 100))) {
         throw new Error("The quote minimum-received does not match the selected slippage. Nothing was sent — request a fresh quote.");
       }
-      const txRequest = { to: routerTo, data: quote.transactionRequest.data, value: expectedValue };
+      const txRequest = { to: routerTo, data: quote.transactionRequest.data, value: expectedValue, chainId: swapChainId };
       let estimate: bigint;
       try { estimate = await signer.estimateGas({ ...txRequest, from: account }); }
       catch (cause) { throw new Error("Swap simulation failed (" + errorMessage(cause) + ") Nothing was sent — request a fresh quote."); }
@@ -1077,7 +1118,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       let tx: Awaited<ReturnType<typeof signer.sendTransaction>>;
       try {
         tx = await guardBroadcast(
-          () => signer.sendTransaction({ ...txRequest, gasLimit }),
+          () => signer.sendTransaction({ ...txRequest, gasLimit, chainId: swapChainId }),
           "Swap",
           swapChainName,
           (hash) => {
@@ -1128,11 +1169,23 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     } catch (error) {
       const classified = classifyTxError(error, "The swap did not go through.");
       if (classified.kind === "receipt-timeout") {
-        // Outcome unknown after broadcast/send attempt: lock signing.
-        setUnknownOutcome({ hash: classified.txHash });
+        // Outcome unknown after broadcast/send attempt: lock signing,
+        // persisted in activity so a remount/reload restores the lock.
+        setUnknownOutcome({ hash: classified.txHash, chainId: swapChainId });
         if (classified.txHash) {
           setTxHash(classified.txHash);
-          updateWalletActivity(account, swapChainId, classified.txHash, { status: "unknown" });
+          if (loadWalletActivity(account).some((row) => row.chainId === swapChainId && row.txHash.toLowerCase() === classified.txHash!.toLowerCase())) {
+            updateWalletActivity(account, swapChainId, classified.txHash, { status: "unknown" });
+          } else {
+            recordWalletActivity(account, {
+              kind: "swap",
+              label: "Swap " + from.symbol + " on " + swapChainName,
+              chainId: swapChainId,
+              toChainId: to?.chainId,
+              txHash: classified.txHash,
+              status: "unknown",
+            });
+          }
         }
       } else if (classified.txHash) {
         updateWalletActivity(account, swapChainId, classified.txHash, { status: "failed" });
@@ -1142,11 +1195,12 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       inFlight.current = false;
       setBusy(false);
     }
-  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, btcPsbt, chainId, from, impactConfirmed, invalidateQuote, needsFreshReview, provider, quote, quoteAt, quoteImpact, quoteSnapshot, signBitcoinHash, slippage, switchChain, to, unknownOutcome, unverified, lifiFeeEnabled]);
+  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, btcPsbt, chainId, from, impactConfirmed, invalidateQuote, needsFreshReview, provider, quote, quoteAt, quoteImpact, quoteSnapshot, refreshSwapLock, signBitcoinHash, slippage, switchChain, to, unknownOutcome, unverified, lifiFeeEnabled]);
 
   const revokeApproval = useCallback(async (target: PendingApproval) => {
-    if (!provider || !account || inFlight.current || unknownOutcome) {
-      if (unknownOutcome) setFailure("A previous transaction outcome is unknown — check the explorer and unlock below before sending another transaction.");
+    const swapLocked = Boolean(unknownOutcome) || refreshSwapLock();
+    if (!provider || !account || inFlight.current || swapLocked) {
+      if (swapLocked) setFailure("A previous transaction outcome is unknown — check the explorer and unlock below before sending another transaction.");
       return;
     }
     if (target.account.toLowerCase() !== account.toLowerCase()) {
@@ -1192,6 +1246,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           setNotice("Revoke submitted. Waiting for " + chainName + " confirmation…");
         },
       });
+      if (result.txHash) updateWalletActivity(account, target.chainId, result.txHash, { status: "confirmed" });
       setPendingApproval(null);
       setExistingAllowance(0n);
       setNotice(result.txHash
@@ -1200,10 +1255,20 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     } catch (error) {
       const classified = classifyTxError(error, "The revoke did not go through.");
       if (classified.kind === "receipt-timeout") {
-        setUnknownOutcome({ hash: classified.txHash });
+        setUnknownOutcome({ hash: classified.txHash, chainId: target.chainId });
         if (classified.txHash) {
           setTxHash(classified.txHash);
-          updateWalletActivity(account, target.chainId, classified.txHash, { status: "unknown" });
+          if (loadWalletActivity(account).some((row) => row.chainId === target.chainId && row.txHash.toLowerCase() === classified.txHash!.toLowerCase())) {
+            updateWalletActivity(account, target.chainId, classified.txHash, { status: "unknown" });
+          } else {
+            recordWalletActivity(account, {
+              kind: "approval-revoke",
+              label: "Revoke " + target.symbol + " allowance on " + chainNameForId(target.chainId),
+              chainId: target.chainId,
+              txHash: classified.txHash,
+              status: "unknown",
+            });
+          }
         }
       } else if (classified.txHash) {
         updateWalletActivity(account, target.chainId, classified.txHash, { status: "failed" });
@@ -1213,7 +1278,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       inFlight.current = false;
       setBusy(false);
     }
-  }, [account, chainId, provider, switchChain, unknownOutcome]);
+  }, [account, chainId, provider, refreshSwapLock, switchChain, unknownOutcome]);
 
   const [expiredQuoteAt, setExpiredQuoteAt] = useState<number | null>(null);
   useEffect(() => {
@@ -1317,7 +1382,14 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         </div>}
         {unknownOutcome && <div role="alert" className="mt-4 rounded-lg border border-red-400/25 bg-red-400/[.06] p-3 text-[12px] leading-5 text-red-200">
           <span className="break-all">Transaction submitted, outcome unknown — check the explorer before retrying. Signing stays locked until you confirm you checked.{unknownOutcome.hash ? " Tx: " + unknownOutcome.hash : ""}</span>
-          <button type="button" onClick={() => setUnknownOutcome(null)} className="mt-2 flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked the explorer — unlock</button>
+          <button type="button" onClick={() => {
+            // Persist the unlock so the restored activity lock does
+            // not reappear on the next mount; the row stays as-is.
+            if (account && unknownOutcome.hash) {
+              updateWalletActivity(account, unknownOutcome.chainId ?? from.chainId, unknownOutcome.hash, { settlement: UNKNOWN_SWAP_CHECKED });
+            }
+            setUnknownOutcome(null);
+          }} className="mt-2 flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked the explorer — unlock</button>
         </div>}
         {quote && needsFreshReview ? (
           <div role="alert" className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/[.06] p-3 text-[12px] leading-5 text-amber-100">

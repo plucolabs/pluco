@@ -234,6 +234,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   // re-attaching until Privy confirms the sign-out completed. A later login
   // brings the same wallet back automatically.
   const privySuppressed = useRef(false);
+  // In-flight Privy logout, if any: reconnect is blocked until it
+  // settles, so a fast re-tap cannot resurrect the session being
+  // signed out (privySession is cleared synchronously on disconnect).
+  const privyLogoutRef = useRef<Promise<void> | null>(null);
   const intentionalDisconnect = useRef(false);
   const selectedRef = useRef<SelectedWallet | null>(null);
   const accountRef = useRef<string | null>(null);
@@ -455,11 +459,18 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     clearLegacySession();
     const current = selectedRef.current;
     if (current?.rdns === "privy") {
-      // Do not immediately re-attach the still-open Privy session; once the
-      // sign-out completes the next sign-in brings the same wallet back.
+      // Atomic sign-out: clear the cached session synchronously (a
+      // reconnect tap must never reuse it), suppress re-attach, and
+      // gate reconnect on the logout settling.
       privySuppressed.current = true;
-      void privyControls.current?.logout().catch((error: unknown) =>
-        setError(error instanceof Error ? error.message : "Could not sign out of the email wallet."));
+      privySession.current = null;
+      const logout = (privyControls.current?.logout() ?? Promise.resolve())
+        .catch((error: unknown) =>
+          setError(error instanceof Error ? error.message : "Could not sign out of the email wallet."));
+      privyLogoutRef.current = logout;
+      void logout.finally(() => {
+        if (privyLogoutRef.current === logout) privyLogoutRef.current = null;
+      });
     } else if (current?.disconnectSdk) {
       void current.disconnectSdk().catch((error: unknown) =>
         setError(error instanceof Error ? error.message : "Could not disconnect the wallet."));
@@ -525,10 +536,17 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, [syncPrivyGatedState]);
 
   const onPrivySession = useCallback((session: PrivySession | null) => {
+    if (session && privyLogoutRef.current) {
+      // Stale pre-logout session report while sign-out is in flight:
+      // never store or re-attach it.
+      privySession.current = null;
+      return;
+    }
     privySession.current = session;
     if (!session) {
-      // Privy confirmed the sign-out: a later login can attach the wallet again.
-      privySuppressed.current = false;
+      // Privy confirmed the sign-out: a later login can attach the
+      // wallet again (once any in-flight logout has also settled).
+      if (!privyLogoutRef.current) privySuppressed.current = false;
       if (selectedRef.current?.rdns === "privy") {
         setSelected(null);
         setAccount(null);
@@ -588,6 +606,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const rawMethod = target.split(":")[1] || "email";
       const method: PrivyLoginMethod =
         rawMethod === "google" || rawMethod === "passkey" ? rawMethod : "email";
+      if (privyLogoutRef.current) {
+        // Block reconnect until the previous sign-out settles; the
+        // cached session was already cleared, so this then proceeds
+        // as a fresh login, never a resurrection.
+        setConnecting(true);
+        setError(null);
+        await privyLogoutRef.current.catch(() => undefined);
+        setConnecting(false);
+      }
       if (!privyAppId) {
         // The app id may live only in config.json and its first load may
         // have failed transiently: retry on this connect intent before

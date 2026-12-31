@@ -79,9 +79,9 @@ export default function DocsPage() {
               </div>
               <h2 className="mt-5 text-[17px]">{title}</h2>
               <p className="mt-2 min-h-[48px] text-[13px] leading-6 text-mute">{description}</p>
-              <div className="mt-5 flex flex-col items-start gap-3">
+              <div className="mt-3 flex flex-col items-start">
                 {links.map(([label, href]) => (
-                  <Link key={label} href={href} className="inline-flex items-center gap-1.5 text-[13px] font-medium text-paper hover:underline">
+                  <Link key={label} href={href} className="inline-flex min-h-11 items-center gap-1.5 text-[13px] font-medium text-paper hover:underline">
                     {label} <ArrowUpRight size={13} aria-hidden="true" />
                   </Link>
                 ))}
@@ -99,16 +99,16 @@ export default function DocsPage() {
           </div>
           <div className="mt-8 divide-y divide-line border-y border-line">
             {faqs.map(([question, answer]) => (
-              <details key={question} className="group py-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-5 text-left text-[14px] font-medium text-paper">
+              <details key={question} className="group">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-5 py-5 text-left text-[14px] font-medium text-paper">
                   {question}
                   <Plus size={16} className="shrink-0 text-mute transition group-open:rotate-45" aria-hidden="true" />
                 </summary>
-                <p className="max-w-[680px] pt-3 text-[13px] leading-7 text-mute">{answer}</p>
+                <p className="max-w-[680px] pb-5 text-[13px] leading-7 text-mute">{answer}</p>
               </details>
             ))}
           </div>
-          <p className="mt-7 text-center text-[13px] text-mute">Still need help? <Link href="/contact" className="text-paper underline underline-offset-4">Contact us</Link>.</p>
+          <p className="mt-4 text-center text-[13px] text-mute">Still need help? <Link href="/contact" className="inline-flex min-h-11 items-center text-paper underline underline-offset-4">Contact us</Link>.</p>
         </div>
       </section>
     </main>

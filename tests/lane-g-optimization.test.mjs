@@ -49,7 +49,7 @@ test("framer-motion is gone; reveal is IntersectionObserver + CSS", () => {
   assert.doesNotMatch(reveal, /framer-motion/);
   assert.match(reveal, /IntersectionObserver/);
   assert.match(reveal, /prefers-reduced-motion/);
-  assert.match(read("app/globals.css"), /\.reveal-hidden \{ opacity: 0; transform: translateY\(26px\); \}/);
+  assert.match(read("app/globals.css"), /\.reveal-hidden \{ opacity: 0; transform: translateY\(26px\); visibility: hidden; \}/);
 });
 
 test("token icons are lossless WebP, lazy, and every referenced file exists", () => {

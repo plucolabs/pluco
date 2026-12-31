@@ -223,17 +223,50 @@ export function coveragePercent(cache: IndexCache): number | null {
  */
 export function aggregateLifetime(events: IndexedEvent[]): LifetimeStats {
   const base = protocolEarnings(events);
-  const byCollection = new Map<string, { sales: number; volumeEth: number; lastSaleEth: number | null }>();
+  const byCollection = new Map<string, {
+    sales: number; volumeEth: number; lastSaleEth: number | null;
+    lastSaleUsdc?: string | null; lastSaleAmount?: string | null;
+    lastSalePaymentToken?: string | null; lastSaleSymbol?: "ETH" | "USDC" | null;
+    lastSaleAt?: number | null;
+  }>();
+  const ethOnlyNewest = new Set<string>();
   for (const event of excludeWashSales(events)) {
     if (event.kind !== "sale") continue;
     const key = event.itemId.slice(0, event.itemId.lastIndexOf(":")).toLowerCase();
     const row = byCollection.get(key) ?? { sales: 0, volumeEth: 0, lastSaleEth: null };
     row.sales += 1;
-    if (event.priceEth !== null && Number.isFinite(event.priceEth)) {
-      row.volumeEth += event.priceEth;
+    const ethPriced = event.priceEth !== null && Number.isFinite(event.priceEth);
+    const amountPriced = typeof event.priceAmount === "string" && /^\d+$/.test(event.priceAmount);
+    if (ethPriced) {
+      row.volumeEth += event.priceEth as number;
       if (row.lastSaleEth === null) row.lastSaleEth = event.priceEth; // events newest-first
     }
+    // Per-currency last sale (newest-first input: first seen per
+    // currency wins) plus the newest priced sale in any currency.
+    if (!ethPriced && amountPriced && event.paymentSymbol === "USDC" && row.lastSaleUsdc == null) {
+      row.lastSaleUsdc = event.priceAmount;
+    }
+    if ((ethPriced || amountPriced) && row.lastSaleAt === undefined) {
+      if (!ethPriced || row.lastSaleUsdc !== undefined) {
+        row.lastSaleAmount = amountPriced ? event.priceAmount : null;
+        row.lastSalePaymentToken = event.paymentToken ?? null;
+        row.lastSaleSymbol = ethPriced ? "ETH" : event.paymentSymbol ?? null;
+        row.lastSaleAt = event.at;
+      } else {
+        // ETH-only so far: keep the legacy shape; a later (older) USDC
+        // sale still records lastSaleUsdc above without claiming newest.
+        row.lastSaleAt = event.at;
+        ethOnlyNewest.add(key);
+      }
+    }
     byCollection.set(key, row);
+  }
+  for (const key of ethOnlyNewest) {
+    const row = byCollection.get(key)!;
+    // ETH-only history keeps the legacy shape; when a USDC sale also
+    // exists, the newest-any-currency triple is exposed (symbol ETH).
+    if (row.lastSaleUsdc === undefined) delete row.lastSaleAt;
+    else row.lastSaleSymbol = "ETH";
   }
   return { ...base, byCollection };
 }

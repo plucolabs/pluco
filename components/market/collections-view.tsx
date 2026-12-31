@@ -57,7 +57,7 @@ export function CollectionsView() {
     const sellersByKey = new Map<string, Set<string>>();
     for (const i of catalog?.items ?? []) {
       if (i.image && !coverByKey.has(i.collectionKey)) coverByKey.set(i.collectionKey, i.image);
-      if (i.priceEth !== null && i.seller) { const s = sellersByKey.get(i.collectionKey) ?? new Set<string>(); s.add(i.seller.toLowerCase()); sellersByKey.set(i.collectionKey, s); }
+      if ((i.listingId !== null || i.priceEth !== null || i.priceAmount) && i.seller) { const s = sellersByKey.get(i.collectionKey) ?? new Set<string>(); s.add(i.seller.toLowerCase()); sellersByKey.set(i.collectionKey, s); }
     }
     return { coverByKey, sellersByKey };
   }, [catalog]);
@@ -69,6 +69,13 @@ export function CollectionsView() {
     for (const c of collections) counts.set(c.category, (counts.get(c.category) ?? 0) + 1);
     return ["All", ...[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)];
   }, [collections]);
+
+  // A category picked from an earlier catalog read can vanish on refresh;
+  // reset to All instead of stranding the grid on a filter with no chip.
+  if (category !== "All" && collections.length > 0 && !categories.includes(category)) {
+    setCategory("All");
+    setVisibleCount(36);
+  }
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -143,7 +150,7 @@ export function CollectionsView() {
         </label>
       </div>
 
-      <div className="scrollbar-hide mt-4 flex gap-2 overflow-x-auto px-1 pb-1 pt-1 [mask-image:linear-gradient(90deg,#000_92%,transparent)]" role="group" aria-label="Category">
+      <div tabIndex={0} role="region" aria-label="Category" className="scrollbar-hide -mx-2 mt-2 flex gap-2 overflow-x-auto p-2 [mask-image:linear-gradient(90deg,#000_92%,transparent)]">
         {categories.map((c) => {
           const CategoryIcon = categoryIcon(c);
           return (

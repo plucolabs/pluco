@@ -14,8 +14,10 @@ export const metadata: Metadata = {
 };
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
+  // Single top offset: main's global 56px header clearance is raised to
+  // 76px here instead of stacking layout pt-6 on top of it.
   return (
-    <div className="wrap pb-[calc(7rem+env(safe-area-inset-bottom))] pt-6">
+    <div className="wrap pb-[calc(7rem+env(safe-area-inset-bottom))] [&>main]:pt-[76px]">
       {children}
       <AppBottomNav />
     </div>
