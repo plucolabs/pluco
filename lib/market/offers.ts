@@ -242,3 +242,47 @@ export function asMarketOffer(offer: LocalOffer): Offer {
     source: "local",
   };
 }
+
+/**
+ * Best offer per payment currency. ETH and USDC offers cannot be ranked
+ * against each other without a price feed, so they are never collapsed
+ * into one "best" by sorting USDC (priceEth null) below every ETH bid.
+ * Unknown-token offers are reported separately, never priced as ETH.
+ */
+export function bestOffersByCurrency<
+  T extends Pick<Offer, "priceEth" | "amount" | "paymentSymbol">,
+>(offers: readonly T[]): { eth: T | null; usdc: T | null; other: T | null } {
+  let eth: T | null = null;
+  let usdc: T | null = null;
+  let other: T | null = null;
+  for (const offer of offers) {
+    if (offer.priceEth !== null && Number.isFinite(offer.priceEth)) {
+      if (!eth || (offer.priceEth as number) > (eth.priceEth as number)) eth = offer;
+    } else if (offer.amount && /^\d+$/.test(offer.amount)) {
+      if (offer.paymentSymbol === "USDC") {
+        if (!usdc || BigInt(offer.amount) > BigInt(usdc.amount as string)) usdc = offer;
+      } else if (!other || BigInt(offer.amount) > BigInt(other.amount as string)) {
+        other = offer;
+      }
+    }
+  }
+  return { eth, usdc, other };
+}
+
+/** Display order: ETH bids best-first, then USDC best-first, then other
+ *  tokens. Currencies are grouped, never ranked against each other. */
+export function sortOffersForDisplay<
+  T extends Pick<Offer, "priceEth" | "amount" | "paymentSymbol">,
+>(offers: readonly T[]): T[] {
+  const rank = (offer: T) =>
+    offer.priceEth !== null && Number.isFinite(offer.priceEth) ? 0
+    : offer.paymentSymbol === "USDC" ? 1 : 2;
+  return [...offers].sort((a, b) => {
+    const byRank = rank(a) - rank(b);
+    if (byRank !== 0) return byRank;
+    if (rank(a) === 0) return (b.priceEth as number) - (a.priceEth as number);
+    const aAmount = a.amount && /^\d+$/.test(a.amount) ? BigInt(a.amount) : 0n;
+    const bAmount = b.amount && /^\d+$/.test(b.amount) ? BigInt(b.amount) : 0n;
+    return bAmount > aAmount ? 1 : bAmount < aAmount ? -1 : 0;
+  });
+}

@@ -40,9 +40,11 @@ import { readAllRegistry } from "@/lib/onchain";
 
 type ScanState =
   | { state: "idle" }
-  | { state: "loading" }
+  | { state: "loading"; account: string }
   | {
       state: "ready";
+      /** Account this scan belongs to; never rendered/revoked for another. */
+      account: string;
       tokens: TokenApproval[];
       permit2: Permit2Approval[];
       nftOperators: NftOperatorApproval[];
@@ -50,7 +52,7 @@ type ScanState =
       nftScanNote: string | null;
       at: number;
     }
-  | { state: "failed"; error: string };
+  | { state: "failed"; account: string; error: string };
 
 export function ApprovalsManager() {
   const { account, provider, chainId, switchChain } = useWallet();
@@ -67,8 +69,9 @@ export function ApprovalsManager() {
       setScan({ state: "idle" });
       return;
     }
+    const scannedAccount = account;
     const current = ++generation.current;
-    setScan({ state: "loading" });
+    setScan({ state: "loading", account: scannedAccount });
     try {
       const config = await loadChainConfig();
       const marketplace = { marketplace: config.marketplace, legacyMarketplace: config.legacyMarketplace, unifiedMarketplace: config.unifiedMarketplace };
@@ -129,6 +132,7 @@ export function ApprovalsManager() {
       }));
       setScan({
         state: "ready",
+        account: scannedAccount,
         tokens: perChain.flat(),
         permit2: permit2PerChain.flat(),
         nftOperators,
@@ -140,6 +144,7 @@ export function ApprovalsManager() {
       if (generation.current !== current) return;
       setScan({
         state: "failed",
+        account: scannedAccount,
         error: cause instanceof Error ? cause.message : "Could not scan approvals right now.",
       });
     }
@@ -148,6 +153,20 @@ export function ApprovalsManager() {
   useEffect(() => {
     queueMicrotask(() => void runScan());
   }, [runScan]);
+
+  // Account switch: drop the previous account's confirm/notice/failure
+  // and invalidate any in-flight scan, so its rows can never be shown
+  // or revoked under the new account.
+  const scanAccountRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (scanAccountRef.current === account) return;
+    scanAccountRef.current = account;
+    generation.current += 1;
+    setConfirmKey(null);
+    setNotice(null);
+    setFailure(null);
+    setScan(account ? { state: "loading", account } : { state: "idle" });
+  }, [account]);
 
   async function signerFor(targetChainId: number) {
     if (!account || !provider) throw new Error("Connect your wallet first.");
@@ -311,22 +330,28 @@ export function ApprovalsManager() {
   }
 
   if (!account) return null;
+  // A scan is bound to the account it scanned: rows from a previous
+  // account are treated as still loading, never displayed or revocable.
+  const boundScan: ScanState =
+    scan.state !== "idle" && scan.account.toLowerCase() !== account.toLowerCase()
+      ? { state: "loading", account }
+      : scan;
 
-  const activeTokens = scan.state === "ready"
-    ? scan.tokens.filter((row) => row.allowance !== null && row.allowance > 0n)
+  const activeTokens = boundScan.state === "ready"
+    ? boundScan.tokens.filter((row) => row.allowance !== null && row.allowance > 0n)
     : [];
-  const unknownTokens = scan.state === "ready"
-    ? scan.tokens.filter((row) => row.allowance === null).length +
-      scan.permit2.filter((row) => row.amount === null).length
+  const unknownTokens = boundScan.state === "ready"
+    ? boundScan.tokens.filter((row) => row.allowance === null).length +
+      boundScan.permit2.filter((row) => row.amount === null).length
     : 0;
-  const activePermit2 = scan.state === "ready"
-    ? scan.permit2.filter((row) => row.amount !== null && row.amount > 0n)
+  const activePermit2 = boundScan.state === "ready"
+    ? boundScan.permit2.filter((row) => row.amount !== null && row.amount > 0n)
     : [];
-  const activeOperators = scan.state === "ready"
-    ? scan.nftOperators.filter((row) => row.approved === true)
+  const activeOperators = boundScan.state === "ready"
+    ? boundScan.nftOperators.filter((row) => row.approved === true)
     : [];
-  const unknownOperators = scan.state === "ready"
-    ? scan.nftOperators.filter((row) => row.approved === null).length
+  const unknownOperators = boundScan.state === "ready"
+    ? boundScan.nftOperators.filter((row) => row.approved === null).length
     : 0;
 
   return (
@@ -338,10 +363,10 @@ export function ApprovalsManager() {
         <button
           type="button"
           onClick={() => void runScan()}
-          disabled={scan.state === "loading"}
+          disabled={boundScan.state === "loading"}
           className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px] disabled:opacity-50"
         >
-          <RefreshCw size={13} aria-hidden="true" className={scan.state === "loading" ? "animate-spin" : undefined} />
+          <RefreshCw size={13} aria-hidden="true" className={boundScan.state === "loading" ? "animate-spin" : undefined} />
           Rescan approvals
         </button>
       </div>
@@ -350,21 +375,21 @@ export function ApprovalsManager() {
         plus the PLUCO marketplace on Base — against tracked and imported tokens, Permit2-internal
         allowances for the LI.FI diamond/proxy, and marketplace operator approvals for registered NFT
         collections. Approvals this browser has discovered before are remembered per account and
-        re-checked on every scan. Approvals granted to other contracts cannot be enumerated
+        re-checked on every boundScan. Approvals granted to other contracts cannot be enumerated
         onchain and are not shown here.
       </p>
 
-      {scan.state === "loading" || scan.state === "idle" ? (
+      {boundScan.state === "loading" || boundScan.state === "idle" ? (
         <p role="status" className="mt-3 flex items-center gap-2 text-[12px] text-mute">
           <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Scanning allowances across chains…
         </p>
-      ) : scan.state === "failed" ? (
-        <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{scan.error}</p>
+      ) : boundScan.state === "failed" ? (
+        <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{boundScan.error}</p>
       ) : (
         <>
-          {scan.failedChains.length ? (
+          {boundScan.failedChains.length ? (
             <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">
-              Could not scan {scan.failedChains.join(", ")} — approvals there are unknown, not zero.
+              Could not scan {boundScan.failedChains.join(", ")} — approvals there are unknown, not zero.
             </p>
           ) : null}
           {unknownTokens || unknownOperators ? (
@@ -372,7 +397,7 @@ export function ApprovalsManager() {
               {unknownTokens + unknownOperators} approval read(s) failed and are unknown, not zero.
             </p>
           ) : null}
-          {scan.nftScanNote ? <p className="mt-2 text-[11px] leading-5 text-mute">{scan.nftScanNote}</p> : null}
+          {boundScan.nftScanNote ? <p className="mt-2 text-[11px] leading-5 text-mute">{boundScan.nftScanNote}</p> : null}
 
           {activeTokens.length ? (
             <ul className="mt-4 divide-y divide-line rounded-xl border border-line bg-ink px-4">
@@ -545,7 +570,7 @@ export function ApprovalsManager() {
             </p>
           )}
           <p className="mt-3 text-[11px] text-faint">
-            Scanned {new Date(scan.at).toLocaleTimeString()} ·{" "}
+            Scanned {new Date(boundScan.at).toLocaleTimeString()} ·{" "}
             <a href={explorerAddressUrl(8453, account)} target="_blank" rel="noreferrer" className="underline underline-offset-4">
               Base explorer <ExternalLink size={11} aria-hidden="true" className="inline" />
             </a>

@@ -66,14 +66,16 @@ export function canonicalItemId(value: string): string | null {
   if (!match) return null;
   const address = canonicalCollectionAddress(match[1]);
   if (!address) return null;
-  const tokenId = BigInt(match[2]);
+  const digits = match[2].replace(/^0+(?=\d)/, "");
+  if (digits.length > 78) return null;
+  const tokenId = BigInt(digits);
   if (tokenId >= (BigInt(1) << BigInt(256))) return null;
   return address + ":" + tokenId.toString();
 }
 
 /** Cap creator-controlled text used in titles/descriptions/JSON-LD. */
 export function truncateMetadataText(value: string, maxChars: number): string {
-  const text = value.trim();
+  const text = value.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\u061c\ufeff]/g, "").trim();
   return text.length <= maxChars ? text : text.slice(0, Math.max(0, maxChars - 1)).trimEnd() + "…";
 }
 

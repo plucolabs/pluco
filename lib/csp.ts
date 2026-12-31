@@ -84,6 +84,9 @@ export function cspHeaderName(enforce: boolean = CSP_ENFORCE): string {
  * report data has not yet proven complete.
  */
 export const CSP_ENFORCING_SUBSET_DIRECTIVES = [
+  ["script-src-attr", "'none'"],
+  ["worker-src", "'self'", "blob:"],
+  ["manifest-src", "'self'"],
   ["object-src", "'none'"],
   ["base-uri", "'self'"],
   ["frame-ancestors", "'self'"],

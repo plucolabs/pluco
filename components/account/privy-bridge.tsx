@@ -58,6 +58,7 @@ import {
   shouldCreateEmbeddedWallet,
 } from "@/lib/wallet/account-wallet";
 import {
+  freshUnlinkRow,
   linkErrorMessage,
   summarizeLinkedAccounts,
   type LinkedAccountSummary,
@@ -178,6 +179,11 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
   const { unlink: unlinkWallet } = useUnlinkWallet();
   const linkedAccounts = summarizeLinkedAccounts(user?.linkedAccounts);
   const linkedAccountsKey = JSON.stringify(linkedAccounts);
+  // Latest linked accounts for unlink recomputation: the controls
+  // closure can lag a render behind Privy's user object, and a stale
+  // summary must never authorize unlinking the last sign-in method.
+  const linkedAccountsRef = useRef<unknown>(null);
+  useEffect(() => { linkedAccountsRef.current = user?.linkedAccounts ?? null; }, [user?.linkedAccounts]);
   const { exportWallet } = useExportWallet();
   const { createWallet: createExtendedWallet } = useCreateExtendedWallet();
   const { exportWallet: exportExtendedWallet } = useExportExtendedWallet();
@@ -406,15 +412,18 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
       },
       unlinkAccount: async (row: LinkedAccountSummary) => {
         if (!authenticated) throw new Error("Sign in with your account wallet first.");
-        if (!row.canUnlink) {
-          throw new Error(row.unlinkBlockedReason || "That account cannot be unlinked.");
-        }
+        // Recompute against the live linked accounts: the captured row
+        // may be stale (another method just unlinked, embedded/Bitcoin
+        // wallet misclassified earlier) and must not authorize this.
+        const fresh = freshUnlinkRow(linkedAccountsRef.current, row);
+        if (!fresh.row) throw new Error(fresh.blockedReason);
+        const live = fresh.row;
         setLinkError(null);
         try {
-          if (row.kind === "email") await unlinkEmail({ address: row.id });
-          else if (row.kind === "google") await unlinkOAuth({ provider: "google", subject: row.id });
-          else if (row.kind === "passkey") await unlinkPasskey({ credentialId: row.id });
-          else await unlinkWallet({ address: row.id });
+          if (live.kind === "email") await unlinkEmail({ address: live.id });
+          else if (live.kind === "google") await unlinkOAuth({ provider: "google", subject: live.id });
+          else if (live.kind === "passkey") await unlinkPasskey({ credentialId: live.id });
+          else await unlinkWallet({ address: live.id });
         } catch (error) {
           const message = linkErrorMessage(error, "Unlinking that account");
           setLinkError(message);

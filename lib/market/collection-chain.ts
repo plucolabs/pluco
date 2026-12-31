@@ -14,6 +14,7 @@ import { loadChainConfig } from "@/lib/chain-config";
 import { fetchMetadataJson, parseTokenMetadata, type TokenMetadata } from "./uri";
 import { withRarity } from "./rarity";
 import type { MarketItem, Offer } from "./types";
+import { sortOffersForDisplay } from "./offers";
 import { classifyProbeFailure, scanStatus, type ScanStatus } from "./probe-core";
 import {
   UNIFIED_MARKETPLACE_ABI,
@@ -234,6 +235,14 @@ export type CollectionOffersResult = {
   offers: Offer[] | null;
   failures: number;
   scanned: number;
+  /**
+   * True when a scan cap truncated the book: more tokens than
+   * ITEM_SCAN_CAP, or a token with more than OFFER_SCAN_CAP offers
+   * (only its newest offers were read). A truncated book is partial —
+   * the best offer may sit in the unscanned remainder — and is never
+   * reported "complete".
+   */
+  truncated: boolean;
   error: string | null;
 };
 
@@ -250,16 +259,19 @@ export async function readCollectionOffersTyped(
   const config = await loadChainConfig();
   // Effective gate: flag on AND a unified marketplace configured.
   if (config.marketplaceOffersEnabled !== true || !config.unifiedMarketplace) {
-    return { status: "disabled", offers: null, failures: 0, scanned: 0, error: null };
+    return { status: "disabled", offers: null, failures: 0, scanned: 0, truncated: false, error: null };
   }
   const market = new Contract(config.unifiedMarketplace, [...OFFER_ABI], getProvider());
   const now = Math.floor(Date.now() / 1000);
   let failures = 0;
+  let truncatedTokens = 0;
   const scanned = tokenIds.slice(0, ITEM_SCAN_CAP);
+  const tokensTruncated = tokenIds.length > scanned.length;
   const perToken = await mapConcurrent(scanned, async (tokenId) => {
     try {
       const total = BigInt(await market.getOfferCount(address, BigInt(tokenId)));
       if (total === 0n) return [];
+      if (total > BigInt(OFFER_SCAN_CAP)) truncatedTokens += 1;
       const offset = total > BigInt(OFFER_SCAN_CAP) ? total - BigInt(OFFER_SCAN_CAP) : 0n;
       const ids = (await market.getOffers(address, BigInt(tokenId), offset, OFFER_SCAN_CAP)) as bigint[];
       const rows = await Promise.all(
@@ -291,30 +303,46 @@ export async function readCollectionOffersTyped(
       return [];
     }
   });
-  const offers = perToken
-    .flat()
-    .map(({ active: _active, ...offer }) => ({ ...offer, source: "chain" as const }))
-    .sort((a, b) => (b.priceEth ?? -1) - (a.priceEth ?? -1));
+  const offers = sortOffersForDisplay(
+    perToken.flat().map(({ active: _active, ...offer }) => ({ ...offer, source: "chain" as const }))
+  );
+  const truncated = tokensTruncated || truncatedTokens > 0;
   if (scanned.length && failures === scanned.length) {
     return {
       status: "rpc-error",
       offers: null,
       failures,
       scanned: scanned.length,
+      truncated,
       error: "Onchain offers could not be read from Base; the offer book is unknown, not empty.",
     };
   }
   if (!scanned.length) {
-    return { status: "empty", offers: [], failures: 0, scanned: 0, error: null };
+    return { status: "empty", offers: [], failures: 0, scanned: 0, truncated: false, error: null };
+  }
+  const partialNotes: string[] = [];
+  if (failures) {
+    partialNotes.push(
+      "Offers for " + failures + " of " + scanned.length + " items could not be read from Base, so this offer book is partial — the best offer may be missing."
+    );
+  }
+  if (tokensTruncated) {
+    partialNotes.push(
+      "Only the first " + scanned.length + " of " + tokenIds.length + " items were scanned for offers, so this offer book is partial — offers on the remaining items are not shown."
+    );
+  }
+  if (truncatedTokens) {
+    partialNotes.push(
+      truncatedTokens + " item(s) have more than " + OFFER_SCAN_CAP + " offers; only the newest " + OFFER_SCAN_CAP + " per item were read, so an older higher offer may be missing."
+    );
   }
   return {
-    status: failures ? "partial" : "complete",
+    status: failures || truncated ? "partial" : "complete",
     offers,
     failures,
     scanned: scanned.length,
-    error: failures
-      ? "Offers for " + failures + " of " + scanned.length + " items could not be read from Base, so this offer book is partial — the best offer may be missing."
-      : null,
+    truncated,
+    error: partialNotes.length ? partialNotes.join(" ") : null,
   };
 }
 

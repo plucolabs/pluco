@@ -201,8 +201,8 @@ test("listed percent label never rounds a real share to 0% or 100%", () => {
 
 test("metadata URIs resolve only for public https, ipfs and inline JSON", () => {
   assert.equal(resolveUri(""), "");
-  assert.equal(resolveUri("ipfs://QmHash"), IPFS_GATEWAY + "QmHash");
-  assert.equal(resolveUri("ipfs://ipfs/QmHash"), IPFS_GATEWAY + "QmHash");
+  assert.equal(resolveUri("ipfs://Qm11111111111111111111111111111111111111111111"), IPFS_GATEWAY + "Qm11111111111111111111111111111111111111111111");
+  assert.equal(resolveUri("ipfs://ipfs/Qm11111111111111111111111111111111111111111111"), IPFS_GATEWAY + "Qm11111111111111111111111111111111111111111111");
   assert.equal(resolveUri("https://example.com/meta.json"), "https://example.com/meta.json");
   assert.equal(resolveUri("data:application/json,{\"name\":\"x\"}"), "data:application/json,{\"name\":\"x\"}");
   assert.equal(resolveUri("data:application/json;base64,e30="), "data:application/json;base64,e30=");
@@ -212,7 +212,7 @@ test("metadata URIs resolve only for public https, ipfs and inline JSON", () => 
 });
 
 test("image URIs pass only public https, ipfs and inline raster image data", () => {
-  assert.equal(safeImageUri("ipfs://QmImage.png"), IPFS_GATEWAY + "QmImage.png");
+  assert.equal(safeImageUri("ipfs://Qm11111111111111111111111111111111111111111111/image.png"), IPFS_GATEWAY + "Qm11111111111111111111111111111111111111111111/image.png");
   assert.equal(safeImageUri("https://cdn.example/a.png"), "https://cdn.example/a.png");
   assert.equal(safeImageUri("data:image/png;base64,iVBOR"), "data:image/png;base64,iVBOR");
   for (const value of ["", "javascript:alert(1)", "data:text/html,<b>x</b>", "data:application/json,{}", "file:///etc/passwd", "data:image/gif", "vbscript:msgbox", "http://cdn.example/a.png", "https://10.0.0.1/a.png", "data:image/svg+xml;base64,PHN2Zz4="]) {

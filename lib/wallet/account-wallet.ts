@@ -126,8 +126,13 @@ export function bitcoinWalletFromUser(
     const record = asRecord(account);
     if (!record || record.type !== "wallet") continue;
     const chainType = String(record.chainType ?? record.chain_type ?? "").toLowerCase();
-    if (chainType !== "bitcoin-segwit" && chainType !== "bitcoin-taproot") continue;
-    if (typeof record.address !== "string" || !BITCOIN_ADDRESS_PATTERN.test(record.address)) continue;
+    // SegWit only, never taproot: the signing flow is BIP143 P2WPKH, so a
+    // taproot (bc1p…) address cannot be spent from here. Preferring a
+    // segwit wallet wherever it sits in the list — and returning null for
+    // a taproot-only account so a segwit wallet is created instead —
+    // keeps the receive address shown to the user spendable.
+    if (chainType !== "bitcoin-segwit") continue;
+    if (typeof record.address !== "string" || !BITCOIN_ADDRESS_PATTERN.test(record.address) || !/^bc1q[a-z0-9]{38}$/.test(record.address)) continue;
     const rawKey = record.publicKey ?? record.public_key;
     const key = typeof rawKey === "string" ? rawKey.trim().replace(/^0x/i, "") : "";
     return {

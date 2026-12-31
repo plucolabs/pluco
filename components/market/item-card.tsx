@@ -49,7 +49,7 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
           aria-pressed={Boolean(selected)}
           onClick={() => onSelect(item.id)}
           className={cn(
-            "focus-ring absolute right-3 top-3 z-10 grid h-11 w-11 place-items-center rounded-full border border-white/20 text-[12px] backdrop-blur transition",
+            "focus-ring absolute right-3 top-3 z-10 grid h-11 w-11 place-items-center rounded-full border border-white/20 text-[12px] transition",
             selected
               ? "border-accent bg-accent text-ink"
               : "border-white/25 bg-black/60 text-white opacity-100 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100"
@@ -64,7 +64,7 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
           button stops its own click, so watching never navigates. */}
       <WatchButton id={item.id} name={item.name} className="absolute left-3 top-3 z-10" />
 
-      <Link href={href} className="block rounded-2xl outline-none focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-paper">
+      <Link href={href} className="focus-inset block rounded-2xl">
         <div className="relative aspect-square overflow-hidden bg-surface-2">
           {item.image && !imageFailed ? (
             // alt="" — the item name is the adjacent link text below.
@@ -79,13 +79,13 @@ export function ItemCard({ item, selected, onSelect }: { item: MarketItem; selec
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/55 to-transparent opacity-0 transition group-hover:opacity-100" />
 
           {item.rarityRank !== null ? (
-            <span className="absolute left-3 top-[54px] inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[.1em] text-white backdrop-blur">
+            <span className="absolute left-3 top-[54px] inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/70 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[.1em] text-white">
               <Gem size={14} aria-hidden="true" /> Rank #{item.rarityRank}
             </span>
           ) : null}
 
           {!listed && item.priceEth === null ? (
-            <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[10px] font-medium text-white/80 backdrop-blur"><TagX size={14} aria-hidden="true" />Not listed</span>
+            <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-1 text-[10px] font-medium text-white/80"><TagX size={14} aria-hidden="true" />Not listed</span>
           ) : null}
         </div>
 

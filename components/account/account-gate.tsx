@@ -131,16 +131,19 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   }, [account, nextPath]);
   // The wallet is the account: disconnecting it ends the upload session it
   // was linked to on this browser, so the next wallet starts clean.
-  const hadAccount = useRef(false);
+  const hadAccount = useRef<string | null>(null);
   useEffect(() => {
     if (account) {
-      hadAccount.current = true;
+      hadAccount.current = account;
       return;
     }
-    if (!hadAccount.current) return;
-    hadAccount.current = false;
+    const disconnected = hadAccount.current;
+    if (!disconnected) return;
+    hadAccount.current = null;
+    // Bind the async sign-out to the wallet that disconnected, so it
+    // can never clear a different wallet's session signed in meanwhile.
     void import("@/lib/wallet-session")
-      .then(({ signOutWalletSupabaseSession }) => signOutWalletSupabaseSession())
+      .then(({ signOutWalletSupabaseSession }) => signOutWalletSupabaseSession(disconnected))
       .catch(() => undefined);
   }, [account]);
 
@@ -150,7 +153,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   const destination = destinationLabel(pathname);
 
   return (
-    <main className="gate-shell relative grid min-h-screen place-items-center overflow-hidden bg-ink px-5 py-16 text-paper">
+    <main className="gate-shell relative grid min-h-[100dvh] place-items-center overflow-hidden bg-ink px-5 py-16 text-paper">
       <Circuitry variant="gate" />
       <div className="relative z-10 w-full max-w-[460px]">
         <div className="flex justify-center">

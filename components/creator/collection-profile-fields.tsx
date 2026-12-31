@@ -12,7 +12,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { uploadCollectionProfile } from "@/lib/artwork-storage";
-import { isSquareDimensions, squareCropRect, validateArtworkFile } from "@/lib/artwork";
+import { imageDimensionIssue, isSquareDimensions, squareCropRect, validateArtworkFile, validateArtworkFileContents } from "@/lib/artwork";
 import { ensureWalletSupabaseSession } from "@/lib/wallet-session";
 import type { InjectedProvider } from "@/lib/injected-wallet";
 
@@ -95,6 +95,8 @@ export async function publishCollectionProfile(
 async function cropToSquareFile(file: File): Promise<File> {
   const bitmap = await createImageBitmap(file);
   try {
+    const dimensionIssue = imageDimensionIssue(bitmap.width, bitmap.height);
+    if (dimensionIssue) throw new Error(dimensionIssue);
     if (isSquareDimensions(bitmap.width, bitmap.height)) return file;
     const rect = squareCropRect(bitmap.width, bitmap.height);
     const canvas = document.createElement("canvas");
@@ -168,7 +170,13 @@ function ImagePicker({
           setIssueIsError(Boolean(problem));
           if (problem) return;
           if (!square) {
-            onChange(next);
+            // Header/dimension check before the file (and its preview
+            // decode) is accepted: a decompression bomb must not reach
+            // an <img> or storage just because its byte size is small.
+            void validateArtworkFileContents(next).then((contentIssue) => {
+              if (contentIssue) { setIssue(contentIssue); setIssueIsError(true); return; }
+              onChange(next);
+            });
             return;
           }
           void cropToSquareFile(next)

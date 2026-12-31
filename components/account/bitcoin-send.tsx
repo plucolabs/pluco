@@ -17,6 +17,8 @@ import { ExternalLink, Loader2, RefreshCw, Send } from "lucide-react";
 import { BITCOIN_EXPLORER } from "@/lib/chains";
 import {
   bitcoinAddressScript,
+  bitcoinFeeDrifted,
+  bitcoinReviewExpired,
   bitcoinKeyMatchesAddress,
   formatBtcSats,
   isValidBitcoinAddress,
@@ -46,6 +48,10 @@ type ReviewedSend = {
   plan: BitcoinSendPlan;
   recipient: string;
   amountSats: bigint;
+  /** When the review was taken; signing after the TTL re-reviews. */
+  reviewedAt: number;
+  /** Fee speed the plan was priced at; rechecked live at sign time. */
+  speed: FeeSpeed;
 };
 
 function errorText(cause: unknown, fallback: string): string {
@@ -73,6 +79,7 @@ export function BitcoinSend({
   onSent,
   account,
   priceUsd,
+  onLockChange,
 }: {
   address: string;
   publicKey: string | null;
@@ -83,6 +90,8 @@ export function BitcoinSend({
   account?: string;
   /** USD price per BTC when priced; enables the USD toggle. */
   priceUsd?: number | null;
+  /** Reports busy/review so the asset picker can lock (remount drops state). */
+  onLockChange?: (locked: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState("");
@@ -104,6 +113,11 @@ export function BitcoinSend({
   const recipientId = formId + "-recipient";
   const errorId = formId + "-error";
 
+  const pickerLocked = busy || Boolean(review);
+  useEffect(() => {
+    onLockChange?.(pickerLocked);
+    return () => onLockChange?.(false);
+  }, [pickerLocked, onLockChange]);
   const keyReady = Boolean(publicKey && bitcoinKeyMatchesAddress(publicKey, address));
   const usable = keyReady && !unavailable;
 
@@ -188,7 +202,7 @@ export function BitcoinSend({
         amountSats,
         feeRate,
       });
-      setReview({ plan, recipient, amountSats });
+      setReview({ plan, recipient, amountSats, reviewedAt: Date.now(), speed });
     } catch (cause) {
       setError(errorText(cause, "Could not prepare the Bitcoin transaction. Nothing was sent."));
     } finally {
@@ -208,6 +222,28 @@ export function BitcoinSend({
     setNotice(null);
     setTxHash(null);
     try {
+      // Review TTL + live fee recheck before anything is signed: a stale
+      // review (fee spike/collapse, aged UTXO plan) must be re-reviewed
+      // at current rates, never signed on old terms.
+      if (bitcoinReviewExpired(review.reviewedAt, Date.now())) {
+        clearReview();
+        throw new Error("This review has expired. Review the send again at current fee rates — nothing was signed.");
+      }
+      let liveRates: BitcoinFeeRates;
+      try {
+        liveRates = await fetchBitcoinFeeRates();
+        setFeeRates(liveRates);
+      } catch {
+        throw new Error("Could not recheck Bitcoin fee rates before signing, so nothing was signed. Try again in a moment.");
+      }
+      if (bitcoinFeeDrifted(review.plan.feeRate, liveRates[review.speed])) {
+        clearReview();
+        throw new Error(
+          "Bitcoin fee rates moved since this review (reviewed " + review.plan.feeRate +
+          " sat/vB, now " + liveRates[review.speed] + " sat/vB at this speed). " +
+          "Review the send again at the current rate — nothing was signed.",
+        );
+      }
       // Re-check locks and lock optimistically in one synchronous step
       // immediately before signing: coins locked by another tab/flow
       // after review are caught here, and this plan's coins cannot be
@@ -366,6 +402,7 @@ export function BitcoinSend({
               aria-describedby={errorField(error) === "recipient" ? errorId : undefined}
               value={to}
               onChange={(event) => { setTo(event.target.value); clearReview(); }}
+              disabled={busy}
               placeholder="bc1…"
               spellCheck={false}
               autoComplete="off"
@@ -402,6 +439,7 @@ export function BitcoinSend({
               aria-describedby={errorField(error) === "amount" ? errorId : undefined}
               value={amount}
               onChange={(event) => { setAmount(event.target.value); clearReview(); }}
+              disabled={busy}
               placeholder="0.0001"
               inputMode="decimal"
               autoComplete="off"
@@ -422,6 +460,7 @@ export function BitcoinSend({
             Network fee speed
             <select
               value={speed}
+              disabled={busy}
               onChange={(event) => { setSpeed(event.target.value as FeeSpeed); clearReview(); }}
               className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
             >

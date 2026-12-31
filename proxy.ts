@@ -48,7 +48,7 @@ export const config = {
       // CSP headers. Prefetches are skipped per Next's CSP guide —
       // the real navigation gets its own nonce.
       source:
-        "/((?!api|_next/static|_next/image|favicon.ico|.*\\.(?:ico|png|jpg|jpeg|gif|webp|avif|svg|css|js|mjs|map|json|webmanifest|txt|xml|woff|woff2|ttf|otf|mp4|webm|mp3|wav|ogg|pdf)$).*)",
+        "/((?!api(?:/|$)|_next/static|_next/image|favicon.ico|.*\\.(?:ico|png|jpg|jpeg|gif|webp|avif|svg|css|js|mjs|map|json|webmanifest|txt|xml|woff|woff2|ttf|otf|mp4|webm|mp3|wav|ogg|pdf)$).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

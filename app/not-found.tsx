@@ -3,7 +3,7 @@ import { Compass, Home, SearchX } from "lucide-react";
 
 export default function NotFound() {
   return (
-    <main className="grid min-h-[70vh] place-items-center px-6 pt-24 pb-24">
+    <main className="grid min-h-[calc(100dvh-56px)] place-items-center px-6 pt-24 pb-24">
       <div className="text-center">
         <p className="flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-[.3em] text-paper"><SearchX size={14} aria-hidden="true" /> 404</p>
         <h1 className="mt-6 text-5xl font-semibold sm:text-7xl">Nothing owned here.</h1>

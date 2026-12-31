@@ -491,4 +491,12 @@ table th { letter-spacing: .01em; }
   outline: 2px solid var(--paper);
   outline-offset: 2px;
 }
+/* Inset variant for links filling overflow-hidden cards: the outward
+   ring above would be clipped by the card, and layered outline-offset
+   utilities lose to the unlayered guarantee, so this stays unlayered
+   too (and more specific) to actually pull the ring inside. */
+.focus-inset:focus-visible {
+  outline: 2px solid var(--paper);
+  outline-offset: -2px;
+}
 .market-grid > * { content-visibility: auto; contain-intrinsic-size: auto 320px; }

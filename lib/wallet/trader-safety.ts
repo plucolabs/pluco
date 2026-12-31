@@ -115,6 +115,8 @@ export type QuoteSnapshot = {
   fromChainId?: number;
   /** Chain the output token lands on. */
   toChainId?: number;
+  /** LI.FI integrator-fee gate state the quote was priced/disclosed with. */
+  lifiFeeEnabled?: boolean;
 };
 
 /** Exact snapshot equality (addresses/account case-insensitive, chains when present). */
@@ -127,7 +129,13 @@ export function quoteSnapshotMatches(a: QuoteSnapshot, b: QuoteSnapshot): boolea
     a.slippageBps === b.slippageBps &&
     a.acknowledgeUnverified === b.acknowledgeUnverified &&
     (a.fromChainId === undefined || b.fromChainId === undefined || a.fromChainId === b.fromChainId) &&
-    (a.toChainId === undefined || b.toChainId === undefined || a.toChainId === b.toChainId)
+    (a.toChainId === undefined || b.toChainId === undefined || a.toChainId === b.toChainId) &&
+    // Fee gate: when either side recorded it, both must agree — a quote
+    // priced/disclosed with the PLUCO fee on must never sign as fee-off
+    // (or vice versa) after a config reload flips the gate.
+    (a.lifiFeeEnabled === undefined && b.lifiFeeEnabled === undefined
+      ? true
+      : a.lifiFeeEnabled === b.lifiFeeEnabled)
   );
 }
 

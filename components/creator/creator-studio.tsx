@@ -25,6 +25,7 @@ import { ACTIVITY_STATS_NOTE, CATALOG_SCAN_NOTE } from "@/lib/market/collection-
 import { shortAddress, readAllRegistry } from "@/lib/onchain";
 import { classifyCollection, loadUnknownLocks, storeUnknownLock, clearUnknownLock, PROCEEDS_CREDIT_NOTE, type CollectionCapabilities } from "@/components/creator/batch-c-core";
 import { readCollectionMetadata, type CollectionMetadata } from "@/lib/collection-metadata";
+import { probeCall } from "@/lib/market/probe-core";
 import { useCatalog } from "@/lib/market/use-catalog";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
 import { compact, formatEth, formatEthExact } from "@/lib/market/format";
@@ -138,7 +139,10 @@ export function CreatorStudio() {
   const [profileForm, setProfileForm] = useState<CollectionProfileForm>(EMPTY_PROFILE_FORM);
   const [royaltyInput, setRoyaltyInput] = useState("");
   const [royaltyReceiver, setRoyaltyReceiver] = useState("");
-  const [royaltyReceiverConfirmed, setRoyaltyReceiverConfirmed] = useState(false);
+  // Confirmation is bound to the exact change it approved: collection +
+  // current onchain receiver + new receiver. A tick for one receiver (or
+  // against a since-changed current receiver) never approves another.
+  const [royaltyReceiverConfirmedFor, setRoyaltyReceiverConfirmedFor] = useState("");
   const [confirmDelist, setConfirmDelist] = useState<string | null>(null);
   const [importAddress, setImportAddress] = useState("");
   const [importName, setImportName] = useState("");
@@ -204,32 +208,41 @@ export function CreatorStudio() {
         addresses.map(async (address) => {
           const collection = new Contract(address, COLLECTION_READ, read);
           const probe = new Contract(address, COLLECTION_PROBE, read);
-          const [registered, owner, name, symbol, minted, supply, price, sale, royalty, contractBalance, totalSupplyRaw, maxSupplyConstRaw, proceedsRaw, creditsRaw, feeRaw, totalMintedRaw] = await Promise.all([
+          const [registered, owner, name, symbol, minted, supply, priceProbe, saleProbe, royalty, contractBalance, totalSupplyProbe, maxSupplyConstProbe, proceedsProbe, creditsRaw, feeProbe, totalMintedProbe] = await Promise.all([
             registry.get(address).catch(() => null),
             collection.owner().catch(() => ""),
             collection.name().catch(() => "Unknown collection"),
             collection.symbol().catch(() => ""),
             collection.totalMinted().catch(() => collection.totalSupply().catch(() => null)),
             collection.maxSupply().catch(() => collection.MAX_SUPPLY().catch(() => null)),
-            collection.mintPrice().catch(() => null),
-            collection.saleOpen().catch(() => null),
+            probeCall(() => collection.mintPrice()),
+            probeCall(() => collection.saleOpen()),
             collection.royaltyInfo(0, BigInt(10_000)).catch(() => null),
             read.getBalance(address).then((value) => value as bigint).catch(() => null),
-            collection.totalSupply().catch(() => null),
-            collection.MAX_SUPPLY().catch(() => null),
-            probe.proceedsBalance().then((v: bigint) => BigInt(v)).catch(() => null),
+            probeCall(() => collection.totalSupply()),
+            probeCall(() => collection.MAX_SUPPLY()),
+            probeCall(() => probe.proceedsBalance().then((v: bigint) => BigInt(v))),
             account ? probe.credits(account).then((v: bigint) => BigInt(v)).catch(() => null) : Promise.resolve(null),
-            probe.feeBps().catch(() => null),
-            collection.totalMinted().catch(() => null),
+            probeCall(() => probe.feeBps()),
+            probeCall(() => collection.totalMinted()),
           ]);
+          // RPC failure is unknown (null), never absent (false): only a
+          // definitive revert proves a function is missing. Collapsing
+          // the two would classify a Base outage as a different kind of
+          // collection and disable controls that actually exist.
+          const present = (result: { status: string }) =>
+            result.status === "ok" ? true : result.status === "absent" ? false : null;
+          const price = priceProbe.status === "ok" ? priceProbe.value : null;
+          const sale = saleProbe.status === "ok" ? saleProbe.value : null;
+          const proceedsRaw = proceedsProbe.status === "ok" ? proceedsProbe.value : null;
           const caps = classifyCollection({
-            saleOpen: sale === null ? false : true,
-            mintPrice: price === null ? false : true,
-            totalMinted: totalMintedRaw === null ? false : true,
-            totalSupply: totalSupplyRaw === null ? false : true,
-            maxSupplyConst: maxSupplyConstRaw === null ? false : true,
-            proceedsBalance: proceedsRaw === null ? false : true,
-            feeBps: feeRaw === null ? false : true,
+            saleOpen: present(saleProbe),
+            mintPrice: present(priceProbe),
+            totalMinted: present(totalMintedProbe),
+            totalSupply: present(totalSupplyProbe),
+            maxSupplyConst: present(maxSupplyConstProbe),
+            proceedsBalance: present(proceedsProbe),
+            feeBps: present(feeProbe),
           });
           const isRegistrant = registrantAddresses.some((r) => r.toLowerCase() === address.toLowerCase());
           const isContractOwner = Boolean(owner) && String(owner).toLowerCase() === account.toLowerCase();
@@ -417,8 +430,14 @@ export function CreatorStudio() {
     setRoyaltyInput(row.royaltyPercent === null ? "" : String(row.royaltyPercent));
     // Default to the receiver currently onchain, not silently to this wallet.
     setRoyaltyReceiver(row.royaltyReceiver ?? account ?? "");
-    setRoyaltyReceiverConfirmed(false);
+    setRoyaltyReceiverConfirmedFor("");
     setConfirmDelist(null);
+  }
+
+  function royaltyConfirmKey(row: StudioCollection): string {
+    return row.address.toLowerCase() + ":" +
+      (row.royaltyReceiver?.toLowerCase() ?? "unknown") + ":" +
+      royaltyReceiver.trim().toLowerCase();
   }
 
   function persistProfileRetry(address: string, uri: string) {
@@ -429,12 +448,24 @@ export function CreatorStudio() {
     setProfileRetry(null);
     try { window.localStorage.removeItem("pluco:profile-contracturi-retry:v1"); } catch { /* ignore */ }
   }
+  /** Persist + surface an unknown-outcome lock for a submitted tx. */
+  function lockUnknownOutcome(hash: string, action: string) {
+    persistStudioLock(hash, action);
+    setUnknownLock({ hash, action });
+  }
+  function unknownLockNotice(): string | null {
+    return unknownLock
+      ? "A previous Studio transaction (" + unknownLock.action + ", " + unknownLock.hash + ") was submitted with unknown outcome. Check it on BaseScan and unlock above before sending another."
+      : null;
+  }
+
   /** Retry ONLY the failed contractURI step with the persisted published URI. */
   async function retryContractUri(row: StudioCollection) {
     if (!profileRetry || profileRetry.address.toLowerCase() !== row.address.toLowerCase()) return;
     if (busyRef.current || unknownLock) return;
     busyRef.current = true;
     setBusy("contracturi-" + row.address);
+    let submittedHash = "";
     try {
       const collection = await signerContract(row.address, COLLECTION_WRITE);
       const currentUri = String(await collection.contractURI.staticCall());
@@ -445,6 +476,7 @@ export function CreatorStudio() {
       }
       await collection.setContractURI.staticCall(profileRetry.uri);
       const tx = await collection.setContractURI(profileRetry.uri);
+      submittedHash = tx.hash;
       setTxHash(tx.hash);
       trackWalletActivity(account, "launch", "Set collection artwork (contractURI) on Base", tx.hash);
       const receipt = await waitForReceipt(tx);
@@ -459,6 +491,9 @@ export function CreatorStudio() {
       setNotice("Collection artwork is now set onchain (contractURI) — registry and uploads were not repeated.");
       await refresh(true);
     } catch (error) {
+      if (submittedHash && classifyTxError(error).kind === "receipt-timeout") {
+        lockUnknownOutcome(submittedHash, "contractURI");
+      }
       setNotice("contractURI retry did not complete: " + errorMessage(error, "transaction failed") + " The published URI is still saved for another retry.");
     } finally {
       busyRef.current = false;
@@ -467,6 +502,8 @@ export function CreatorStudio() {
   }
 
   async function saveProfile(row: StudioCollection) {
+    const locked = unknownLockNotice();
+    if (locked) { setNotice(locked); return; }
     if (!profileForm.logoFile && !profileForm.coverImage) {
       setNotice("Add the collection artwork (1:1) — the square icon shown on Base, OpenSea and wallets, separate from each token's artwork.");
       return;
@@ -476,6 +513,8 @@ export function CreatorStudio() {
     setBusy("profile-" + row.address);
     setNotice("");
     setTxHash("");
+    let submittedHash = "";
+    let submittedAction = "profile registry update";
     try {
       setNotice("Publishing collection profile…");
       const uri = await publishCollectionProfile(row.name, profileForm, collectionPageUrl(row.address));
@@ -483,11 +522,18 @@ export function CreatorStudio() {
       const registry = await signerContract(config.registry, REGISTRY_ABI);
       await registry.setMetadataURI.staticCall(row.address, uri);
       const tx = await registry.setMetadataURI(row.address, uri);
+      submittedHash = tx.hash;
       setTxHash(tx.hash);
       trackWalletActivity(account, "launch", "Update collection profile on Base", tx.hash);
       setNotice("Profile published. Confirming the registry update on Base…");
       const receipt = await waitForReceipt(tx);
-      if (!receipt || receipt.status !== 1) throw new Error("Registry update did not confirm.");
+      if (!receipt) {
+        lockUnknownOutcome(tx.hash, submittedAction);
+        setNotice("Registry update submitted (" + tx.hash + ") but unconfirmed, so its outcome is unknown. Studio actions stay locked until it resolves or you confirm you checked BaseScan — retrying could duplicate it.");
+        return;
+      }
+      if (receipt.status !== 1) { submittedHash = ""; throw new Error("Registry update reverted onchain."); }
+      submittedHash = "";
       // Same JSON on the collection contract itself (contractURI), so the
       // artwork shows on BaseScan, OpenSea and wallets — not only PLUCO.
       // Collections launched before contract metadata have no contractURI();
@@ -506,22 +552,40 @@ export function CreatorStudio() {
         setNotice("Collection profile updated. The square artwork, banner and links now show on PLUCO and onchain (contractURI).");
       } else {
         setNotice("Registry updated. Confirm setting the artwork onchain (contractURI) in your wallet…");
+        let uriSubmittedHash = "";
         try {
           await collection.setContractURI.staticCall(uri);
           const uriTx = await collection.setContractURI(uri);
+          uriSubmittedHash = uriTx.hash;
+          submittedHash = uriTx.hash;
+          submittedAction = "contractURI";
           setTxHash(uriTx.hash);
           trackWalletActivity(account, "launch", "Set collection artwork (contractURI) on Base", uriTx.hash);
           const uriReceipt = await waitForReceipt(uriTx);
-          if (!uriReceipt || uriReceipt.status !== 1) throw new Error("contractURI update did not confirm.");
+          if (!uriReceipt) {
+            lockUnknownOutcome(uriTx.hash, "contractURI");
+            persistProfileRetry(row.address, uri);
+            setNotice("Collection profile updated on PLUCO, but the contractURI transaction (" + uriTx.hash + ") is unconfirmed, so its outcome is unknown. Studio stays locked until it resolves or you confirm you checked BaseScan; the retry record is kept.");
+            await refresh(true);
+            return;
+          }
+          if (uriReceipt.status !== 1) { submittedHash = ""; throw new Error("contractURI update reverted onchain."); }
+          submittedHash = "";
           clearProfileRetry();
           setNotice("Collection profile updated. The square artwork, banner and links now show on PLUCO and onchain (contractURI) for BaseScan, OpenSea and wallets.");
         } catch (error) {
+          if (uriSubmittedHash && classifyTxError(error).kind === "receipt-timeout") {
+            lockUnknownOutcome(uriSubmittedHash, "contractURI");
+          }
           persistProfileRetry(row.address, uri);
           setNotice("Collection profile updated on PLUCO, but setting contractURI did not complete (" + errorMessage(error, "transaction failed") + "). Use “Retry contractURI only” below — it reuses the published profile URI and does not re-upload or re-update the registry.");
         }
       }
       await refresh(true);
     } catch (error) {
+      if (submittedHash && classifyTxError(error).kind === "receipt-timeout") {
+        lockUnknownOutcome(submittedHash, submittedAction);
+      }
       setNotice(errorMessage(error, "Could not update the collection profile."));
     } finally {
       busyRef.current = false;
@@ -544,11 +608,13 @@ export function CreatorStudio() {
       return;
     }
     if (
-      row.royaltyReceiver &&
-      royaltyReceiver.trim().toLowerCase() !== row.royaltyReceiver.toLowerCase() &&
-      !royaltyReceiverConfirmed
+      (!row.royaltyReceiver ||
+        royaltyReceiver.trim().toLowerCase() !== row.royaltyReceiver.toLowerCase()) &&
+      royaltyReceiverConfirmedFor !== royaltyConfirmKey(row)
     ) {
-      setNotice("Royalty receiver changed from the current onchain receiver (" + row.royaltyReceiver + "). Tick the confirmation below, then save again — future royalties would go to the new address.");
+      setNotice(row.royaltyReceiver
+        ? "Royalty receiver changed from the current onchain receiver (" + row.royaltyReceiver + "). Tick the confirmation below, then save again — future royalties would go to the new address."
+        : "The current royalty receiver could not be read (or is unset), so setting it to " + royaltyReceiver.trim() + " needs the confirmation below. Tick it, then save again — nothing was sent.");
       return;
     }
     await runTx(
@@ -566,12 +632,20 @@ export function CreatorStudio() {
           void refresh(true);
           throw new Error("Collection owner is now " + (freshOwner || "unreadable") + ", not this wallet. Nothing was sent — reconnect the owner wallet.");
         }
-        const freshReceiver = freshRoyalty ? String((freshRoyalty as [string, bigint])[0]) : null;
-        if (freshReceiver && row.royaltyReceiver &&
-            freshReceiver.toLowerCase() !== row.royaltyReceiver.toLowerCase() &&
+        if (!freshRoyalty) {
+          throw new Error("The current royalty receiver could not be re-read from Base (unknown), so this change cannot be confirmed against it. Nothing was sent — retry in a moment.");
+        }
+        const freshReceiver = String((freshRoyalty as [string, bigint])[0]);
+        const freshIsZero = freshReceiver.toLowerCase() === "0x0000000000000000000000000000000000000000";
+        if (!freshIsZero &&
+            freshReceiver.toLowerCase() !== (row.royaltyReceiver ?? "").toLowerCase() &&
             royaltyReceiver.trim().toLowerCase() !== freshReceiver.toLowerCase()) {
           void refresh(true);
           throw new Error("Royalty receiver changed onchain to " + freshReceiver + " since this page loaded. Review the refreshed value and confirm again — nothing was sent.");
+        }
+        if (freshIsZero && row.royaltyReceiver) {
+          void refresh(true);
+          throw new Error("Royalty receiver was cleared onchain since this page loaded. Review the refreshed value and confirm again — nothing was sent.");
         }
         const collection = await signerContract(row.address, COLLECTION_WRITE);
         const bps = BigInt(Math.round(percent * 100));
@@ -584,6 +658,8 @@ export function CreatorStudio() {
 
   /** Register an already-deployed collection (e.g. launch registration was rejected). */
   async function importCollection() {
+    const locked = unknownLockNotice();
+    if (locked) { setNotice(locked); return; }
     const target = importAddress.trim();
     if (!isAddress(target)) {
       setNotice("Enter a valid collection contract address to register.");
@@ -594,6 +670,8 @@ export function CreatorStudio() {
     setBusy("import");
     setNotice("");
     setTxHash("");
+    let submittedHash = "";
+    let submittedAction = "register collection";
     try {
       const config = await loadChainConfig();
       if (!config.registry) throw new Error("The PLUCO registry is not configured.");
@@ -644,11 +722,18 @@ export function CreatorStudio() {
       const registry = await signerContract(config.registry, REGISTRY_ABI);
       await registry.register.staticCall(target, name, importCategory.trim() || "Digital Art", metadataURI);
       const tx = await registry.register(target, name, importCategory.trim() || "Digital Art", metadataURI);
+      submittedHash = tx.hash;
       setTxHash(tx.hash);
       trackWalletActivity(account, "launch", "Register collection on Base", tx.hash);
       setNotice("Registration submitted. Waiting for Base confirmation…");
       const receipt = await waitForReceipt(tx);
-      if (!receipt || receipt.status !== 1) throw new Error("Registration did not confirm.");
+      if (!receipt) {
+        lockUnknownOutcome(tx.hash, submittedAction);
+        setNotice("Registration submitted (" + tx.hash + ") but unconfirmed, so its outcome is unknown. Studio actions stay locked until it resolves or you confirm you checked BaseScan — registering again could duplicate or revert.");
+        return;
+      }
+      if (receipt.status !== 1) { submittedHash = ""; throw new Error("Registration reverted onchain."); }
+      submittedHash = "";
       setImportAddress("");
       setImportName("");
       setImportProfile(EMPTY_PROFILE_FORM);
@@ -659,20 +744,41 @@ export function CreatorStudio() {
         // Best-effort contractURI so the 1:1 artwork also shows on
         // BaseScan/OpenSea/wallets; older contracts without it keep the
         // registry metadata, and registration already succeeded either way.
+        let uriSubmittedHash = "";
         try {
           const collection = await signerContract(target, COLLECTION_WRITE);
           await collection.setContractURI.staticCall(metadataURI);
           const uriTx = await collection.setContractURI(metadataURI);
+          uriSubmittedHash = uriTx.hash;
+          submittedHash = uriTx.hash;
+          submittedAction = "contractURI";
           trackWalletActivity(account, "launch", "Set collection artwork (contractURI) on Base", uriTx.hash);
-          await waitForReceipt(uriTx);
-          done += " Collection artwork also set onchain via contractURI.";
-        } catch {
-          done += " This contract does not accept contractURI, so artwork shows on PLUCO via the registry.";
+          const uriReceipt = await waitForReceipt(uriTx);
+          if (!uriReceipt) {
+            lockUnknownOutcome(uriTx.hash, "contractURI");
+            done += " The contractURI transaction (" + uriTx.hash + ") is unconfirmed, so whether the artwork is set onchain is unknown; Studio stays locked until it resolves or you confirm you checked BaseScan.";
+          } else if (uriReceipt.status !== 1) {
+            submittedHash = "";
+            done += " The contractURI transaction reverted, so artwork shows on PLUCO via the registry.";
+          } else {
+            submittedHash = "";
+            done += " Collection artwork also set onchain via contractURI.";
+          }
+        } catch (error) {
+          if (uriSubmittedHash && classifyTxError(error).kind === "receipt-timeout") {
+            lockUnknownOutcome(uriSubmittedHash, "contractURI");
+            done += " The contractURI transaction (" + uriSubmittedHash + ") was submitted but unconfirmed, so whether the artwork is set onchain is unknown; Studio stays locked until it resolves or you confirm you checked BaseScan.";
+          } else {
+            done += " This contract does not accept contractURI, so artwork shows on PLUCO via the registry.";
+          }
         }
       }
       setNotice(done);
       await refresh(true);
     } catch (error) {
+      if (submittedHash && classifyTxError(error).kind === "receipt-timeout") {
+        lockUnknownOutcome(submittedHash, submittedAction);
+      }
       setNotice(errorMessage(error, "Could not register that collection. It must be an ERC-721 contract; if it exposes owner(), only its owner can register it."));
     } finally {
       busyRef.current = false;
@@ -1394,19 +1500,21 @@ export function CreatorStudio() {
                                 <input
                                   value={royaltyReceiver}
                                   disabled={!isOwner}
-                                  onChange={(event) => { setRoyaltyReceiver(event.target.value); setRoyaltyReceiverConfirmed(false); }}
+                                  onChange={(event) => { setRoyaltyReceiver(event.target.value); setRoyaltyReceiverConfirmedFor(""); }}
                                   placeholder="0x…"
                                   className="focus-ring mt-2 h-11 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper"
                                 />
                               </label>
                             </div>
-                            {row.royaltyReceiver && royaltyReceiver.trim().toLowerCase() !== row.royaltyReceiver.toLowerCase() ? (
+                            {royaltyReceiver.trim() && (!row.royaltyReceiver || royaltyReceiver.trim().toLowerCase() !== row.royaltyReceiver.toLowerCase()) ? (
                               <label className="mt-3 flex items-start gap-2 text-[12px] leading-5 text-gold">
-                                <input type="checkbox" checked={royaltyReceiverConfirmed} disabled={!isOwner}
-                                  onChange={(event) => setRoyaltyReceiverConfirmed(event.target.checked)} className="mt-1" />
+                                <input type="checkbox" checked={royaltyReceiverConfirmedFor === royaltyConfirmKey(row)} disabled={!isOwner}
+                                  onChange={(event) => setRoyaltyReceiverConfirmedFor(event.target.checked ? royaltyConfirmKey(row) : "")} className="mt-1" />
                                 <span>
-                                  Receiver changed from the current onchain receiver ({shortAddress(row.royaltyReceiver)}).
-                                  I confirm future royalties should go to the new address above.
+                                  {row.royaltyReceiver
+                                    ? <>Receiver changed from the current onchain receiver ({shortAddress(row.royaltyReceiver)}).</>
+                                    : "Current receiver is unreadable or unset."}
+                                  {" "}I confirm future royalties should go to the new address above.
                                 </span>
                               </label>
                             ) : null}

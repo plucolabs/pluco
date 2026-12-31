@@ -237,14 +237,40 @@ export async function ensureWalletSupabaseSession(
 
 /** End the Supabase wallet session on this browser only (scope local:
  * disconnecting here must not revoke the wallet's sessions on other
- * devices). Called when the wallet disconnects. */
-export async function signOutWalletSupabaseSession(): Promise<void> {
-  clearLink();
+ * devices). Called when the wallet disconnects.
+ *
+ * `expectedAddress` binds the sign-out to the wallet that disconnected:
+ * this runs async (dynamic import), and a different wallet may have
+ * signed in meanwhile — its session/link must never be cleared by the
+ * previous wallet's disconnect. When the stored link or the session's
+ * own web3 identity names a different wallet, this is a no-op. When
+ * neither can prove the session is the expected wallet's, it is also
+ * left alone (fail closed for the other account). */
+export async function signOutWalletSupabaseSession(expectedAddress?: string | null): Promise<void> {
+  const expected = expectedAddress ? normalizeWalletAddress(expectedAddress) : null;
+  if (expectedAddress && !expected) return;
+  const link = expected ? readLink() : null;
+  if (expected && link && link.address !== expected) return;
   try {
     const { supabaseBrowser } = await import("@/lib/supabase");
-    await supabaseBrowser().auth.signOut({ scope: "local" });
+    const supabase = supabaseBrowser();
+    const { data } = expected ? await supabase.auth.getSession() : { data: { session: null } };
+    if (expected && data.session) {
+      const sessionWallet = walletIdentityAddress(
+        data.session.user.identities as unknown as
+          | { id?: string | null; provider?: string | null; identity_data?: Record<string, unknown> | null }[]
+          | undefined,
+      );
+      if (sessionWallet !== expected && !(sessionWallet === null && link?.address === expected)) return;
+      if (link && !walletLinkMatches(link, expected, data.session.user.id)) return;
+    } else if (expected && !link) {
+      return;
+    }
+    clearLink();
+    await supabase.auth.signOut({ scope: "local" });
   } catch {
-    // Nothing to sign out of, or the network is unavailable: local link is cleared.
+    // Network unavailable: keep the link so a later disconnect can retry
+    // the guarded sign-out instead of orphaning the session silently.
   }
 }
 

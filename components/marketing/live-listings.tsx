@@ -32,7 +32,7 @@ const marketInterface = new Interface([
   "function updatePrice(uint256 listingId,uint256 price)",
 ]);
 
-const filters = ["All", "Digital art", "Photography", "Music", "Generative"];
+const filters = ["All", "Digital Art", "Photography", "Music", "Gaming", "PFPs", "Generative", "3D", "Animation", "Collectibles"];
 const NFT_PREFLIGHT_ABI = [
   "function ownerOf(uint256 tokenId) view returns (address)",
   "function getApproved(uint256 tokenId) view returns (address)",

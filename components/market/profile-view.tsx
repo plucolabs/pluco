@@ -17,6 +17,7 @@ import { mergeOwnedWithListings, readOwnedItems, type OwnedItemsResult } from "@
 import { GatewayImg } from "@/components/ui/gateway-img";
 import { useWatchlist } from "@/lib/watchlist";
 import { loadOffers, asMarketOffer } from "@/lib/market/offers";
+import { formatPaymentAmount } from "@/lib/contracts";
 import { readCollectionOffers } from "@/lib/market/collection-chain";
 import { loadChainConfig } from "@/lib/chain-config";
 import { catalogCountDisplay, profileOffers, splitFavorites } from "@/lib/market/structure-core";
@@ -440,7 +441,7 @@ export function ProfileView() {
                       <ul className="mt-3 divide-y divide-line border border-line">
                         {rows.map((offer) => (
                           <li key={offer.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5">
-                            <span className="num text-[13.5px] font-semibold text-paper">{formatEth(offer.priceEth)} ETH</span>
+                            <span className="num text-[13.5px] font-semibold text-paper">{offer.priceEth !== null ? formatEth(offer.priceEth) + " ETH" : offer.amount ? formatPaymentAmount(BigInt(offer.amount), offer.paymentToken) : "—"}</span>
                             {offer.tokenId !== null && offer.itemId ? (
                               <Link href={"/items/" + encodeURIComponent(offer.itemId) + "/"} className="inline-flex min-h-11 items-center text-[13px] text-body hover:text-paper hover:underline">
                                 {offer.collectionName} <span className="num text-faint">#{offer.tokenId}</span>

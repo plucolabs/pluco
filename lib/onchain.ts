@@ -143,9 +143,9 @@ export type ChainListing = {
   priceAmount: string;
   paymentToken: string;
   paymentSymbol: "ETH" | "USDC" | null;
-  /** ETH listings only; empty string for ERC-20 listings. */
-  priceWei: string;
-  priceEth: string;
+  /** ETH listings only; null for ERC-20 listings (never "" — BigInt("") throws). */
+  priceWei: string | null;
+  priceEth: string | null;
   tokenURI: string;
 };
 
@@ -436,8 +436,8 @@ async function resolveTradableListings(
       priceAmount: row.price.toString(),
       paymentToken: row.paymentToken,
       paymentSymbol: paymentTokenInfo(row.paymentToken).symbol,
-      priceWei: eth ? row.price.toString() : "",
-      priceEth: eth ? formatEther(row.price) : "",
+      priceWei: eth ? row.price.toString() : null,
+      priceEth: eth ? formatEther(row.price) : null,
       tokenURI: String(uri ?? ""),
     }];
   });

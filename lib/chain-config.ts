@@ -132,8 +132,9 @@ export function loadChainConfig(options: { retry?: boolean } = {}): Promise<AppC
 
   inFlight = (async () => {
     const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
+    const configUrl = typeof window === "undefined" ? "https://pluco.vectolith.workers.dev" + basePath + "/config.json" : basePath + "/config.json";
     try {
-      const res = await fetch(basePath + "/config.json", { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+      const res = await fetch(configUrl, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
       if (!res.ok) throw new Error("config.json responded " + res.status);
       const file = (await res.json()) as Partial<ChainConfig> & RawContractsConfig & Record<string, unknown>;
       const config = finalize({

@@ -4,6 +4,7 @@ import { TokenDetail } from "@/components/market/token-detail";
 import { CURATED_TOKENS, tokenBySlug, tokenPagePath, tokenSlug } from "@/lib/tokens";
 import { absoluteUrl, serializeJsonLd } from "@/lib/seo";
 
+export const dynamicParams = false;
 export function generateStaticParams() {
   return CURATED_TOKENS.map((token) => ({ symbol: tokenSlug(token) }));
 }
@@ -11,7 +12,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ symbol: string }> }): Promise<Metadata> {
   const { symbol } = await params;
   const token = tokenBySlug(symbol);
-  if (!token) return {};
+  if (!token) return { robots: { index: false, follow: false } };
   const title = `${token.name} (${token.symbol}) price on Base`;
   const description = `Live ${token.symbol} price, chart, liquidity, volume and market cap on Base — and swap ${token.symbol} in your wallet on PLUCO.`;
   const path = tokenPagePath(token);

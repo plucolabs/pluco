@@ -595,17 +595,19 @@ export default function LaunchPage() {
   }, [pendingList, account, provider]);
 
   function formMatchesPending(record: PendingRegistration): boolean {
-    return (
-      name.trim() === record.name &&
-      symbol.trim().toUpperCase() === record.summary.symbol &&
-      supply === record.summary.supply &&
-      price === record.summary.price &&
-      perWallet === record.summary.perWallet &&
-      feeBps === record.summary.feeBps &&
-      treasury.toLowerCase() === record.summary.treasury.toLowerCase() &&
-      royaltyAddress.toLowerCase() === record.summary.royaltyReceiver.toLowerCase() &&
-      category === record.category
-    );
+    // Same normalized fingerprint as the launched-collection guard, so
+    // reformatting a number cannot evade either duplicate check.
+    return currentFingerprint === launchFingerprint({
+      name: record.name,
+      symbol: record.summary.symbol,
+      supply: record.summary.supply,
+      price: record.summary.price,
+      perWallet: record.summary.perWallet,
+      feeBps: record.summary.feeBps,
+      treasury: record.summary.treasury,
+      royaltyReceiver: record.summary.royaltyReceiver,
+      category: record.category,
+    });
   }
 
   async function deploy() {

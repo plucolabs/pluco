@@ -164,7 +164,11 @@ form[role="search"] button::after {
   background:
     var(--glass-fill) padding-box,
     var(--glass-edge-gradient) border-box !important;
-  border-color: transparent !important;
+  /* Not !important: layered border utilities (selected border-paper,
+     hover:/focus: border-line-strong) must win over this components-layer
+     default, or state borders on glass panels never show. The gradient
+     border-box layer above still paints where no utility sets a colour. */
+  border-color: transparent;
   box-shadow: var(--glass-sheen), var(--glass-shadow);
 }
 
@@ -202,7 +206,7 @@ form[role="search"] button::after {
   background:
     radial-gradient(120% 90% at 25% 0%, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0) 60%),
     linear-gradient(180deg, rgba(26, 26, 29, 0.90), rgba(14, 14, 16, 0.82)) !important;
-  border-color: rgba(255, 255, 255, 0.18) !important;
+  border-color: rgba(255, 255, 255, 0.18); /* see bg-surface note: state borders win */
   box-shadow: var(--glass-sheen);
 }
 .skeleton { background: rgba(255,255,255,.14) !important; }

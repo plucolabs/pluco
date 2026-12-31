@@ -8,7 +8,7 @@
  * chain + account re-asserted before signing.
  */
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { BrowserProvider, Contract, Interface, ZeroAddress, formatUnits, getAddress, parseUnits, type Eip1193Provider, type Signer } from "ethers";
 import { ExternalLink, Loader2, Send } from "lucide-react";
 import { BitcoinSend } from "@/components/account/bitcoin-send";
@@ -34,7 +34,7 @@ import {
   tokenAmountUsd,
   usdToTokenAmount,
 } from "@/lib/wallet/send-helpers";
-import { recordWalletActivity, updateWalletActivity } from "@/lib/wallet/activity";
+import { UNKNOWN_SEND_CHECKED, loadWalletActivity, recordWalletActivity, unknownSendLock, updateWalletActivity } from "@/lib/wallet/activity";
 import { formatTokenPrice } from "@/lib/token-prices";
 
 export type WalletSendAsset = {
@@ -209,10 +209,14 @@ function EvmAssetSend({
   asset,
   account,
   onSent,
+  onLockChange,
 }: {
   asset: WalletSendAsset;
   account: string;
   onSent: () => void | Promise<void>;
+  /** Reports busy/review/unknown so the asset picker can lock: switching
+   * asset remounts this form and would drop that state. */
+  onLockChange?: (locked: boolean) => void;
 }) {
   const { provider, chainId, switchChain } = useWallet();
   const chain = evmChainById(asset.chainId);
@@ -230,12 +234,22 @@ function EvmAssetSend({
   const [txHash, setTxHash] = useState<string | null>(null);
   // Outcome-unknown lock: a send was attempted and may still confirm.
   // Signing stays locked until the user confirms they checked.
-  const [unknownOutcome, setUnknownOutcome] = useState<{ hash: string | null } | null>(null);
+  // Restore a persisted outcome-unknown lock (activity store) so a
+  // remount/reload cannot bypass it; hash-less unknowns are session-only.
+  const [unknownOutcome, setUnknownOutcome] = useState<{ hash: string | null; chainId?: number } | null>(() => {
+    const persisted = unknownSendLock(loadWalletActivity(account));
+    return persisted ? { hash: persisted.txHash, chainId: persisted.chainId } : null;
+  });
   const inFlight = useRef(false);
   const formId = useId();
   const recipientId = formId + "-recipient";
   const warningId = formId + "-recipient-warning";
   const failureId = formId + "-failure";
+  const pickerLocked = busy || Boolean(review) || Boolean(unknownOutcome);
+  useEffect(() => {
+    onLockChange?.(pickerLocked);
+    return () => onLockChange?.(false);
+  }, [pickerLocked, onLockChange]);
   const liveWarning = recipient.trim()
     ? recipientWarning(recipient.trim(), { self: account, knownContracts: knownContractsFor(asset) })
     : null;
@@ -388,14 +402,26 @@ function EvmAssetSend({
       const classified = classifyTxError(cause, "The transfer did not go through.");
       if (classified.kind === "receipt-timeout") {
         // Outcome unknown (hash may be unknown too): lock signing.
-        setUnknownOutcome({ hash: classified.txHash });
+        setUnknownOutcome({ hash: classified.txHash, chainId: review.chainId });
         if (classified.txHash) setTxHash(classified.txHash);
       }
       if (classified.txHash) {
         setTxHash(classified.txHash);
-        updateWalletActivity(account, review.chainId, classified.txHash, {
-          status: classified.kind === "receipt-timeout" ? "unknown" : "failed",
-        });
+        if (classified.kind === "receipt-timeout" &&
+            !loadWalletActivity(account).some((row) => row.chainId === review.chainId && row.txHash.toLowerCase() === classified.txHash!.toLowerCase())) {
+          // Persist the lock even when onSubmitted never fired.
+          recordWalletActivity(account, {
+            kind: "send",
+            label: "Send " + review.amount + " " + review.symbol + " on " + chainName,
+            chainId: review.chainId,
+            txHash: classified.txHash,
+            status: "unknown",
+          });
+        } else {
+          updateWalletActivity(account, review.chainId, classified.txHash, {
+            status: classified.kind === "receipt-timeout" ? "unknown" : "failed",
+          });
+        }
       }
       if (classified.kind === "rejected") {
         setFailure("Signature cancelled in your wallet. Nothing was sent.");
@@ -616,7 +642,14 @@ function EvmAssetSend({
       {unknownOutcome ? (
         <div role="alert" className="max-w-[520px] rounded-lg border border-red-400/25 bg-red-400/[.06] p-3 text-[12px] leading-5 text-red-200">
           <span className="break-all">Transfer submitted, outcome unknown — check the {chainName} explorer before retrying. Sending stays locked until you confirm you checked.{unknownOutcome.hash ? " Tx: " + unknownOutcome.hash : ""}</span>
-          <button type="button" onClick={() => setUnknownOutcome(null)} className="mt-2 flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked the explorer — unlock</button>
+          <button type="button" onClick={() => {
+            // Persist the unlock so the restored lock does not reappear
+            // on the next mount; the row itself stays outcome-unknown.
+            if (unknownOutcome.hash) {
+              updateWalletActivity(account, unknownOutcome.chainId ?? asset.chainId, unknownOutcome.hash, { settlement: UNKNOWN_SEND_CHECKED });
+            }
+            setUnknownOutcome(null);
+          }} className="mt-2 flex min-h-11 items-center rounded-full border border-line px-3.5 text-[11px] text-paper">I checked the explorer — unlock</button>
         </div>
       ) : null}
       {failure ? <p id={failureId} role="alert" className="max-w-[520px] break-words text-[12px] leading-5 text-gold">{failure}</p> : null}
@@ -649,6 +682,7 @@ export function WalletSend({
     signBitcoinHash,
   } = useWallet();
   const [selectedKey, setSelectedKey] = useState("");
+  const [pickerLocked, setPickerLocked] = useState(false);
   const selected = useMemo(
     () => assets.find((asset) => asset.key === selectedKey) ?? assets[0] ?? null,
     [assets, selectedKey],
@@ -675,8 +709,9 @@ export function WalletSend({
         Asset
         <select
           value={selected?.key ?? ""}
-          onChange={(event) => setSelectedKey(event.target.value)}
-          className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+          disabled={pickerLocked}
+          onChange={(event) => { if (!pickerLocked) setSelectedKey(event.target.value); }}
+          className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper disabled:opacity-60"
         >
           {assets.map((asset) => (
             <option key={asset.key} value={asset.key}>
@@ -697,6 +732,7 @@ export function WalletSend({
             signHash={signBitcoinHash}
             unavailable={bitcoinUnavailable}
             onSent={onSent}
+            onLockChange={setPickerLocked}
           />
         ) : (
           <p role="status" className="mt-3 max-w-[520px] rounded-lg border border-line bg-ink px-3 py-2 text-[12px] leading-5 text-body">
@@ -704,7 +740,7 @@ export function WalletSend({
           </p>
         )
       ) : selected ? (
-        <EvmAssetSend key={selected.key + ":" + account} asset={selected} account={account} onSent={onSent} />
+        <EvmAssetSend key={selected.key + ":" + account} asset={selected} account={account} onSent={onSent} onLockChange={setPickerLocked} />
       ) : null}
       {!bitcoinAddress && bitcoinUnavailable ? (
         <p className="mt-3 text-[11px] leading-5 text-faint">

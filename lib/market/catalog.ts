@@ -203,7 +203,7 @@ export async function loadCatalog(limit = 220): Promise<Catalog> {
     const registered = nameByAddress.get(key);
     const existing = byToken.get(id);
     const eth = listing.paymentSymbol === "ETH";
-    const price = eth ? Number(listing.priceEth) : null;
+    const price = eth && listing.priceEth !== null ? Number(listing.priceEth) : null;
     // A token can carry more than one listing. ETH and ERC-20 prices are
     // not comparable without a feed: an ETH listing is primary, otherwise
     // the cheapest exact amount within the same payment token wins.
@@ -376,7 +376,7 @@ export async function loadItemProbe(id: string, signal?: AbortSignal): Promise<P
       tokenId,
       name: meta.name ?? baseName + " #" + tokenIdText,
       image: meta.image,
-      priceEth: listing && listing.paymentSymbol === "ETH" ? Number(listing.priceEth) : null,
+      priceEth: listing && listing.paymentSymbol === "ETH" && listing.priceEth !== null ? Number(listing.priceEth) : null,
       priceWei: listing && listing.paymentSymbol === "ETH" ? listing.priceWei : null,
       paymentToken: listing?.paymentToken ?? null,
       priceAmount: listing?.priceAmount ?? null,

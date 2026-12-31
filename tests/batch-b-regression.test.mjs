@@ -255,7 +255,7 @@ test("mintFeeBlockReason: bigint fee over 100% and zero treasury block", () => {
 test("enforcing CSP subset rides alongside report-only full policy", () => {
   assert.equal(
     buildEnforcingCspSubset(),
-    "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+    "script-src-attr 'none'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
   );
   const headers = cspResponseHeaders("full-policy", false);
   assert.deepEqual(headers, [

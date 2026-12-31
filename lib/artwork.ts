@@ -1,5 +1,92 @@
+import { parsePublicHttpsUrl } from "./market/uri.ts";
+
 export const ARTWORK_BUCKET = "pluco-artwork";
 export const MAX_ARTWORK_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Decoded-dimension caps. A 10 MB file can still be a decompression
+ * bomb (a tiny PNG header claiming 100,000×100,000), so byte size alone
+ * does not bound decode memory in browsers, canvases or marketplaces.
+ */
+export const MAX_IMAGE_DIMENSION = 12_000;
+export const MAX_IMAGE_PIXELS = 64_000_000;
+
+/** Blocking reason when decoded dimensions exceed the caps, else null. */
+export function imageDimensionIssue(width: number, height: number): string | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return "The selected image has unreadable dimensions. Choose a real PNG, JPEG, WebP or GIF image.";
+  }
+  if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION || width * height > MAX_IMAGE_PIXELS) {
+    return "The selected image is " + width + "×" + height + ", over the " +
+      MAX_IMAGE_DIMENSION.toLocaleString("en-US") + "px-per-side / " +
+      Math.round(MAX_IMAGE_PIXELS / 1_000_000) + " megapixel limit. Resize it and choose it again.";
+  }
+  return null;
+}
+
+/**
+ * Pixel dimensions from the image header alone (PNG IHDR, GIF logical
+ * screen, JPEG SOF, WebP VP8/VP8L/VP8X), so an oversized image is
+ * rejected before anything decodes it. Null when the sampled header
+ * does not carry them (e.g. a JPEG whose SOF sits past the sample).
+ */
+export function imageDimensionsFromHeader(
+  header: Uint8Array,
+  mimeType: string,
+): { width: number; height: number } | null {
+  const u16be = (at: number) => (header[at] << 8) | header[at + 1];
+  const u16le = (at: number) => header[at] | (header[at + 1] << 8);
+  const u24le = (at: number) => header[at] | (header[at + 1] << 8) | (header[at + 2] << 16);
+  const u32be = (at: number) =>
+    header[at] * 0x1000000 + ((header[at + 1] << 16) | (header[at + 2] << 8) | header[at + 3]);
+  const u32le = (at: number) =>
+    header[at] + header[at + 1] * 0x100 + header[at + 2] * 0x10000 + header[at + 3] * 0x1000000;
+  if (mimeType === "image/png") {
+    if (header.length < 24) return null;
+    // IHDR chunk type at bytes 12-15, width/height big-endian at 16/20.
+    if (String.fromCharCode(header[12], header[13], header[14], header[15]) !== "IHDR") return null;
+    return { width: u32be(16), height: u32be(20) };
+  }
+  if (mimeType === "image/gif") {
+    if (header.length < 10) return null;
+    return { width: u16le(6), height: u16le(8) };
+  }
+  if (mimeType === "image/jpeg") {
+    let at = 2; // past SOI (FF D8), already sniff-verified
+    while (at + 4 <= header.length) {
+      if (header[at] !== 0xff) return null;
+      let marker = header[at + 1];
+      while (marker === 0xff && at + 2 < header.length) { at += 1; marker = header[at + 1]; }
+      if (marker === 0xd9 || marker === 0xda) return null; // EOI / SOS: no SOF found
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { at += 2; continue; }
+      const segmentLength = u16be(at + 2);
+      if (segmentLength < 2) return null;
+      const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (isSof) {
+        if (at + 9 > header.length) return null;
+        return { width: u16be(at + 7), height: u16be(at + 5) };
+      }
+      at += 2 + segmentLength;
+    }
+    return null;
+  }
+  if (mimeType === "image/webp") {
+    if (header.length < 30) return null;
+    const chunk = String.fromCharCode(header[12], header[13], header[14], header[15]);
+    if (chunk === "VP8X") return { width: u24le(24) + 1, height: u24le(27) + 1 };
+    if (chunk === "VP8L") {
+      if (header[20] !== 0x2f) return null;
+      const bits = u32le(21);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    if (chunk === "VP8 ") {
+      if (header[23] !== 0x9d || header[24] !== 0x01 || header[25] !== 0x2a) return null;
+      return { width: u16le(26) & 0x3fff, height: u16le(28) & 0x3fff };
+    }
+    return null;
+  }
+  return null;
+}
 
 /**
  * Per-account upload quota (client-enforced before upload; the matching
@@ -216,13 +303,11 @@ export type CollectionProfileMetadata = {
 function profileUrl(value: string | undefined, label: string): string | undefined {
   const text = (value ?? "").trim();
   if (!text) return undefined;
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
-    throw new Error(label + " must be a full https:// URL.");
-  }
-  if (url.protocol !== "https:") throw new Error(label + " must be a full https:// URL.");
+  // Public https only: no credentials, localhost, single-label intranet
+  // names or private/reserved IP literals — a published profile must
+  // never point wallets/marketplaces at an internal address.
+  const url = parsePublicHttpsUrl(text);
+  if (!url) throw new Error(label + " must be a full public https:// URL.");
   return url.toString();
 }
 
@@ -252,7 +337,14 @@ export function buildCollectionProfile(input: CollectionProfileInput): Collectio
   if (externalLink) profile.external_link = externalLink;
   if (twitter) profile.twitter = twitter;
   const discord = profileUrl(input.discord, "Discord");
-  if (discord) profile.discord = discord;
+  if (discord) {
+    // Host-allowlisted like Instagram/Telegram: a "Discord" button must
+    // never point at a lookalike host. Same list the profile reader
+    // accepts, so a published link is never dropped on read-back.
+    if (!["discord.com", "www.discord.com", "discord.gg"].includes(new URL(discord).hostname.toLowerCase()))
+      throw new Error("Enter a full https://discord.gg/ invite or https://discord.com/ URL.");
+    profile.discord = discord;
+  }
   // Social links are host-allowlisted at publish time too, so a profile
   // can never point an "Instagram" button at a lookalike host.
   const instagram = (input.instagram ?? "").trim().replace(/^@/, "");
@@ -304,7 +396,7 @@ export function validateArtworkFile(
   if (file.size <= 0) return "The selected image is empty.";
   if (file.size > MAX_ARTWORK_BYTES) return "The image must be 10 MB or smaller.";
   if (header !== undefined && header !== null) {
-    const blocked = blockedUploadContentReason(header);
+    const blocked = blockedUploadContentReason(header.subarray(0, 8192));
     if (blocked) {
       return "This file was blocked by upload moderation: its contents look like " + blocked +
         ". Choose a real PNG, JPEG, WebP or GIF image.";
@@ -312,6 +404,11 @@ export function validateArtworkFile(
     const sniffed = sniffArtworkImageType(header);
     if (sniffed !== file.type) {
       return "The selected file's contents do not match its declared image type, so it was not uploaded. Choose a real PNG, JPEG, WebP or GIF image.";
+    }
+    const dimensions = imageDimensionsFromHeader(header, file.type);
+    if (dimensions) {
+      const issue = imageDimensionIssue(dimensions.width, dimensions.height);
+      if (issue) return issue;
     }
   }
   return null;
@@ -332,7 +429,7 @@ export async function validateArtworkFileContents(
   if (basic) return basic;
   let header: Uint8Array;
   try {
-    header = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
+    header = new Uint8Array(await file.slice(0, 262_144).arrayBuffer());
   } catch {
     return "The selected image could not be read. Choose it again.";
   }
@@ -354,7 +451,7 @@ export function buildArtworkMetadata(
   if (!title) throw new Error("Enter a title for the piece.");
   if (title.length > 100) throw new Error("The title must be 100 characters or fewer.");
   if (description.length > 1000) throw new Error("The description must be 1,000 characters or fewer.");
-  if (!/^https:\/\//i.test(image)) throw new Error("The uploaded artwork URL is invalid.");
+  if (!parsePublicHttpsUrl(image)) throw new Error("The uploaded artwork URL is invalid.");
   const metadata: ArtworkMetadata = {
     name: title,
     description: description.trim(),

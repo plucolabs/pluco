@@ -25,7 +25,7 @@ test("evidence URIs resolve to a fetchable URL only for allowed schemes", () => 
   const arId = "a".repeat(43);
   assert.equal(resolveEvidenceUri("ar://" + arId), "https://arweave.net/" + arId);
   // Placeholder / malformed shapes and non-public https are rejected.
-  assert.equal(resolveEvidenceUri("ipfs://QmHash/claim.json"), "");
+  assert.equal(resolveEvidenceUri("ipfs://Qm111/claim.json"), "");
   assert.equal(resolveEvidenceUri("ipfs://pluco/claim.json"), "");
   assert.equal(resolveEvidenceUri("ar://abc123"), "");
   assert.equal(resolveEvidenceUri("ar://" + "a".repeat(42)), "");

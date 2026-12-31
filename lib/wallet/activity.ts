@@ -168,6 +168,25 @@ export function trackWalletActivity(
   }
 }
 
+/** Settlement marker written when the user confirms they checked the
+ * explorer for an outcome-unknown send and unlocks signing. The row
+ * stays `unknown` (its true outcome is still the explorer's to say),
+ * but it no longer locks. */
+export const UNKNOWN_SEND_CHECKED = "Checked on explorer by user; signing unlocked.";
+
+/**
+ * The persisted outcome-unknown send lock for an account, if any: the
+ * newest send row still `unknown` and not yet checked/unlocked. Lets
+ * the send surface restore its lock after a remount/reload instead of
+ * trusting component state alone. Hash-less unknowns cannot be stored
+ * here (rows are keyed by hash) and remain session-only.
+ */
+export function unknownSendLock(rows: WalletActivity[]): WalletActivity | null {
+  return rows.find(
+    (row) => row.kind === "send" && row.status === "unknown" && row.settlement !== UNKNOWN_SEND_CHECKED,
+  ) ?? null;
+}
+
 /** Rows reconciliation should poll: pending or outcome-unknown. */
 export function reconcilableActivity(rows: WalletActivity[]): WalletActivity[] {
   return rows.filter((row) => row.status === "pending" || row.status === "unknown");

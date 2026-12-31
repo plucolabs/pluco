@@ -43,21 +43,42 @@ export function nextFromSearch(search: string, fallback = "/"): string {
   }
 }
 
-/** Normalized fingerprint of a launch form; identical form = identical print. */
+/** Integer text normalized ("0100" = "100"); non-integers pass through trimmed. */
+function normalizedInt(value: string): string {
+  const text = value.trim();
+  return /^\d+$/.test(text) ? BigInt(text).toString() : text;
+}
+
+/** Decimal text normalized ("0.0050" = ".005" = "0.005", "1." = "1"). */
+function normalizedDecimal(value: string): string {
+  const text = value.trim();
+  const match = /^(\d*)(?:\.(\d*))?$/.exec(text);
+  if (!match || (!match[1] && !match[2])) return text;
+  const whole = (match[1] || "0").replace(/^0+(?=\d)/, "");
+  const frac = (match[2] ?? "").replace(/0+$/, "");
+  return frac ? whole + "." + frac : whole;
+}
+
+/**
+ * Normalized fingerprint of a launch form; identical form = identical
+ * print. Normalization is semantic, not just trim/case: reformatting a
+ * number ("0100", "0.0050") or collapsing name whitespace must not
+ * evade the duplicate-launch guard for the same collection.
+ */
 export function launchFingerprint(fields: {
   name: string; symbol: string; supply: string; price: string; perWallet: string;
   feeBps: string; treasury: string; royaltyReceiver: string; category: string;
 }): string {
   return [
-    fields.name.trim().toLowerCase(),
+    fields.name.trim().replace(/\s+/g, " ").toLowerCase(),
     fields.symbol.trim().toUpperCase(),
-    fields.supply.trim(),
-    fields.price.trim(),
-    fields.perWallet.trim(),
-    fields.feeBps.trim(),
+    normalizedInt(fields.supply),
+    normalizedDecimal(fields.price),
+    normalizedInt(fields.perWallet),
+    normalizedInt(fields.feeBps),
     fields.treasury.trim().toLowerCase(),
     fields.royaltyReceiver.trim().toLowerCase(),
-    fields.category.trim().toLowerCase(),
+    fields.category.trim().replace(/\s+/g, " ").toLowerCase(),
   ].join("|");
 }
 

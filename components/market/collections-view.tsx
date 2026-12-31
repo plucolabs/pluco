@@ -123,7 +123,7 @@ export function CollectionsView() {
           <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setVisibleCount(36); }}
             placeholder="Search by name or contract address"
             aria-label="Search collections"
             className="h-11 w-full rounded-full border border-line bg-surface pl-11 pr-4 text-[13.5px] text-paper outline-none placeholder:text-mute focus:border-line-strong"
@@ -134,7 +134,7 @@ export function CollectionsView() {
           Sort
           <select
             value={sort}
-            onChange={(e) => setSort(e.target.value as Sort)}
+            onChange={(e) => { setSort(e.target.value as Sort); setVisibleCount(36); }}
             aria-label="Sort collections"
             className="h-11 rounded-full border border-line bg-surface px-4 text-[13px] text-paper outline-none focus:border-line-strong"
           >
@@ -151,7 +151,7 @@ export function CollectionsView() {
             key={c}
             type="button"
             aria-pressed={category === c}
-            onClick={() => setCategory(c)}
+            onClick={() => { setCategory(c); setVisibleCount(36); }}
             className={cn(
               "focus-ring inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-4 py-2 text-[12.5px] font-medium transition",
               category === c

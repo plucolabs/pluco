@@ -33,7 +33,7 @@ test("V1 sale math caps royalty at gross and flags the underflow revert", () => 
 
 test("metadata hrefs allow only https and ipfs", () => {
   assert.equal(safeMetadataHref("https://example.com/meta.json"), "https://example.com/meta.json");
-  assert.match(safeMetadataHref("ipfs://bafyexample/meta.json"), /^https:\/\//);
+  assert.match(safeMetadataHref("ipfs://bafyaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/meta.json"), /^https:\/\//);
   for (const bad of ["http://example.com/x", "javascript:alert(1)", "data:text/html,hi", "", "  "]) {
     assert.equal(safeMetadataHref(bad), "");
   }

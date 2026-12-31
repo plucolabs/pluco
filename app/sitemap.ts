@@ -71,7 +71,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         priority: 0.6,
         // registeredAt is the real onchain registration time; omit it when
         // the registry did not report a usable one.
-        ...(collection.registeredAt > 0
+        ...(collection.registeredAt > 0 && collection.registeredAt <= Date.now()/1000
           ? { lastModified: new Date(collection.registeredAt * 1000) }
           : {}),
       });

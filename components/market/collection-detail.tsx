@@ -73,7 +73,7 @@ import {
 } from "@/lib/market/collection-chain";
 import { readMarketActivity } from "@/lib/market/activity";
 import { useLifetimeIndex } from "@/lib/market/indexer";
-import { loadOffers } from "@/lib/market/offers";
+import { bestOffersByCurrency, loadOffers, sortOffersForDisplay } from "@/lib/market/offers";
 import type { ActivityEvent, MarketItem, Offer } from "@/lib/market/types";
 import { ItemGrid } from "@/components/market/item-card";
 import { WatchButton } from "@/components/market/watch-button";
@@ -325,13 +325,22 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   const offers = useMemo(
     // Offers config-disabled: no offer rows (browser-local records are not
     // bids) and no best-offer stat anywhere on this page.
-    () => (offersEnabled === false ? [] : [...(chainOffers ?? []), ...localOffers].sort((a, b) => (b.priceEth ?? -1) - (a.priceEth ?? -1))),
+    () => (offersEnabled === false ? [] : sortOffersForDisplay([...(chainOffers ?? []), ...localOffers])),
     [chainOffers, localOffers, offersEnabled]
   );
-  const bestOfferRow = offers.length ? offers[0] : null;
-  const bestOffer = offersEnabled === false ? null : bestOfferRow ? bestOfferRow.priceEth : summary?.topOfferEth ?? null;
+  // Offers are per-token (or collection-wide for local records) and per
+  // currency: ETH and USDC bids cannot be ranked against each other, and
+  // a bid on one token is not a collection-wide floor. The stat names
+  // the token and currency it actually shows.
+  const bestByCurrency = bestOffersByCurrency(offers);
+  const bestOfferRow = offersEnabled === false ? null : bestByCurrency.eth ?? bestByCurrency.usdc ?? bestByCurrency.other;
+  const bestOffer = bestOfferRow ? bestOfferRow.priceEth : offersEnabled === false ? null : summary?.topOfferEth ?? null;
   const bestOfferSource = bestOfferRow
-    ? bestOfferRow.source === "local" ? "this browser only, not onchain" : "onchain"
+    ? [
+        bestOfferRow.tokenId !== null ? "on #" + bestOfferRow.tokenId : "any item",
+        bestOfferRow.source === "local" ? "this browser only, not onchain" : "onchain",
+        bestByCurrency.eth && bestByCurrency.usdc ? "USDC offers also open" : null,
+      ].filter(Boolean).join(" · ")
     : null;
 
   const saleStats = useMemo(
@@ -649,7 +658,11 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           </Stat>
           {offersEnabled === false ? null : (
             <Stat label="Best offer" icon={STAT_ICONS.bestOffer} hint={bestOfferSource ?? undefined}>
-              {bestOffer === null ? "—" : <><EthIcon size={12} className="text-accent-2" />{formatEth(bestOffer)} ETH</>}
+              {bestOffer !== null
+                ? <><EthIcon size={12} className="text-accent-2" />{formatEth(bestOffer)} ETH</>
+                : bestOfferRow?.amount
+                  ? formatPaymentAmount(BigInt(bestOfferRow.amount), bestOfferRow.paymentToken)
+                  : "—"}
             </Stat>
           )}
           <Stat
@@ -966,7 +979,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
                 <p className="mx-auto mt-2 max-w-[440px] text-[13px] leading-6 text-mute">
                   {chainOffers === null
                     ? "The onchain offer book is not enabled for this deployment yet."
-                    : "Offers placed on items in this collection appear here, best first."}
+                    : "Offers placed on items in this collection appear here, grouped by currency, best first in each."}
                 </p>
               </EmptyState>
             )}

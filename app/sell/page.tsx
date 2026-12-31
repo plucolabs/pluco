@@ -60,6 +60,9 @@ type Preview = {
   existingListingId: string | null;
   existingSeller: string | null;
   existingPriceWei: bigint | null;
+  /** Payment token of the existing listing: its price is raw units of
+   *  THIS token (micro-USDC for USDC), never wei to format as ETH. */
+  existingPaymentToken: string | null;
   feeBps: bigint | null;
   royaltyReceiver: string | null;
   royaltyWei: bigint | null;
@@ -156,7 +159,7 @@ export default function SellPage() {
         setPreview({
           key: previewKey, state: "loading", error: "", isErc721: null, collectionName: "",
           owner: null, registry: "unknown", existingListingId: null, existingSeller: null,
-          existingPriceWei: null, feeBps: null, royaltyReceiver: null, royaltyWei: null, approved: null,
+          existingPriceWei: null, existingPaymentToken: null, feeBps: null, royaltyReceiver: null, royaltyWei: null, approved: null,
           ownerUnknown: false, duplicateUnknown: false, supportsRoyalty: null,
           legacyListingId: null, legacyPriceWei: null, legacyDuplicateUnknown: false, tokenName: "", tokenImage: null, marketplaceVersion: "v1",
         });
@@ -211,6 +214,7 @@ export default function SellPage() {
           let existingListingId: string | null = null;
           let existingSeller: string | null = null;
           let existingPriceWei: bigint | null = null;
+          let existingPaymentToken: string | null = null;
           let duplicateUnknown = activeListing === null;
           if (activeListing !== null && activeListing > BigInt(0)) {
             const listingId = activeListing - BigInt(1);
@@ -220,6 +224,7 @@ export default function SellPage() {
               existingListingId = listingId.toString();
               existingSeller = row.seller;
               existingPriceWei = row.price;
+              existingPaymentToken = row.paymentToken;
             }
           }
           if (!live) return;
@@ -234,6 +239,7 @@ export default function SellPage() {
             existingListingId,
             existingSeller,
             existingPriceWei,
+            existingPaymentToken,
             feeBps,
             royaltyReceiver: royalty ? String(royalty[0]) : null,
             royaltyWei: royalty ? BigInt(royalty[1]) : null,
@@ -252,7 +258,7 @@ export default function SellPage() {
             key: previewKey, state: "error",
             error: error instanceof Error ? error.message : "Could not read this token from Base.",
             isErc721: null, collectionName: "", owner: null, registry: "unknown",
-            existingListingId: null, existingSeller: null, existingPriceWei: null,
+            existingListingId: null, existingSeller: null, existingPriceWei: null, existingPaymentToken: null,
             feeBps: null, royaltyReceiver: null, royaltyWei: null, approved: null,
             ownerUnknown: false, duplicateUnknown: false, supportsRoyalty: null,
             legacyListingId: null, legacyPriceWei: null, legacyDuplicateUnknown: false, tokenName: "", tokenImage: null, marketplaceVersion: "v1",
@@ -288,7 +294,19 @@ export default function SellPage() {
   const floorEth = collectionValid
     ? catalog?.collections.find((c) => c.key === collection.trim().toLowerCase())?.floorEth ?? null
     : null;
-  const floorWei = floorEth !== null && floorEth > 0 ? parseEther(String(floorEth)) : null;
+  // floorEth is a float from the catalog: tiny floors stringify in
+  // exponent notation ("1e-7"), which parseEther rejects — an unguarded
+  // call crashed the whole sell page during render. Unknown floor is
+  // null (no outlier check), never a crash and never a fake zero.
+  let floorWei: bigint | null = null;
+  if (floorEth !== null && Number.isFinite(floorEth) && floorEth > 0) {
+    try {
+      floorWei = parseEther(floorEth.toFixed(18).replace(/0+$/, "").replace(/\.$/, "") || "0");
+      if (floorWei <= BigInt(0)) floorWei = null;
+    } catch {
+      floorWei = null;
+    }
+  }
   const outlier = currency === "ETH" ? priceOutlier(priceWei, floorWei) : null;
   const outlierKey = (priceWei?.toString() ?? "") + ":" + (floorWei?.toString() ?? "");
   const blockedReason = !currentPreview || currentPreview.state !== "ready"
@@ -329,7 +347,7 @@ export default function SellPage() {
               ? "This collection is delisted in the PLUCO registry, and the marketplace contract rejects new listings while delisted. Relist it in Creator Studio first."
               : currentPreview.existingListingId !== null
                 ? "This token already has an active PLUCO listing" +
-                  (currentPreview.existingPriceWei !== null ? " at " + formatEther(currentPreview.existingPriceWei) + " ETH" : "") +
+                  (currentPreview.existingPriceWei !== null ? " at " + formatPaymentAmount(currentPreview.existingPriceWei, currentPreview.existingPaymentToken) : "") +
                   (currentPreview.existingSeller && account && currentPreview.existingSeller.toLowerCase() === account.toLowerCase()
                     ? " from your wallet. Update its price or cancel it from the item page instead of listing twice."
                     : ". Listing again is blocked until that listing is cancelled or sold.")

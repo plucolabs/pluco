@@ -66,8 +66,19 @@ export function summarizeLinkedAccounts(linkedAccounts: unknown): LinkedAccountS
         canUnlink: false,
       });
     } else if (type === "wallet" && typeof row.address === "string" && row.address) {
-      const chainType = typeof row.chainType === "string" ? row.chainType : undefined;
-      const embedded = isEmbeddedClient(row.walletClientType);
+      const chainTypeRaw = row.chainType ?? row.chain_type;
+      const chainType = typeof chainTypeRaw === "string" ? chainTypeRaw : undefined;
+      const clientRaw = row.walletClientType ?? row.wallet_client_type;
+      // Fail closed: the embedded EVM wallet, ANY bitcoin-* wallet (the
+      // account's BTC wallet, whatever client type Privy reports for it),
+      // and any wallet whose client type is missing/unknown are treated
+      // as the account wallet itself and never offered for unlink.
+      // Only a wallet positively identified as an external client on a
+      // non-Bitcoin chain may be unlinked.
+      const embedded =
+        isEmbeddedClient(clientRaw) ||
+        (typeof chainType === "string" && chainType.toLowerCase().startsWith("bitcoin")) ||
+        !(typeof clientRaw === "string" && clientRaw.trim());
       const short = row.address.length > 14
         ? row.address.slice(0, 8) + "…" + row.address.slice(-6)
         : row.address;
@@ -105,6 +116,28 @@ export function summarizeLinkedAccounts(linkedAccounts: unknown): LinkedAccountS
   }
   const order: Record<LinkedAccountKind, number> = { email: 0, google: 1, passkey: 2, wallet: 3 };
   return rows.sort((a, b) => order[a.kind] - order[b.kind] || a.label.localeCompare(b.label));
+}
+
+/**
+ * Recompute one row against the CURRENT linked accounts at unlink time.
+ * A summary row captured earlier (settings render, confirm step) may be
+ * stale — e.g. another sign-in method was just unlinked, making this
+ * one the last — so unlink must re-derive canUnlink live and use the
+ * fresh row, never the captured one. Returns the fresh row when it may
+ * be unlinked now, else null with the current blocked reason.
+ */
+export function freshUnlinkRow(
+  linkedAccounts: unknown,
+  row: Pick<LinkedAccountSummary, "kind" | "id">,
+): { row: LinkedAccountSummary | null; blockedReason: string } {
+  const fresh = summarizeLinkedAccounts(linkedAccounts).find(
+    (candidate) => candidate.kind === row.kind && candidate.id === row.id,
+  );
+  if (!fresh) return { row: null, blockedReason: "That account is no longer linked. Nothing changed." };
+  if (!fresh.canUnlink) {
+    return { row: null, blockedReason: fresh.unlinkBlockedReason || "That account cannot be unlinked." };
+  }
+  return { row: fresh, blockedReason: "" };
 }
 
 export function hasLinkedKind(rows: LinkedAccountSummary[], kind: LinkedAccountKind): boolean {

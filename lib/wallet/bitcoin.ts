@@ -1174,6 +1174,27 @@ export async function signPsbtP2wpkh(input: {
 // Direct BTC send planning (UTXO -> unsigned tx)
 // ---------------------------------------------------------------------------
 
+/** How long a reviewed BTC send stays signable before re-review. */
+export const BITCOIN_REVIEW_TTL_MS = 120_000;
+
+/** True when a review taken at `reviewedAtMs` is too old to sign. */
+export function bitcoinReviewExpired(reviewedAtMs: number, nowMs: number): boolean {
+  return !Number.isFinite(reviewedAtMs) || reviewedAtMs <= 0 || nowMs - reviewedAtMs > BITCOIN_REVIEW_TTL_MS;
+}
+
+/**
+ * True when the live fee rate has drifted materially from the reviewed
+ * plan's rate: >25% higher (tx would likely stall) or <50% (user would
+ * overpay ~2x). Either way the exact reviewed fee no longer matches
+ * the network, so signing must stop and re-review. Non-positive or
+ * non-finite rates fail closed (drifted).
+ */
+export function bitcoinFeeDrifted(plannedRate: number, currentRate: number): boolean {
+  if (!Number.isFinite(plannedRate) || plannedRate <= 0) return true;
+  if (!Number.isFinite(currentRate) || currentRate <= 0) return true;
+  return currentRate > plannedRate * 1.25 || currentRate < plannedRate * 0.5;
+}
+
 export type BitcoinFeeRates = {
   /** sat/vB */
   fastest: number;

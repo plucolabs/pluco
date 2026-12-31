@@ -181,7 +181,10 @@ export function ExploreView({ initialQuery = "" }: { initialQuery?: string }) {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[208px_minmax(0,1fr)]">
-        <div ref={railRef} tabIndex={railOverlay ? -1 : undefined} role={railOverlay ? "dialog" : undefined} aria-modal={railOverlay || undefined} aria-label={railOverlay ? "Explore filters" : undefined} className={(railOpen ? "fixed inset-x-3 top-[52px] bottom-3 z-[95] overflow-y-auto overscroll-contain rounded-2xl bg-ink p-3 shadow-2xl outline-none lg:static lg:overflow-visible lg:bg-transparent lg:p-0 lg:shadow-none" : "hidden lg:block")}>
+        {railOpen ? (
+          <button type="button" aria-label="Close filters" onClick={() => setRailOpen(false)} className="fixed inset-0 z-[94] cursor-default bg-black/65 lg:hidden" />
+        ) : null}
+        <div ref={railRef} tabIndex={railOverlay ? -1 : undefined} role={railOverlay ? "dialog" : undefined} aria-modal={railOverlay || undefined} aria-label={railOverlay ? "Explore filters" : undefined} className={(railOpen ? "fixed inset-x-3 top-[60px] bottom-3 z-[95] overflow-y-auto overscroll-contain rounded-2xl bg-ink p-3 shadow-2xl outline-none lg:static lg:overflow-visible lg:bg-transparent lg:p-0 lg:shadow-none" : "hidden lg:block")}>
           <button type="button" onClick={() => setRailOpen(false)} className="btn btn-light mb-3 w-full text-[12.5px] lg:hidden">Show {filtered.length} items</button>
           <p className="mb-3 text-[11px] leading-5 text-faint">
             Trait filters pool traits across listed collections, showing the top 8 values per trait.

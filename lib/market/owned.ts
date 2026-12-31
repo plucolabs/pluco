@@ -202,7 +202,12 @@ export function mergeOwnedWithListings(owned: MarketItem[], listed: MarketItem[]
     return {
       ...item,
       priceEth: listing.priceEth,
-      priceWei: listing.priceWei,
+      // Never carry ""/garbage wei forward: BigInt("") throws downstream
+      // (sweep total). A non-ETH listing has no wei price at all.
+      priceWei: listing.priceWei && /^\d+$/.test(listing.priceWei) ? listing.priceWei : null,
+      priceAmount: listing.priceAmount ?? null,
+      paymentToken: listing.paymentToken ?? null,
+      paymentSymbol: listing.paymentSymbol ?? null,
       listingId: listing.listingId,
       listingMarketplace: listing.listingMarketplace,
       seller: listing.seller,

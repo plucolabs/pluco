@@ -93,7 +93,7 @@ export function WalletHub() {
   }
 
   return (
-    <section id="fund-wallet" className="card rounded-2xl p-5 sm:p-7">
+    <section id="fund-wallet" className="card scroll-mt-24 rounded-2xl p-5 sm:p-7">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="eyebrow">Wallet</p>

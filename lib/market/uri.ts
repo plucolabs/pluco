@@ -23,7 +23,13 @@ export function isResolvableIpfs(uri: string): boolean {
 export function ipfsPath(uri: string): string | null {
   const trimmed = uri.trim();
   if (!trimmed.startsWith("ipfs://") || !isResolvableIpfs(trimmed)) return null;
-  return trimmed.replace(/^ipfs:\/\/(ipfs\/)?/, "");
+  const path = trimmed.replace(/^ipfs:\/\/(ipfs\/)?/, "");
+  if (/[?#\\]/.test(path)) return null;
+  for (const seg of path.split("/")) {
+    let d = seg; try { d = decodeURIComponent(seg); } catch { return null; }
+    if (!d || d === "." || d === ".." || d.includes("/") || d.includes("\\")) return null;
+  }
+  return path;
 }
 
 /**
@@ -82,8 +88,7 @@ export function metadataMutabilityWarning(uri: string | null | undefined): strin
 function normalizeUri(uri: string): string {
   const trimmed = uri.trim();
   if (!trimmed) return "";
-  if (trimmed.startsWith("ipfs://ipfs/")) return IPFS_GATEWAY + trimmed.slice(12);
-  if (trimmed.startsWith("ipfs://")) return IPFS_GATEWAY + trimmed.slice(7);
+  if (trimmed.startsWith("ipfs://")) { const p = ipfsPath(trimmed); return p ? IPFS_GATEWAY + p : ""; }
   return trimmed;
 }
 
@@ -196,7 +201,9 @@ export function parsePublicHttpsUrl(value: string | null | undefined): URL | nul
   }
   if (url.protocol !== "https:") return null;
   if (url.username || url.password) return null;
-  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (url.port !== "") return null;
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
+  if (host !== url.hostname.toLowerCase() && /\.\./.test(url.hostname)) return null;
   if (!host) return null;
   if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".home.arpa")) return null;
   if (host.includes(":")) return isPrivateIpv6(host) ? null : url; // IPv6 literal

@@ -15,6 +15,10 @@ type UploadedSummary = {
   traitCount: number;
   fileName: string;
   fileSize: number;
+  /** The external_url baked into the metadata and the account it was
+   *  uploaded under: changing either invalidates the upload. */
+  externalUrl: string | undefined;
+  account: string | null;
 };
 
 /**
@@ -71,19 +75,42 @@ export function ArtworkUploader({
     setStatus("Changed after upload — the previous metadata no longer matches this piece, so it was discarded. Upload again to prepare the updated piece.");
   }
 
+  // The metadata encodes externalUrl and lives under the uploading
+  // account: switching collection (externalUrl) or wallet after upload
+  // must discard the stale URI exactly like editing the form does.
+  useEffect(() => {
+    if (!uploaded) return;
+    const accountNow = account?.toLowerCase() ?? null;
+    if (uploaded.externalUrl !== externalUrl || uploaded.account !== accountNow) {
+      queueMicrotask(() => {
+        setUploaded(null);
+        onUploaded(null);
+        setStatus("Collection or wallet changed after upload — the previous metadata no longer matches, so it was discarded. Upload again to prepare the piece.");
+      });
+    }
+    // onUploaded is a parent callback; the invalidation keys are the
+    // uploaded summary versus the current externalUrl/account.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uploaded, externalUrl, account]);
+
+  const chooseSeq = useRef(0);
   function chooseFile(next: File | null) {
     invalidateUploaded();
+    const seq = ++chooseSeq.current;
     setFile(next);
-    setPreview(next ? URL.createObjectURL(next) : "");
+    setPreview("");
     if (next) {
       const issue = validateArtworkFile(next);
       if (issue) setStatus(issue);
       else {
         if (!uploaded) setStatus("");
-        // Magic-byte moderation as soon as the file is chosen, so a
-        // blocked executable/SVG/script is named before any signing.
+        // Magic-byte + dimension check as soon as the file is chosen, so
+        // a blocked executable/SVG/script or decompression bomb is named
+        // before any signing — and before the preview <img> decodes it.
         void validateArtworkFileContents(next).then((contentIssue) => {
+          if (seq !== chooseSeq.current) return;
           if (contentIssue) setStatus((current) => current || contentIssue);
+          else setPreview(URL.createObjectURL(next));
         });
       }
     }
@@ -118,6 +145,8 @@ export function ArtworkUploader({
         traitCount: parsedTraits.traits.length,
         fileName: file.name,
         fileSize: file.size,
+        externalUrl,
+        account: account.toLowerCase(),
       });
       onUploaded(uri);
       setStatus(
@@ -212,7 +241,7 @@ export function ArtworkUploader({
             <div><dt className="text-faint">Description</dt><dd className="truncate text-body">{uploaded.description || "—"}</dd></div>
           </dl>
           <p className="mt-2 break-all font-mono text-[10.5px] leading-5 text-faint">{uploaded.uri}</p>
-          <p className="mt-1.5 text-[11px] leading-5 text-faint">Editing the file, title, description or traits discards this upload — you will need to upload again before minting.</p>
+          <p className="mt-1.5 text-[11px] leading-5 text-faint">Editing the file, title, description or traits — or switching collection or wallet — discards this upload — you will need to upload again before minting.</p>
         </div>
       ) : null}
 

@@ -73,7 +73,7 @@ function FeaturedCard({ item, large }: { item: MarketItem; large?: boolean }) {
         <div className="mt-1 flex flex-wrap items-end justify-between gap-x-3 gap-y-1.5">
           <h3 title={item.name} className={large ? "min-w-0 truncate text-[19px] sm:text-[24px]" : "min-w-0 flex-1 truncate text-[16px]"}>{item.name}</h3>
           {item.priceEth !== null ? (
-            <p className="num flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[13px] font-semibold backdrop-blur">
+            <p className="num flex shrink-0 items-center gap-1.5 rounded-full bg-black/55 px-3 py-1.5 text-[13px] font-semibold">
               <EthIcon size={10} /> {formatEth(item.priceEth)} ETH
             </p>
           ) : null}
@@ -218,7 +218,7 @@ export function TrendingTable() {
                     <tr key={row.key} className="border-b border-line/60 transition last:border-0 hover:bg-paper/[.03]">
                       <td className="num py-3 pr-2 text-[12px] text-faint">{halfIndex * 5 + i + 1}</td>
                       <td className="max-w-[220px] py-3">
-                        <Link href={collectionHref(row)} className="flex items-center gap-2.5">
+                        <Link href={collectionHref(row)} className="flex min-h-[44px] items-center gap-2.5">
                           <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg border border-line bg-surface-2 text-[13px] font-semibold uppercase text-paper">
                             {row.coverImage ? (
                               <GatewayImg src={row.coverImage} alt="" loading="lazy" decoding="async" className="size-full object-cover" />

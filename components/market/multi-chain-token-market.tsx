@@ -421,6 +421,10 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   }, [quote, account, from.address, from.chainId]);
 
   const selectToken = useCallback((token: Token) => {
+    // While a swap is signing or outcome-unknown, token selection is
+    // locked (same pattern as wallet-send): inputs must not change
+    // under an in-flight/locked transaction.
+    if (busy || unknownOutcome) return;
     if (picker === "from") {
       if (token.chainId === BITCOIN_CHAIN_ID) {
         if (!bitcoinAddress) {
@@ -457,9 +461,10 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     setPicker(null);
     setQuery("");
     setCustomAddress("");
-  }, [picker, to, from, bitcoinAddress, bitcoinUnavailable, invalidateQuote]);
+  }, [picker, to, from, bitcoinAddress, bitcoinUnavailable, invalidateQuote, busy, unknownOutcome]);
 
   function selectChain(side: "from" | "to", targetChain: number) {
+    if (busy || unknownOutcome) return;
     if (side === "from" && targetChain === BITCOIN_CHAIN_ID) {
       if (!bitcoinAddress) {
         setFailure(bitcoinUnavailable ? BITCOIN_UNAVAILABLE_MESSAGE : BITCOIN_WALLET_NOT_READY_MESSAGE);
@@ -539,10 +544,18 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   }, [customAddress, pickerChainId, pickerTokens, selectToken]);
 
   const getQuote = useCallback(async (silent = false) => {
+    // Retry the config load on every quote intent: a failed first load
+    // must not pin the fee gate off (0% disclosure, lost fee) for the
+    // session. A cached success returns immediately; the gate state
+    // used here is bound into the quote snapshot below.
+    const lifiFeeEnabled = await loadChainConfig({ retry: true })
+      .then((config) => config.lifiIntegratorFeeEnabled === true)
+      .catch(() => null);
     if (lifiFeeEnabled === null) {
       if (!silent) setFailure("Loading swap configuration — try again in a moment.");
       return;
     }
+    setLifiFeeEnabled(lifiFeeEnabled);
     if (unverified && !acknowledgeUnverified) {
       setFailure("Acknowledge the unverified-token risk before requesting a quote.");
       return;
@@ -591,6 +604,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       acknowledgeUnverified,
       fromChainId: from.chainId,
       toChainId: to.chainId,
+      lifiFeeEnabled,
     };
     const generation = quoteGeneration.current;
     const fetchStartedAt = Date.now();
@@ -756,7 +770,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     } finally {
       if (current === requestId.current) setLoadingQuote(false);
     }
-  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, from, fromChainName, invalidateQuote, lifiFeeEnabled, slippage, to, unverified]);
+  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, from, fromChainName, invalidateQuote, slippage, to, unverified]);
 
   const executeSwap = useCallback(async () => {
     if (!TRADING_ENABLED) { setFailure("Trading is temporarily paused by the operator."); return; }
@@ -779,6 +793,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       acknowledgeUnverified,
       fromChainId: from.chainId,
       toChainId: to?.chainId ?? BASE,
+      lifiFeeEnabled: lifiFeeEnabled === true,
     };
     if (!quoteSnapshot || !quoteSnapshotMatches(quoteSnapshot, currentSnapshot)) {
       invalidateQuote();
@@ -1127,7 +1142,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       inFlight.current = false;
       setBusy(false);
     }
-  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, btcPsbt, chainId, from, impactConfirmed, invalidateQuote, needsFreshReview, provider, quote, quoteAt, quoteImpact, quoteSnapshot, signBitcoinHash, slippage, switchChain, to, unknownOutcome, unverified]);
+  }, [account, acknowledgeUnverified, amount, bitcoinAddress, bitcoinPublicKey, btcPsbt, chainId, from, impactConfirmed, invalidateQuote, needsFreshReview, provider, quote, quoteAt, quoteImpact, quoteSnapshot, signBitcoinHash, slippage, switchChain, to, unknownOutcome, unverified, lifiFeeEnabled]);
 
   const revokeApproval = useCallback(async (target: PendingApproval) => {
     if (!provider || !account || inFlight.current || unknownOutcome) {
@@ -1233,7 +1248,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             <label htmlFor="swap-from-chain" className="text-[10px] font-medium uppercase tracking-[.18em] text-faint">Pay with chain</label>
             <div className="relative mt-2">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">{chainKeyForId(from.chainId) ? <ChainIcon chain={chainKeyForId(from.chainId)!} size={16} /> : null}</span>
-              <select id="swap-from-chain" aria-label="Pay with chain" value={from.chainId} onChange={(event) => selectChain("from", Number(event.target.value))} className="h-11 w-full appearance-none rounded-full border border-line bg-ink pl-9 pr-9 text-[12.5px] text-paper outline-none hover:border-line-strong">
+              <select id="swap-from-chain" aria-label="Pay with chain" disabled={busy || Boolean(unknownOutcome)} value={from.chainId} onChange={(event) => selectChain("from", Number(event.target.value))} className="h-11 w-full appearance-none rounded-full border border-line bg-ink pl-9 pr-9 text-[12.5px] text-paper outline-none hover:border-line-strong">
                 {PAY_CHAIN_IDS.map((id) => <option key={id} value={id}>{shortChainName(id)}</option>)}
               </select>
               <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mute" />
@@ -1243,7 +1258,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             <label htmlFor="swap-to-chain" className="text-[10px] font-medium uppercase tracking-[.18em] text-faint">Receive on chain</label>
             <div className="relative mt-2">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">{to && chainKeyForId(to.chainId) ? <ChainIcon chain={chainKeyForId(to.chainId)!} size={16} /> : null}</span>
-              <select id="swap-to-chain" aria-label="Receive on chain" value={to?.chainId ?? BASE} onChange={(event) => selectChain("to", Number(event.target.value))} className="h-11 w-full appearance-none rounded-full border border-line bg-ink pl-9 pr-9 text-[12.5px] text-paper outline-none hover:border-line-strong">
+              <select id="swap-to-chain" aria-label="Receive on chain" disabled={busy || Boolean(unknownOutcome)} value={to?.chainId ?? BASE} onChange={(event) => selectChain("to", Number(event.target.value))} className="h-11 w-full appearance-none rounded-full border border-line bg-ink pl-9 pr-9 text-[12.5px] text-paper outline-none hover:border-line-strong">
                 {RECEIVE_CHAIN_IDS.map((id) => <option key={id} value={id}>{shortChainName(id)}</option>)}
               </select>
               <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mute" />
@@ -1256,8 +1271,8 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         <div className="mt-6 rounded-xl border border-line bg-ink p-4">
           <div className="flex items-center justify-between text-[11px] text-mute"><label htmlFor="swap-amount" className="inline-flex items-center gap-1.5">You pay</label><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />Balance: {fromBalance} {from.symbol}</span></div>
           <div className="mt-3 flex items-center gap-3">
-            <input id="swap-amount" inputMode="decimal" aria-invalid={/valid amount|amount must|amount greater than zero/i.test(failure) || undefined} aria-describedby={/valid amount|amount must|amount greater than zero/i.test(failure) ? "swap-failure" : undefined} value={amount} onChange={(event) => { setAmount(event.target.value); invalidateQuote(); }} placeholder="0.0" className="min-w-0 flex-1 bg-transparent text-[26px] font-medium tracking-tight text-paper outline-none placeholder:text-mute" />
-            <button type="button" onClick={() => { setPicker("from"); setPickerChainId(from.chainId); setQuery(""); }} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
+            <input id="swap-amount" disabled={busy || Boolean(unknownOutcome)} inputMode="decimal" aria-invalid={/valid amount|amount must|amount greater than zero/i.test(failure) || undefined} aria-describedby={/valid amount|amount must|amount greater than zero/i.test(failure) ? "swap-failure" : undefined} value={amount} onChange={(event) => { setAmount(event.target.value); invalidateQuote(); }} placeholder="0.0" className="min-w-0 flex-1 bg-transparent text-[26px] font-medium tracking-tight text-paper outline-none placeholder:text-mute" />
+            <button type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => { setPicker("from"); setPickerChainId(from.chainId); setQuery(""); }} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
               <TokenIcon symbol={from.symbol} address={from.address} size={24} logoUrl={isExplicitlyVerified(from.verificationStatus) ? from.logoURI : undefined} unverified={!isExplicitlyVerified(from.verificationStatus)} chain={chainKeyForId(from.chainId) ?? undefined} />{from.symbol}<ChevronDown size={14} aria-hidden="true" />
             </button>
           </div>
@@ -1269,7 +1284,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         </div>
 
         <div className="relative z-10 -my-3 flex justify-center">
-          <button type="button" aria-label="Reverse swap tokens" onClick={() => { if (to) { setFrom(to); setTo(from); setAmount(""); invalidateQuote(); setAcknowledgeUnverified(false); } }} className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper">
+          <button type="button" aria-label="Reverse swap tokens" disabled={busy || Boolean(unknownOutcome)} onClick={() => { if (to) { setFrom(to); setTo(from); setAmount(""); invalidateQuote(); setAcknowledgeUnverified(false); } }} className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper">
             <ArrowDownUp size={16} aria-hidden="true" />
           </button>
         </div>
@@ -1278,7 +1293,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           <div className="flex items-center justify-between text-[11px] text-mute"><span className="inline-flex items-center gap-1.5">You receive</span><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />Balance: {toBalance} {to?.symbol || ""}</span></div>
           <div className="mt-3 flex items-center gap-3">
             <div title={quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : undefined} className="num min-w-0 flex-1 truncate text-[26px] font-medium tracking-tight text-paper">{quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : "—"}</div>
-            <button type="button" onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? BASE); setQuery(""); }} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
+            <button type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? BASE); setQuery(""); }} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
               {to ? <TokenIcon symbol={to.symbol} address={to.address} size={24} logoUrl={isExplicitlyVerified(to.verificationStatus) ? to.logoURI : undefined} unverified={!isExplicitlyVerified(to.verificationStatus)} chain={chainKeyForId(to.chainId) ?? undefined} /> : null}{to?.symbol || "Choose"}<ChevronDown size={14} aria-hidden="true" />
             </button>
           </div>
@@ -1287,7 +1302,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
 
         <div className="mt-5 flex items-center justify-between gap-3">
           <label htmlFor="swap-slippage" className="inline-flex items-center gap-1.5 text-[12px] text-mute">Slippage tolerance</label>
-          <select id="swap-slippage" value={slippage} onChange={(event) => { setSlippage(event.target.value); invalidateQuote(); }} className="h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper outline-none">
+          <select id="swap-slippage" disabled={busy || Boolean(unknownOutcome)} value={slippage} onChange={(event) => { setSlippage(event.target.value); invalidateQuote(); }} className="h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper outline-none">
             <option value="0.3">0.3%</option><option value="0.5">0.5%</option><option value="1">1.0%</option><option value="2">2.0%</option><option value="3">3.0%</option>
           </select>
         </div>
@@ -1396,8 +1411,8 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           <h3 className="flex items-center gap-2 text-[15px] font-semibold"><Coins size={16} aria-hidden="true" className="text-mute" />Browse tokens</h3>
           <p className="mt-2 text-[11px] leading-5 text-mute">Pick any verified token from the dropdown — search by name, symbol or address. Official icons only; unverified tokens show no remote logo.</p>
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            <button type="button" onClick={() => { setPicker("from"); setPickerChainId(from.chainId); setQuery(""); }} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-line px-4 text-[11.5px] text-paper hover:border-line-strong"><Search size={14} aria-hidden="true" />Pay token: {from.symbol}<ChevronDown size={14} aria-hidden="true" /></button>
-            <button type="button" onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? from.chainId); setQuery(""); }} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-line px-4 text-[11.5px] text-paper hover:border-line-strong"><Search size={14} aria-hidden="true" />Receive token: {to?.symbol || "Choose"}<ChevronDown size={14} aria-hidden="true" /></button>
+            <button type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => { setPicker("from"); setPickerChainId(from.chainId); setQuery(""); }} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-line px-4 text-[11.5px] text-paper hover:border-line-strong"><Search size={14} aria-hidden="true" />Pay token: {from.symbol}<ChevronDown size={14} aria-hidden="true" /></button>
+            <button type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? from.chainId); setQuery(""); }} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-line px-4 text-[11.5px] text-paper hover:border-line-strong"><Search size={14} aria-hidden="true" />Receive token: {to?.symbol || "Choose"}<ChevronDown size={14} aria-hidden="true" /></button>
           </div>
         </section>}
 

@@ -101,7 +101,7 @@ test("proxy stamps the nonce on request and response; config sets no duplicate C
   assert.match(proxy, /cspResponseHeaders\(policy\)/);
   assert.match(proxy, /Reporting-Endpoints/);
   assert.match(proxy, /_next\/static/);
-  assert.match(proxy, /api\|/);
+  assert.match(proxy, /api\(\?:/);
   const config = read("next.config.ts");
   assert.doesNotMatch(config, /key: "Content-Security-Policy/);
   assert.doesNotMatch(config, /unsafe-eval/);

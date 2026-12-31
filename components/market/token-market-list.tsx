@@ -99,7 +99,7 @@ export function TokenMarketList() {
                 aria-expanded={open}
                 aria-label={`${token.name} (${token.symbol}) market details`}
                 onClick={() => setSelected(open ? null : token.symbol)}
-                className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
               >
                 <TokenIcon symbol={token.symbol} address={token.address} size={36} chain="base" />
                 <span className="min-w-0 flex-1">
@@ -130,9 +130,9 @@ export function TokenMarketList() {
                   {path ? <p className="num mt-1 flex justify-between text-[10.5px] text-faint"><span>24h ago · {formatTokenPrice(series[0])}</span><span>Now · {formatTokenPrice(series[series.length - 1])}</span></p> : null}
                   {!path && seriesLoading ? (
                     <p role="status" className="flex items-center gap-2 text-[12px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" />Loading chart…</p>
-                  ) : (
+                  ) : !path ? (
                     <p role="alert" className="flex items-center gap-2 text-[12px] text-gold"><TriangleAlert size={14} aria-hidden="true" />{seriesError ?? "No chart data returned for this token."}</p>
-                  )}
+                  ) : null}
                   <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1.5 text-[11.5px] sm:grid-cols-2">
                     <div className="flex justify-between">
                       <dt className="flex items-center gap-1.5 text-mute"><ChartColumn size={14} aria-hidden="true" />24h volume</dt>

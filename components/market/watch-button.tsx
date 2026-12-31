@@ -43,14 +43,14 @@ export function WatchButton({
         toggle(id);
       }}
       className={cn(
-        "focus-ring inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border backdrop-blur transition",
+        "focus-ring inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border transition",
         variant === "overlay"
           ? "touch-target h-9 w-9 text-[12px]"
           : "min-h-11 px-4 text-[12px] font-medium",
         watched
           ? "border-paper bg-paper text-ink"
           : variant === "overlay"
-            ? "border-white/25 bg-black/60 text-white hover:border-white/50"
+            ? "border-white/25 bg-black/70 text-white hover:border-white/50"
             : "border-line-strong bg-surface text-paper hover:border-paper/40",
         className
       )}

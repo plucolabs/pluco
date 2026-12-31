@@ -5,6 +5,7 @@ import Link from "next/link";
 import { formatEther } from "ethers";
 import { MarketItem } from "@/lib/market/types";
 import { readActiveListingForToken } from "@/lib/onchain";
+import { formatPaymentAmount } from "@/lib/contracts";
 import { Loader2, RefreshCw, ShoppingCart, Tag, TriangleAlert, X } from "lucide-react";
 
 /**
@@ -13,12 +14,24 @@ import { Loader2, RefreshCw, ShoppingCart, Tag, TriangleAlert, X } from "lucide-
  * labelled a basket — it totals exact wei prices and links each item page
  * where the purchase actually happens. Gas is excluded.
  */
-type Revalidation = { priceWei: string | null; error: string | null };
+type Revalidation = {
+  priceWei: string | null;
+  priceAmount: string | null;
+  paymentToken: string | null;
+  listed: boolean;
+  error: string | null;
+};
+
+/** Exact wei strings only: "" or garbage (stale cache, ERC-20 rows) is
+ *  unpriced, never fed to BigInt() where "" throws and crashes the tray. */
+function validWei(value: string | null | undefined): string | null {
+  return value && /^\d+$/.test(value) ? value : null;
+}
 
 export function SweepTray({ items, account, onClear, onRemove }: { items: MarketItem[]; account?: string | null; onClear: () => void; onRemove: (id: string) => void }) {
   // Snapshot age: when the current selection (ids + shown prices) was
   // first painted. Totals are a snapshot until revalidated below.
-  const signature = items.map((item) => item.id + "@" + (item.priceWei ?? "none")).join(",");
+  const signature = items.map((item) => item.id + "@" + (validWei(item.priceWei) ?? item.priceAmount ?? "none") + ":" + (item.paymentSymbol ?? "")).join(",");
   const [snapshot, setSnapshot] = useState<{ signature: string; at: number }>({ signature, at: 0 });
   const [now, setNow] = useState(0);
   if (snapshot.signature !== signature) setSnapshot({ signature, at: now });
@@ -41,7 +54,7 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
   // out of the total and is flagged on its row.
   const effectiveWei = (item: MarketItem): string | null => {
     const row = revalidated?.rows.get(item.id);
-    return row && !row.error ? row.priceWei : item.priceWei;
+    return validWei(row && !row.error ? row.priceWei : item.priceWei);
   };
   const priced = items.filter((item) => effectiveWei(item) !== null);
   const totalWei = priced.reduce((sum, item) => sum + BigInt(effectiveWei(item) as string), 0n);
@@ -54,7 +67,13 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
       const rows = new Map<string, Revalidation>();
       await Promise.all(items.map(async (item) => {
         const result = await readActiveListingForToken(item.collectionKey, BigInt(item.tokenId));
-        rows.set(item.id, { priceWei: result.data?.priceWei ?? null, error: result.error });
+        rows.set(item.id, {
+          priceWei: validWei(result.data?.priceWei),
+          priceAmount: validWei(result.data?.priceAmount),
+          paymentToken: result.data?.paymentToken ?? null,
+          listed: Boolean(result.data),
+          error: result.error,
+        });
       }));
       setRevalidated({ at: Date.now(), rows });
       setNow(Date.now());
@@ -69,7 +88,7 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-      <div className="pointer-events-auto mx-auto max-w-[900px] rounded-2xl border border-line-strong bg-ink/95 px-4 py-3 backdrop-blur-xl">
+      <div className="pointer-events-auto mx-auto max-h-[calc(100dvh-1.5rem)] max-w-[900px] overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-ink/95 px-4 py-3 backdrop-blur-xl">
         <div className="flex flex-wrap items-center gap-4">
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[.16em] text-faint">
@@ -84,7 +103,7 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
                 ? "Total revalidated against Base " + Math.max(0, Math.round((now - revalidated.at) / 1000)) + "s ago; prices can still change before you buy."
                 : "Snapshot total from the catalog read" + (snapshotAgeSeconds !== null ? " shown " + snapshotAgeSeconds + "s ago" : "") + " — not revalidated yet. Revalidate, or open each item page, which re-reads its listing before purchase."}
               {" "}Exact sum of listing prices; gas excluded. One listing per transaction — buy from each item page.
-              {priced.length < items.length ? " Unpriced items are not in the total." : ""}
+              {priced.length < items.length ? " Items without an ETH price (for example USDC listings) are not in the ETH total." : ""}
               {ownCount ? " " + ownCount + " selected item(s) are your own listing(s) — you cannot buy those from yourself." : ""}
             </p>
           </div>
@@ -109,8 +128,20 @@ export function SweepTray({ items, account, onClear, onRemove }: { items: Market
               <Link href={"/items/" + encodeURIComponent(item.id) + "/"} className="focus-ring min-w-0 flex-1">
                 <span className="block truncate text-[12px] font-medium text-paper">{item.name}</span>
                 <span className="num block truncate text-[11px] text-faint">
-                  {item.collectionName} · {effectiveWei(item) === null ? (revalidated?.rows.has(item.id) && !revalidated.rows.get(item.id)?.error ? "no longer listed" : "not priced") : eth(BigInt(effectiveWei(item) as string)) + " ETH"}
-                  {revalidated?.rows.get(item.id)?.error ? " · revalidation unknown" : revalidated && effectiveWei(item) !== item.priceWei && effectiveWei(item) !== null ? " · price changed since snapshot" : ""}
+                  {item.collectionName} · {effectiveWei(item) !== null
+                    ? eth(BigInt(effectiveWei(item) as string)) + " ETH"
+                    : (() => {
+                        const row = revalidated?.rows.get(item.id);
+                        if (row && !row.error && row.listed && row.priceAmount) {
+                          return formatPaymentAmount(BigInt(row.priceAmount), row.paymentToken) + " · not in ETH total";
+                        }
+                        if (row && !row.error && !row.listed) return "no longer listed";
+                        if (item.priceAmount && validWei(item.priceAmount)) {
+                          return formatPaymentAmount(BigInt(item.priceAmount), item.paymentToken) + " · not in ETH total";
+                        }
+                        return "not priced";
+                      })()}
+                  {revalidated?.rows.get(item.id)?.error ? " · revalidation unknown" : revalidated && effectiveWei(item) !== validWei(item.priceWei) && effectiveWei(item) !== null ? " · price changed since snapshot" : ""}
                   {account && item.seller?.toLowerCase() === account.toLowerCase() ? " · your listing" : ""}
                 </span>
               </Link>

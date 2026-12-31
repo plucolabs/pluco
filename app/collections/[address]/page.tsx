@@ -131,13 +131,12 @@ export async function generateMetadata({
   const seo = await loadCollectionSeo(canonicalAddress);
   const { title, description } = collectionTitleDescription(canonicalAddress, seo);
   const image = socialImage(seo.coverImage, `${title} collection artwork`);
-  const indexable = collectionIndexable(
-    collectionRegistryState({ registered: seo.registered, active: seo.active })
-  );
+  const registryState = collectionRegistryState({ registered: seo.registered, active: seo.active });
+  const indexable = collectionIndexable(registryState);
   return {
     title,
     description,
-    ...(indexable ? {} : { robots: { index: false, follow: true } }),
+    ...(indexable || registryState === "unknown" ? {} : { robots: { index: false, follow: true } }),
     alternates: { canonical },
     openGraph: {
       type: "website",

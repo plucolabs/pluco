@@ -121,11 +121,10 @@ export function CreatorSteps({ showMore = true }: { showMore?: boolean }) {
         </div>
 
             <ol className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {steps.map((step, i) => (
+              {steps.map((step) => (
                 <li
                   key={step.n}
                   className="lift card flex flex-col p-6"
-                  style={{ animationDelay: `-${i * 1.6}s` }}
                 >
               <span className="flex items-center justify-between">
                 <span className="step-num">{step.n}</span>
