@@ -84,13 +84,16 @@ test("nonces are fresh, valid, and header-injection proof", () => {
   assert.throws(() => buildCspPolicy({ nonce: "" }));
 });
 
-test("mode is report-only until the documented blocker is resolved", () => {
-  // Flipping CSP_ENFORCE must be a deliberate change that updates
-  // this test and the blocker note in lib/csp.ts together.
+test("Next layer stays report-only; the Worker enforces the full policy", () => {
+  // Cached HTML is baked nonce-less, so proxy.ts cannot enforce;
+  // worker.ts stamps its nonce into the finished HTML instead.
+  // Changing either flag must update lib/csp.ts and this test.
   assert.equal(CSP_ENFORCE, false);
   assert.equal(cspHeaderName(), "Content-Security-Policy-Report-Only");
   assert.equal(cspHeaderName(true), "Content-Security-Policy");
-  assert.match(read("lib/csp.ts"), /Blocker for enforcement/);
+  assert.match(read("lib/csp.ts"), /CSP_WORKER_ENFORCE = true/);
+  assert.match(read("worker.ts"), /HTMLRewriter/);
+  assert.match(read("wrangler.jsonc"), /"main": "worker\.ts"/);
 });
 
 test("proxy stamps the nonce on request and response; config sets no duplicate CSP", () => {

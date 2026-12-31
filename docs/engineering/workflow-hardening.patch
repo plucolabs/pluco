@@ -1,0 +1,70 @@
+Workflow hardening patch for plucolabs/pluco -- NOT applied in this commit.
+The GitHub App used for pushes lacks the Workflows permission, so
+.github/workflows/* cannot be pushed through it. Apply with a
+credential that has workflow scope:
+  git apply docs/engineering/workflow-hardening.patch
+then commit and push main normally. Changes: checkout tokens are
+not persisted in read-only jobs, PLUCO_CORE_REF is quoted, the
+Solidity job gains timeout/concurrency, and Build check bundles
+worker.ts via a Wrangler dry run so a CSP-wrapper break fails CI.
+
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -24,6 +24,8 @@
+         node-version: [26]
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
+       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+           node-version: ${{ matrix.node-version }}
+@@ -108,3 +110,8 @@
+ 
+       - name: Build the Cloudflare Workers bundle (OpenNext)
+         run: npm run build:workers
++      # build:workers only generates .open-next/worker.js; the deploy
++      # entry is worker.ts (CSP wrapper), so prove Wrangler can
++      # bundle it too -- a wrapper break must fail CI, not deploy.
++      - name: Bundle the Worker entry (Wrangler dry run)
++        run: npx wrangler deploy --dry-run --outdir /tmp/wrangler-dry-run
+--- a/.github/workflows/contracts-ci.yml
++++ b/.github/workflows/contracts-ci.yml
+@@ -29,9 +29,11 @@
+     timeout-minutes: 30
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
+       - name: Check out pluco-core
+         run: |
+-          git clone --depth 1 --branch ${PLUCO_CORE_REF:-main} https://github.com/plucolabs/pluco-core.git pluco-core
++          git clone --depth 1 --branch "${PLUCO_CORE_REF:-main}" https://github.com/plucolabs/pluco-core.git pluco-core
+       - name: Set up Node.js
+         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+         with:
+--- a/.github/workflows/solidity-tests.yml
++++ b/.github/workflows/solidity-tests.yml
+@@ -15,14 +15,21 @@
+ permissions:
+   contents: read
+ 
++concurrency:
++  group: solidity-${{ github.event.pull_request.number || github.ref }}
++  cancel-in-progress: false
++
+ jobs:
+   foundry:
+     runs-on: ubuntu-latest
++    timeout-minutes: 30
+     steps:
+       - name: Checkout repository
+         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
+       - name: Check out pluco-core
+-        run: git clone --depth 1 --branch ${PLUCO_CORE_REF:-main} https://github.com/plucolabs/pluco-core.git pluco-core
++        run: git clone --depth 1 --branch "${PLUCO_CORE_REF:-main}" https://github.com/plucolabs/pluco-core.git pluco-core
+       - name: Install Foundry
+         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+       - name: Install pluco-core dependencies

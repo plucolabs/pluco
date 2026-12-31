@@ -6,6 +6,16 @@ const nextConfig: NextConfig = {
   // Server-rendered Next.js app (deployed to Cloudflare Workers via OpenNext;
   // see docs/hosting.md). No static export: routes render on the server with
   // ISR caching, and dynamic item/collection/profile pages exist.
+  // Image resizing stays off, deliberately: artwork is served by
+  // arbitrary creator/IPFS-gateway hosts (GatewayImg walks gateways
+  // client-side), so next/image optimization would need
+  // remotePatterns "**" and turn the Worker into an open image
+  // proxy for any URL, plus a Cloudflare Images binding this
+  // workers.dev deployment does not have configured. Local marks
+  // and token icons are already small sized WebP/PNG files, and
+  // GatewayImg defaults to lazy/async decoding, so the remaining
+  // cost is full-size creator artwork -- accepted until a custom
+  // domain + Images binding can resize only PLUCO's own uploads.
   images: { unoptimized: true },
   // @base-org/account (Coinbase's Base Account SDK) is not a direct
   // dependency: it arrives transitively via @privy-io/react-auth and via

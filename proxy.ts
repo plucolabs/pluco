@@ -10,9 +10,11 @@ import { buildCspPolicy, CSP_REPORT_PATH, cspResponseHeaders, generateNonce } fr
  *   scripts during SSR (this must be the enforcing header name on the
  *   request even in Report-Only mode, or Next never applies the nonce),
  * - set the policy on the *response* under the mode's header name
- *   (Report-Only until the blocker in lib/csp.ts is resolved), plus
- *   the enforcing subset header (object-src/base-uri/frame-ancestors)
- *   and Reporting-Endpoints for the report-to directive.
+ *   (Report-Only at this layer: cached HTML is baked nonce-less, so
+ *   this nonce cannot match its scripts), plus the enforcing subset
+ *   header and Reporting-Endpoints. In production worker.ts wraps
+ *   the whole app, stamps its own nonce into the finished HTML and
+ *   replaces these headers with the full enforcing policy.
  * Incoming x-nonce/CSP request headers are always overwritten, so a
  * client cannot pin a known nonce.
  */

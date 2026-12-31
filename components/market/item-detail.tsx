@@ -464,7 +464,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
             <div>
               <div className="relative aspect-square overflow-hidden rounded-3xl border border-line bg-surface-2">
             {item.image ? (
-              <GatewayImg src={item.image} alt={item.name} fetchPriority="high" decoding="async" className="h-full w-full object-contain" />
+              <GatewayImg src={item.image} alt={item.name} loading="eager" fetchPriority="high" decoding="async" className="h-full w-full object-contain" />
             ) : (
               <ArtworkUnavailable label={item.name} />
             )}

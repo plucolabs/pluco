@@ -1,12 +1,12 @@
 /**
  * CSP violation report sink (Reporting API + legacy report-uri).
  *
- * The policy from proxy.ts/lib/csp.ts is Report-Only while wallet sign-in flows
- * are checked against it; reports land here so violations are visible in
- * Worker logs before any enforcement. Only the violated directive and
- * disposition are logged (sampled, so a report flood cannot flood the
- * logs) — never the document/blocked URIs, which can carry paths and
- * query strings. Bodies are capped by declared length and while
+ * The full policy is enforced by worker.ts (lib/csp.ts); reports land
+ * here so a wallet/auth host the enumeration missed is visible in
+ * Worker logs instead of failing silently. Only the violated
+ * directive, disposition and blocked ORIGIN (scheme + host, never
+ * path or query) are logged, sampled so a report flood cannot flood
+ * the logs. Bodies are capped by declared length and while
  * streaming. Always 204: a report endpoint must not become an oracle
  * or an error surface, whatever it is sent.
  *
@@ -48,8 +48,26 @@ function safeDisposition(value: unknown): string {
   return token && DISPOSITIONS.has(token) ? token : "unknown";
 }
 
+/**
+ * Blocked origin only (scheme + host): enough to name a wallet/auth
+ * host missing from lib/csp.ts, never the path/query, which can
+ * carry tokens. CSP keyword values (inline/eval/data/blob) pass
+ * through as-is; anything unparseable is "unknown".
+ */
+function safeBlockedOrigin(value: unknown): string {
+  if (typeof value !== "string" || value.length > 512) return "unknown";
+  if (["inline", "eval", "data", "blob", "self"].includes(value)) return value;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "wss:") return "unknown";
+    return url.origin;
+  } catch {
+    return "unknown";
+  }
+}
+
 /** Directive + disposition from either report format, nothing else. */
-function summarize(payload: unknown): { directive: string; disposition: string } | null {
+function summarize(payload: unknown): { directive: string; disposition: string; blockedOrigin: string } | null {
   // Reporting API: [{ type: "csp-violation", body: { effectiveDirective, disposition } }]
   if (Array.isArray(payload)) {
     for (const entry of payload.slice(0, 10)) {
@@ -58,7 +76,7 @@ function summarize(payload: unknown): { directive: string; disposition: string }
       if (!body || typeof body !== "object") continue;
       const row = body as Record<string, unknown>;
       const directive = safeDirective(row.effectiveDirective) ?? safeDirective(row.violatedDirective);
-      if (directive) return { directive, disposition: safeDisposition(row.disposition) };
+      if (directive) return { directive, disposition: safeDisposition(row.disposition), blockedOrigin: safeBlockedOrigin(row.blockedURL ?? row.blockedUri) };
     }
     return null;
   }
@@ -69,7 +87,7 @@ function summarize(payload: unknown): { directive: string; disposition: string }
       const row = report as Record<string, unknown>;
       const raw = row["effective-directive"] ?? row["violated-directive"];
       const directive = safeDirective(typeof raw === "string" ? raw.split(/\s+/)[0] : raw);
-      if (directive) return { directive, disposition: safeDisposition(row.disposition) };
+      if (directive) return { directive, disposition: safeDisposition(row.disposition), blockedOrigin: safeBlockedOrigin(row["blocked-uri"]) };
     }
   }
   return null;
@@ -159,12 +177,13 @@ export async function POST(request: Request): Promise<Response> {
     if (text !== null) {
       const summary = summarize(JSON.parse(text) as unknown);
       if (summary) {
-        const { log, suppressed } = shouldLog(summary.directive + " " + summary.disposition, Date.now());
+        const { log, suppressed } = shouldLog(summary.directive + " " + summary.disposition + " " + summary.blockedOrigin, Date.now());
         if (log) {
           console.warn(
             "[csp-report]",
             summary.directive,
             summary.disposition,
+            summary.blockedOrigin,
             ...(suppressed > 0 ? ["(+" + suppressed + " similar suppressed)"] : []),
           );
         }

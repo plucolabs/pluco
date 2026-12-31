@@ -33,5 +33,11 @@
     }
   ],
   "id": ".",
-  "scope": "."
+  "scope": ".",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": [
+    "art",
+    "shopping"
+  ]
 }

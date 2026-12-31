@@ -467,7 +467,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
       {/* Banner */}
       <div className="relative h-[180px] overflow-hidden border-b border-line bg-surface-2 sm:h-[228px]">
         {banner ? (
-          <GatewayImg src={banner} alt="" className="h-full w-full object-cover" />
+          <GatewayImg src={banner} alt="" loading="eager" fetchPriority="high" className="h-full w-full object-cover" />
         ) : cover ? (
           <GatewayImg src={cover} alt="" aria-hidden="true" className="h-full w-full scale-110 object-cover opacity-40 blur-2xl" />
         ) : (
@@ -487,7 +487,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
         <div className="-mt-12 flex flex-wrap items-end justify-between gap-4 sm:-mt-16">
           <div className="relative z-10 size-24 shrink-0 overflow-hidden rounded-2xl border-4 border-ink bg-surface shadow-lg sm:size-32">
             {cover ? (
-              <GatewayImg src={cover} alt={name} className="size-full object-cover" />
+              <GatewayImg src={cover} alt={name} loading="eager" className="size-full object-cover" />
             ) : (
               <ArtworkUnavailable label={name} />
             )}

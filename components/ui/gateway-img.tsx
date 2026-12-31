@@ -7,6 +7,12 @@
  * one dead gateway does not blank artwork another gateway can serve.
  * When every candidate fails, the caller's onError runs (e.g. swap in
  * the generated tile). Unsafe URIs render nothing.
+ *
+ * Defaults are lazy loading, async decoding and no referrer (the
+ * artwork host learns nothing about which PLUCO page embedded it);
+ * callers above the fold override with loading="eager" (item and
+ * collection heroes do). Defaults come before {...rest} so an
+ * explicit caller prop always wins.
  */
 
 import { useMemo, useState, type ImgHTMLAttributes } from "react";
@@ -28,6 +34,9 @@ export function GatewayImg({ src, alt = "", onError, ...rest }: GatewayImgProps)
   return (
     // eslint-disable-next-line @next/next/no-img-element -- marketplace art comes from arbitrary gateways
     <img
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
       {...rest}
       src={candidates[index]}
       alt={alt}

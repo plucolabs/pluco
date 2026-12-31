@@ -7,7 +7,7 @@ import { SiteFooter } from "@/components/layout/site-footer";
 import { WalletProvider } from "@/components/account/wallet-provider";
 import { AccountGate } from "@/components/account/account-gate";
 import { asset } from "@/lib/asset";
-import { OG_IMAGE, SITE_ORIGIN } from "@/lib/seo";
+import { OG_IMAGE, SITE_ORIGIN, absoluteUrl, serializeJsonLd } from "@/lib/seo";
 
 const body = localFont({
   src: "../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
@@ -67,6 +67,32 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+// Site identity for crawlers on every page (collection/item/trade
+// pages add their own entity JSON-LD). Real facts only: the site,
+// its operator name as shown in the footer, and the share image.
+const SITE_JSON_LD = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": absoluteUrl("/#website"),
+      url: absoluteUrl("/"),
+      name: "PLUCO",
+      description:
+        "Discover digital art, explore collections, and collect or sell artwork, with a wallet for every EVM chain and Bitcoin.",
+      publisher: { "@id": absoluteUrl("/#organization") },
+    },
+    {
+      "@type": "Organization",
+      "@id": absoluteUrl("/#organization"),
+      name: "PLUCO",
+      url: absoluteUrl("/"),
+      logo: absoluteUrl("/brand/pluco-badge.png"),
+      image: absoluteUrl(OG_IMAGE.url),
+    },
+  ],
+};
+
 export default function RootLayout({
   children,
 }: {
@@ -75,6 +101,10 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${body.variable} ${heading.variable}`}>
       <body className="flex min-h-screen flex-col">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(SITE_JSON_LD) }}
+        />
         <a href="#main-content" className="skip-link">Skip to content</a>
         <WalletProvider>
           <AccountGate>
