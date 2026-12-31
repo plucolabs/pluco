@@ -17,9 +17,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { BrowserProvider, Contract, formatUnits, getAddress, parseUnits, ZeroAddress, type Eip1193Provider } from "ethers";
-import { ArrowDownUp, ArrowRightLeft, Check, ChevronDown, CircleAlert, Clock, Coins, ExternalLink, Loader2, LoaderCircle, RefreshCw, Search, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
+import { ArrowDownUp, ArrowRightLeft, Check, ChevronDown, CircleAlert, Clock, Coins, ExternalLink, LoaderCircle, RefreshCw, Search, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
 import { TokenIcon } from "@/components/ui/token-icon";
 import { useDialog } from "@/components/ui/use-dialog";
 import { ChainIcon } from "@/components/ui/chain-icon";
@@ -56,7 +55,7 @@ import {
   type ImpactGate,
   type QuoteSnapshot,
 } from "@/lib/wallet/trader-safety";
-import { CURATED_TOKENS, tokenBySlug, tokenPagePath } from "@/lib/tokens";
+import { CURATED_TOKENS } from "@/lib/tokens";
 import { priceFor, useTokenPrices, usdValue } from "@/lib/token-prices";
 import { LivePrice } from "@/components/market/live-price";
 import { formatBtc, readBitcoinBalance } from "@/lib/wallet/multichain";
@@ -266,7 +265,6 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   const [fromBalance, setFromBalance] = useState("—");
   const [toBalance, setToBalance] = useState("—");
   const [balanceRefresh, setBalanceRefresh] = useState(0);
-  const [showAllAssets, setShowAllAssets] = useState(false);
   const [showConnect, setShowConnect] = useState(false);
   // LI.FI integrator fee gate (config.json). False until the portal
   // integration fee wallet is active; see lib/wallet/lifi-fee.ts.
@@ -295,8 +293,8 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     [tokenLists, pickerChainId],
   );
   const filtered = useMemo(() => {
-    if (!query.trim()) return pickerTokens.slice(0, 80);
-    return rankTokenMatches(pickerTokens, query).slice(0, 80);
+    if (!query.trim()) return pickerTokens.slice(0, 40);
+    return rankTokenMatches(pickerTokens, query).slice(0, 40);
   }, [pickerTokens, query]);
 
   const invalidateQuote = useCallback(() => {
@@ -1133,16 +1131,6 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   }, [quote, quoteAt]);
   const quoteFresh = Boolean(quote && expiredQuoteAt !== quoteAt);
   const fromPrice = from.chainId === BASE ? priceFor(priceFeed, from.address) : undefined;
-  const fromChainTokenList = tokenLists[from.chainId] ?? [nativeTokenFor(from.chainId)];
-  const curatedUi: Token[] = (CHAIN_TOKENS[from.chainId] ?? [])
-    .filter((token) => token.address !== BITCOIN_TOKEN_ADDRESS)
-    .map((token): Token => {
-      const match = fromChainTokenList.find((row) => row.address.toLowerCase() === token.address.toLowerCase());
-      return match ?? {
-        address: token.address, chainId: from.chainId, symbol: token.symbol, name: token.name,
-        decimals: token.decimals, verificationStatus: "verified", logoURI: token.logo,
-      };
-    });
   const shortChainName = (id: number) => id === BITCOIN_CHAIN_ID ? "Bitcoin" : evmChainById(id)?.short ?? chainNameForId(id);
   const fromNativeSymbol = from.chainId === BITCOIN_CHAIN_ID ? "BTC" : evmChainById(from.chainId)?.nativeSymbol ?? "ETH";
 
@@ -1164,33 +1152,23 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <div>
-            <p className="text-[10px] font-medium uppercase tracking-[.18em] text-faint">Pay with chain</p>
-            <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Pay with chain">
-              {PAY_CHAIN_IDS.map((id) => {
-                const key = chainKeyForId(id);
-                const active = from.chainId === id;
-                return (
-                  <button key={id} type="button" aria-pressed={active} onClick={() => selectChain("from", id)}
-                    className={"focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-[11.5px] transition " + (active ? "border-paper bg-paper text-ink" : "border-line bg-ink text-body hover:border-line-strong hover:text-paper")}>
-                    {key ? <ChainIcon chain={key} size={15} /> : null}{shortChainName(id)}
-                  </button>
-                );
-              })}
+            <label htmlFor="swap-from-chain" className="text-[10px] font-medium uppercase tracking-[.18em] text-faint">Pay with chain</label>
+            <div className="relative mt-2">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">{chainKeyForId(from.chainId) ? <ChainIcon chain={chainKeyForId(from.chainId)!} size={16} /> : null}</span>
+              <select id="swap-from-chain" aria-label="Pay with chain" value={from.chainId} onChange={(event) => selectChain("from", Number(event.target.value))} className="h-11 w-full appearance-none rounded-full border border-line bg-ink pl-9 pr-9 text-[12.5px] text-paper outline-none hover:border-line-strong">
+                {PAY_CHAIN_IDS.map((id) => <option key={id} value={id}>{shortChainName(id)}</option>)}
+              </select>
+              <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mute" />
             </div>
           </div>
           <div>
-            <p className="text-[10px] font-medium uppercase tracking-[.18em] text-faint">Receive on chain</p>
-            <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Receive on chain">
-              {RECEIVE_CHAIN_IDS.map((id) => {
-                const key = chainKeyForId(id);
-                const active = to?.chainId === id;
-                return (
-                  <button key={id} type="button" aria-pressed={active} onClick={() => selectChain("to", id)}
-                    className={"focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-[11.5px] transition " + (active ? "border-paper bg-paper text-ink" : "border-line bg-ink text-body hover:border-line-strong hover:text-paper")}>
-                    {key ? <ChainIcon chain={key} size={15} /> : null}{shortChainName(id)}
-                  </button>
-                );
-              })}
+            <label htmlFor="swap-to-chain" className="text-[10px] font-medium uppercase tracking-[.18em] text-faint">Receive on chain</label>
+            <div className="relative mt-2">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">{to && chainKeyForId(to.chainId) ? <ChainIcon chain={chainKeyForId(to.chainId)!} size={16} /> : null}</span>
+              <select id="swap-to-chain" aria-label="Receive on chain" value={to?.chainId ?? BASE} onChange={(event) => selectChain("to", Number(event.target.value))} className="h-11 w-full appearance-none rounded-full border border-line bg-ink pl-9 pr-9 text-[12.5px] text-paper outline-none hover:border-line-strong">
+                {RECEIVE_CHAIN_IDS.map((id) => <option key={id} value={id}>{shortChainName(id)}</option>)}
+              </select>
+              <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mute" />
             </div>
           </div>
         </div>
@@ -1213,7 +1191,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
         </div>
 
         <div className="relative z-10 -my-3 flex justify-center">
-          <button type="button" aria-label="Reverse swap tokens" onClick={() => { if (to && to.chainId !== BITCOIN_CHAIN_ID) { setFrom(to); setTo(from); invalidateQuote(); setAcknowledgeUnverified(false); } }} className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper">
+          <button type="button" aria-label="Reverse swap tokens" onClick={() => { if (to) { setFrom(to); setTo(from); invalidateQuote(); setAcknowledgeUnverified(false); } }} className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-body transition hover:border-line-strong hover:text-paper">
             <ArrowDownUp size={16} aria-hidden="true" />
           </button>
         </div>
@@ -1291,6 +1269,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           {!quote ? <p className="mt-4 text-[12px] leading-6 text-mute">Your estimated output, minimum received amount, and route fees will appear here after a live quote is returned. {swapFeeDisclosure(lifiFeeEnabled)}</p> : (
             <div className="mt-4 space-y-3 text-[12px]">
               <div className="flex justify-between gap-4"><span className="text-mute">Route</span><span>{from.symbol} on {fromChainName} → {to?.symbol} on {toChainName}</span></div>
+              <div className="flex justify-between gap-4"><span className="text-mute">Rate</span><span className="num text-right">1 {from.symbol} ≈ {(() => { const inn = Number(formatUnits(BigInt(quote.action.fromAmount), from.decimals)); const out = Number(formatUnits(BigInt(quote.estimate.toAmount), to?.decimals || 18)); return inn > 0 && Number.isFinite(out / inn) ? (out / inn).toLocaleString("en-US", { maximumFractionDigits: 6 }) : "—"; })()} {to?.symbol}</span></div>
               <div className="flex justify-between gap-4"><span className="text-mute">Expected output (exact)</span><span className="num break-all text-right text-paper">{formatUnits(BigInt(quote.estimate.toAmount), to?.decimals || 18)} {to?.symbol}</span></div>
               <div className="flex justify-between gap-4"><span className="text-mute">Minimum received (exact, {slippage}% slippage)</span><span className="num break-all text-right text-paper">{formatUnits(BigInt(quote.estimate.toAmountMin), to?.decimals || 18)} {to?.symbol}</span></div>
               {from.chainId !== BITCOIN_CHAIN_ID && !isNativeAsset(from.chainId, from.address) && quote.estimate.approvalAddress ? <div className="flex justify-between gap-4"><span className="text-mute">Approval spender</span><span className="num break-all text-right text-paper">{quote.estimate.approvalAddress} (verified LI.FI)</span></div> : null}
@@ -1335,29 +1314,13 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           )}
         </section>
 
-        {!hideAssets && from.chainId !== BITCOIN_CHAIN_ID && <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
-          <div className="flex items-center justify-between"><h3 className="flex items-center gap-2 text-[15px] font-semibold"><Coins size={16} aria-hidden="true" className="text-mute" />{fromChainName} assets</h3><span className="text-[10px] text-mute">{curatedUi.length} curated</span></div>
-          <p className="mt-2 text-[11px] leading-5 text-mute">Curated assets on {fromChainName} from the verified routing token list. The list is not a complete registry of {fromChainName} tokens; use contract lookup for other assets.</p>
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            {(showAllAssets ? curatedUi : curatedUi.slice(0, 8)).map((token) => {
-              const live = token.chainId === BASE ? priceFor(priceFeed, token.address) : undefined;
-              const baseToken = token.chainId === BASE ? tokenBySlug(token.symbol) : undefined;
-              const hasPage = Boolean(baseToken && baseToken.address.toLowerCase() === token.address.toLowerCase());
-              const body = (
-                <>
-                  <p className="flex items-center gap-2 text-[13px] font-medium text-paper"><TokenIcon symbol={token.symbol} address={token.address} size={32} chain={chainKeyForId(token.chainId) ?? undefined} logoUrl={token.logoURI} />{token.symbol}</p>
-                  {live ? <p className="mt-1.5 text-[12px] text-paper"><LivePrice price={live} /></p> : null}
-                  {isNativeAsset(token.chainId, token.address) ? <p className="mt-1 text-[10px] text-faint">Native {fromChainName} token</p> : null}
-                </>
-              );
-              return <div key={token.chainId + ":" + token.address} className="rounded-lg border border-line bg-ink p-3 hover:border-line-strong">
-                {hasPage && baseToken ? <Link href={tokenPagePath(baseToken)} className="block" aria-label={token.symbol + " price and data"}>{body}</Link> : <div>{body}</div>}
-                <button type="button" onClick={() => { setTo(token); invalidateQuote(); setAcknowledgeUnverified(false); }} className="mt-2 inline-flex min-h-[44px] items-center text-[11px] text-paper underline underline-offset-4" aria-label={"Trade to " + token.symbol}>Trade {token.symbol}</button>
-              </div>;
-            })}
+        {!hideAssets && <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
+          <h3 className="flex items-center gap-2 text-[15px] font-semibold"><Coins size={16} aria-hidden="true" className="text-mute" />Browse tokens</h3>
+          <p className="mt-2 text-[11px] leading-5 text-mute">Pick any verified token from the dropdown — search by name, symbol or address. Official icons only; unverified tokens show no remote logo.</p>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            <button type="button" onClick={() => { setPicker("from"); setPickerChainId(from.chainId); setQuery(""); }} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-line px-4 text-[11.5px] text-paper hover:border-line-strong"><Search size={14} aria-hidden="true" />Pay token: {from.symbol}<ChevronDown size={14} aria-hidden="true" /></button>
+            <button type="button" onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? from.chainId); setQuery(""); }} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-line px-4 text-[11.5px] text-paper hover:border-line-strong"><Search size={14} aria-hidden="true" />Receive token: {to?.symbol || "Choose"}<ChevronDown size={14} aria-hidden="true" /></button>
           </div>
-          {loadingTokens && <p className="mt-3 flex items-center gap-2 text-[11px] text-mute"><Loader2 size={14} aria-hidden="true" className="animate-spin" />Loading curated token data…</p>}
-          <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => setShowAllAssets((v) => !v)} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-4 text-[11px] text-paper">{showAllAssets ? "Show fewer assets" : "Show all " + curatedUi.length + " assets"}</button><button type="button" onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? from.chainId); setQuery(""); }} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-4 text-[11px] text-paper"><Search size={14} aria-hidden="true" />Browse tokens</button></div>
         </section>}
 
         <section className="rounded-xl border border-line p-4">
@@ -1369,17 +1332,12 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       {picker && <div className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/75 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={"Choose a " + chainNameForId(pickerChainId) + " token"} onClick={() => setPicker(null)}>
         <div ref={pickerRef} tabIndex={-1} className="max-h-[calc(100dvh-2rem)] w-full max-w-[460px] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface p-5 shadow-2xl outline-none" onClick={(event) => event.stopPropagation()}>
           <div className="flex items-center justify-between"><h3 className="text-[17px] font-semibold">Choose {picker === "from" ? "pay" : "receive"} token</h3><button type="button" onClick={() => setPicker(null)} aria-label="Close token picker" className="focus-ring touch-target grid h-8 w-8 place-items-center rounded-full text-mute transition hover:text-paper"><X size={16} aria-hidden="true" /></button></div>
-          <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Token chain">
-            {(picker === "from" ? PAY_CHAIN_IDS : RECEIVE_CHAIN_IDS).map((id) => {
-              const key = chainKeyForId(id);
-              const active = pickerChainId === id;
-              return (
-                <button key={id} type="button" aria-pressed={active} onClick={() => { setPickerChainId(id); setQuery(""); void loadChainTokens(id); }}
-                  className={"focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-[11px] transition " + (active ? "border-paper bg-paper text-ink" : "border-line bg-ink text-body hover:border-line-strong")}>
-                  {key ? <ChainIcon chain={key} size={14} /> : null}{shortChainName(id)}
-                </button>
-              );
-            })}
+          <div className="relative mt-3">
+            <label htmlFor="picker-chain" className="sr-only">Token chain</label>
+            <select id="picker-chain" aria-label="Token chain" value={pickerChainId} onChange={(event) => { const id = Number(event.target.value); setPickerChainId(id); setQuery(""); void loadChainTokens(id); }} className="h-11 w-full appearance-none rounded-full border border-line bg-ink px-4 pr-9 text-[12.5px] text-paper outline-none hover:border-line-strong">
+              {(picker === "from" ? PAY_CHAIN_IDS : RECEIVE_CHAIN_IDS).map((id) => <option key={id} value={id}>{shortChainName(id)}</option>)}
+            </select>
+            <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mute" />
           </div>
           <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-ink px-3"><Search size={14} aria-hidden="true" className="text-faint" /><input autoFocus aria-label="Search tokens by name, symbol or address" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, symbol or address" className="h-11 min-w-0 flex-1 bg-transparent text-[12px] outline-none" /></div>
           <div className="mt-3 max-h-[262px] overflow-y-auto divide-y divide-line">
