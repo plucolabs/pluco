@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Loader2 } from "lucide-react";
 import { Suspense, cache } from "react";
 import { ItemDetail } from "@/components/market/item-detail";
 import { loadItemById, type LoadedItem } from "@/lib/market/catalog";
@@ -177,9 +176,41 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
       ) : null}
       <section className="px-5 py-8 sm:px-6">
         <div className="mx-auto max-w-[1180px]">
-          <Suspense fallback={<p className="flex items-center gap-2 text-[13px] text-faint" role="status"><Loader2 size={13} className="animate-spin" aria-hidden="true" /> Loading item…</p>}>
+          <Suspense fallback={(
+            <div aria-busy="true">
+              <p className="sr-only" role="status">Loading item…</p>
+              <div className="h-11 w-56 animate-pulse rounded-full bg-surface-2" aria-hidden="true" />
+              <div className="mt-4 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)]" aria-hidden="true">
+                <div className="aspect-square animate-pulse rounded-3xl border border-line bg-surface-2" />
+                <div className="space-y-3">
+                  <div className="h-8 w-2/3 animate-pulse rounded-full bg-surface-2" />
+                  <div className="h-4 w-1/2 animate-pulse rounded-full bg-surface-2" />
+                  <div className="h-24 animate-pulse rounded-2xl border border-line bg-surface-2" />
+                  <div className="h-11 animate-pulse rounded-full bg-surface-2" />
+                </div>
+              </div>
+            </div>
+          )}>
             <ItemDetail id={canonicalId} />
           </Suspense>
+        </div>
+      </section>
+      {/* Server-rendered body copy (see collection page): the detail
+          view is client-side, so indexed HTML needs real text, not
+          only <head> metadata. Only read fields are stated. */}
+      <section className="border-t border-line px-5 py-8 sm:px-6" aria-label="About this artwork">
+        <div className="mx-auto max-w-[1180px]">
+          <h2 className="text-[15px] font-medium text-paper">About {title}</h2>
+          <p className="mt-2 max-w-[640px] text-[13px] leading-6 text-body">{description}</p>
+          {item ? (
+            <p className="mt-2 text-[13px] leading-6 text-body">
+              From{" "}
+              <a className="underline underline-offset-4 hover:text-paper" href={"/collections/" + item.collectionKey + "/"}>
+                {truncateMetadataText(item.collectionName, 80)}
+              </a>{" "}
+              on Base.
+            </p>
+          ) : null}
         </div>
       </section>
     </main>

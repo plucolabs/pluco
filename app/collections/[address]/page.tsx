@@ -189,6 +189,22 @@ export default async function CollectionPage({
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
       <CollectionDetail address={canonicalAddress} />
+      {/* Server-rendered body copy: the detail view above is client-side,
+          so without this the indexed HTML carried only <head> metadata.
+          Only fields actually read server-side are stated; live supply,
+          floor and listings stay in the client view. */}
+      <section className="border-t border-line px-5 py-8 sm:px-6" aria-label="About this collection">
+        <div className="mx-auto max-w-[1180px]">
+          <h2 className="text-[15px] font-medium text-paper">About {title}</h2>
+          <p className="mt-2 max-w-[640px] text-[13px] leading-6 text-body">{description}</p>
+          <p className="mt-2 break-all font-mono text-[11px] leading-5 text-mute">
+            Contract {canonicalAddress} on Base.{" "}
+            <a className="underline underline-offset-4 hover:text-paper" href={"https://basescan.org/address/" + canonicalAddress} target="_blank" rel="noreferrer">
+              View on BaseScan
+            </a>
+          </p>
+        </div>
+      </section>
     </>
   );
 }

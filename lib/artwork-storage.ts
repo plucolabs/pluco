@@ -177,11 +177,35 @@ async function uploadProfileImage(
  * return its public URL for the registry metadataURI. Existing image URLs
  * pass through, so editing text fields does not force a re-upload.
  */
+export type UploadedCollectionProfile = {
+  /** Public profile JSON URL (registry metadataURI / contractURI). */
+  uri: string;
+  /** Published 1:1 artwork URL actually used in the profile, or null. */
+  coverImage: string | null;
+  /** Published banner URL actually used in the profile, or null. */
+  bannerImage: string | null;
+};
+
 export async function uploadCollectionProfile(
   supabase: SupabaseClient,
   userId: string,
   input: CollectionProfileInput & { logoFile?: File | null; bannerFile?: File | null }
 ): Promise<string> {
+  return (await uploadCollectionProfileDetailed(supabase, userId, input)).uri;
+}
+
+/**
+ * As uploadCollectionProfile, but also returns the published image URLs.
+ * Callers that must republish the same profile with one field changed
+ * (launch adds external_link once the contract address exists) pass
+ * those URLs back with no files, so the artwork/banner are uploaded
+ * once — not re-uploaded (and re-counted against quota) per publish.
+ */
+export async function uploadCollectionProfileDetailed(
+  supabase: SupabaseClient,
+  userId: string,
+  input: CollectionProfileInput & { logoFile?: File | null; bannerFile?: File | null }
+): Promise<UploadedCollectionProfile> {
   if (!userId || userId.includes("/")) throw new Error("Your PLUCO account session is invalid.");
   // Validate the text fields before uploading anything, so a bad link does
   // not leave orphaned images in storage.
@@ -214,7 +238,11 @@ export async function uploadCollectionProfile(
     if (result.error) {
       throw new Error("The collection profile could not be saved: " + result.error.message);
     }
-    return storage.getPublicUrl(path).data.publicUrl;
+    return {
+      uri: storage.getPublicUrl(path).data.publicUrl,
+      coverImage: profile.image ?? null,
+      bannerImage: profile.banner_image ?? null,
+    };
   } catch (error) {
     if (uploaded.length) {
       const removal = await supabase.storage.from(ARTWORK_BUCKET).remove(uploaded)

@@ -12,7 +12,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { GatewayImg } from "@/components/ui/gateway-img";
-import { uploadCollectionProfile } from "@/lib/artwork-storage";
+import { uploadCollectionProfile, uploadCollectionProfileDetailed, type UploadedCollectionProfile } from "@/lib/artwork-storage";
 import { imageDimensionIssue, isSquareDimensions, squareCropRect, validateArtworkFile, validateArtworkFileContents } from "@/lib/artwork";
 import { ensureWalletSupabaseSession } from "@/lib/wallet-session";
 import type { InjectedProvider } from "@/lib/injected-wallet";
@@ -72,7 +72,26 @@ export async function publishCollectionProfile(
   wallet?: { account: string | null | undefined; provider: InjectedProvider | null | undefined },
 ): Promise<string> {
   const { supabase, userId } = await ensureWalletSupabaseSession(wallet?.provider, wallet?.account);
-  return uploadCollectionProfile(supabase, userId, {
+  return uploadCollectionProfile(supabase, userId, profileUploadInput(name, form, externalLink));
+}
+
+/**
+ * As publishCollectionProfile, but returns the published image URLs too,
+ * so a republish (launch adding external_link after deploy) can reuse
+ * them with the files stripped instead of uploading artwork twice.
+ */
+export async function publishCollectionProfileDetailed(
+  name: string,
+  form: CollectionProfileForm,
+  externalLink?: string,
+  wallet?: { account: string | null | undefined; provider: InjectedProvider | null | undefined },
+): Promise<UploadedCollectionProfile> {
+  const { supabase, userId } = await ensureWalletSupabaseSession(wallet?.provider, wallet?.account);
+  return uploadCollectionProfileDetailed(supabase, userId, profileUploadInput(name, form, externalLink));
+}
+
+function profileUploadInput(name: string, form: CollectionProfileForm, externalLink?: string) {
+  return {
     name,
     description: form.description,
     website: form.website,
@@ -85,7 +104,7 @@ export async function publishCollectionProfile(
     coverImage: form.coverImage,
     bannerImage: form.bannerImage,
     externalLink,
-  });
+  };
 }
 
 /**

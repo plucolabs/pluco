@@ -19,7 +19,7 @@ import { COLLECTION_ARTIFACT } from "@/lib/contracts";
 import {
   CollectionProfileFields,
   EMPTY_PROFILE_FORM,
-  publishCollectionProfile,
+  publishCollectionProfileDetailed,
   type CollectionProfileForm,
 } from "@/components/creator/collection-profile-fields";
 
@@ -710,9 +710,14 @@ export default function LaunchPage() {
         throw new Error("This wallet holds 0 ETH on Base, so it cannot pay deployment gas. Fund it on Base first — nothing was sent.");
       }
       let profileUri = metadataUri;
+      // Published image URLs from the first publish, reused on the
+      // post-deploy republish so artwork/banner upload once, not twice.
+      let publishedImages: { coverImage: string | null; bannerImage: string | null } | null = null;
       if (!profileUri) {
         setStatus("Publishing collection artwork, banner and links…");
-        profileUri = await publishCollectionProfile(name.trim(), profile);
+        const published = await publishCollectionProfileDetailed(name.trim(), profile);
+        profileUri = published.uri;
+        publishedImages = { coverImage: published.coverImage, bannerImage: published.bannerImage };
         setMetadataUri(profileUri);
       }
       setStatus("Confirm the deployment in your wallet…");
@@ -786,7 +791,14 @@ export default function LaunchPage() {
       // the pre-deploy profile URI is used instead — never a fake link.
       try {
         setStatus("Publishing collection artwork with its PLUCO page link…");
-        const linkedUri = await publishCollectionProfile(name.trim(), profile, collectionPageUrl(deployed));
+        const linked = await publishCollectionProfileDetailed(
+          name.trim(),
+          publishedImages
+            ? { ...profile, logoFile: null, bannerFile: null, coverImage: publishedImages.coverImage, bannerImage: publishedImages.bannerImage }
+            : profile,
+          collectionPageUrl(deployed),
+        );
+        const linkedUri = linked.uri;
         profileUri = linkedUri;
         setMetadataUri(linkedUri);
       } catch {

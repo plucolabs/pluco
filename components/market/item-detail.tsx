@@ -433,7 +433,23 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
   }
 
       if (loading || pendingResolve) {
-        return <div className="flex items-center gap-3 text-[13px] text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading this item…</div>;
+        // Dimension-matched skeleton (breadcrumb, square art, buy panel)
+        // so the loaded item replaces it without layout shift.
+        return (
+          <div aria-busy="true">
+            <p className="sr-only" role="status">Reading this item…</p>
+            <div className="h-11 w-56 animate-pulse rounded-full bg-surface-2" aria-hidden="true" />
+            <div className="mt-4 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)]" aria-hidden="true">
+              <div className="aspect-square animate-pulse rounded-3xl border border-line bg-surface-2" />
+              <div className="space-y-3">
+                <div className="h-8 w-2/3 animate-pulse rounded-full bg-surface-2" />
+                <div className="h-4 w-1/2 animate-pulse rounded-full bg-surface-2" />
+                <div className="h-24 animate-pulse rounded-2xl border border-line bg-surface-2" />
+                <div className="h-11 animate-pulse rounded-full bg-surface-2" />
+              </div>
+            </div>
+          </div>
+        );
       }
 
   if (!item) {

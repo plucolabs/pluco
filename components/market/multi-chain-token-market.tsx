@@ -26,6 +26,7 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { assertChainAndAccount, capGasLimit, classifyTxError, guardBroadcast, toAmountMinMatchesSlippage } from "@/lib/tx-errors";
 import { approveExactAmount, readToken, revokeAllowance } from "@/lib/wallet/assets";
+import { isValidLifiCalldata, validateLifiCalldata } from "@/lib/wallet/lifi-calldata";
 import { getChainProvider } from "@/lib/rpc";
 import {
   BITCOIN_CHAIN_ID,
@@ -733,7 +734,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             account,
             to.chainId === BITCOIN_CHAIN_ID ? bitcoinAddress : account,
           )) &&
-          validAddress(result.transactionRequest?.to || "") && /^0x[0-9a-fA-F]+$/.test(result.transactionRequest.data || "") &&
+          validAddress(result.transactionRequest?.to || "") && isValidLifiCalldata(result.transactionRequest.data) &&
           (result.transactionRequest.chainId === undefined || result.transactionRequest.chainId === from.chainId) &&
           (isNativeAsset(from.chainId, from.address)
             ? BigInt(result.transactionRequest.value || "0") === rawAmount
@@ -1076,9 +1077,11 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       }
       if (Date.now() - quoteAt > 30_000) throw new Error("The quote expired before signing. Request a fresh quote; no swap was sent.");
       await assertNow();
-      if (!validAddress(quote.transactionRequest.to) || !/^0x[0-9a-fA-F]+$/.test(quote.transactionRequest.data) ||
+      const calldataVerdict = validateLifiCalldata(quote.transactionRequest.data);
+      if (!validAddress(quote.transactionRequest.to) || !calldataVerdict.ok ||
           (quote.transactionRequest.chainId !== undefined && quote.transactionRequest.chainId !== swapChainId)) {
-        throw new Error("The transaction request no longer passes " + swapChainName + " transaction validation. Nothing was sent.");
+        throw new Error("The transaction request no longer passes " + swapChainName + " transaction validation" +
+          (!calldataVerdict.ok ? " (" + calldataVerdict.reason + ")" : "") + ". Nothing was sent.");
       }
       const expectedValue = isNativeAsset(swapChainId, from.address) ? required : 0n;
       if (BigInt(quote.transactionRequest.value || "0") !== expectedValue) {

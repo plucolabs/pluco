@@ -393,10 +393,20 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
   }
 
   if (detail.loading) {
+    // Dimension-matched skeleton (banner, header, item grid) so the
+    // loaded collection replaces it without layout shift.
     return (
-      <main className="wrap py-16">
-        <div className="flex items-center gap-3 text-sm text-faint" role="status">
-          <Loader2 size={16} aria-hidden="true" className="animate-spin" /> Reading this collection from Base…
+      <main className="pb-28 lg:pb-16" aria-busy="true">
+        <p className="sr-only" role="status">Reading this collection from Base…</p>
+        <div className="h-[180px] animate-pulse border-b border-line bg-surface-2 sm:h-[228px]" aria-hidden="true" />
+        <div className="wrap" aria-hidden="true">
+          <div className="mt-6 h-9 w-[min(420px,80%)] animate-pulse rounded-full bg-surface-2" />
+          <div className="mt-3 h-4 w-[min(560px,90%)] animate-pulse rounded-full bg-surface-2" />
+          <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+              <div key={i} className="aspect-square animate-pulse rounded-2xl border border-line bg-surface-2" />
+            ))}
+          </div>
         </div>
       </main>
     );
