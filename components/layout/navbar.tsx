@@ -97,7 +97,7 @@ const menuSections = [
 const accountLinks = [
   { label: "Profile", href: "/profile/view", icon: CircleUser },
   { label: "Creator Studio", href: "/studio", icon: Brush },
-  { label: "Portfolio", href: "/app/wallet", icon: Wallet },
+  { label: "Wallet", href: "/app/wallet", icon: Wallet },
   { label: "Watchlist", href: "/watchlist", icon: Heart },
   { label: "Account settings", href: "/connect#account-settings", icon: Settings },
 ];

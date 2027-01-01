@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatUnits } from "ethers";
-import { Check, Copy, ExternalLink, Loader2, QrCode, RefreshCw } from "lucide-react";
+import { ArrowLeftRight, Check, Copy, Download, ExternalLink, Eye, EyeOff, History, Loader2, QrCode, RefreshCw, Search, Send } from "lucide-react";
 import Link from "next/link";
 import { WalletPanel } from "@/components/account/wallet-panel";
 import { EmbeddedWalletSetup } from "@/components/account/embedded-wallet-setup";
@@ -25,7 +25,8 @@ import { NftHoldings } from "@/components/account/nft-holdings";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { WalletRecovery } from "@/components/account/wallet-recovery";
 import { WalletSend, type WalletSendAsset } from "@/components/account/wallet-send";
-import { useWallet } from "@/components/account/wallet-provider";
+import { shortAddress, useWallet } from "@/components/account/wallet-provider";
+import { WalletAvatar } from "@/components/account/wallet-avatar";
 import { AddressQr } from "@/components/account/address-qr";
 import { TokenIcon } from "@/components/ui/token-icon";
 import { ChainIcon } from "@/components/ui/chain-icon";
@@ -38,6 +39,7 @@ import {
   chainKeyForId,
   chainNameForId,
   explorerAddressUrl,
+  type ChainKey,
 } from "@/lib/chains";
 import {
   formatBtc,
@@ -107,6 +109,10 @@ export default function AppWallet() {
   const [importBusy, setImportBusy] = useState(false);
   const [importFailure, setImportFailure] = useState<string | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [tab, setTab] = useState<"assets" | "nfts" | "activity">("assets");
+  const [assetSearch, setAssetSearch] = useState("");
+  const [showZero, setShowZero] = useState(false);
+  const [hideBalance, setHideBalance] = useState(false);
   const priceFeed = useTokenPrices();
   const generation = useRef(0);
   const previousAccount = useRef<string | null>(account);
@@ -129,6 +135,9 @@ export default function AppWallet() {
         setCustomBalances({});
         setImportFailure(null);
         setImportNotice(null);
+        setTab("assets");
+        setAssetSearch("");
+        setShowZero(false);
       });
     }
   }, [account]);
@@ -444,6 +453,89 @@ export default function AppWallet() {
     }
   }
 
+  // One asset list for the whole wallet, like a wallet home screen:
+  // every held token across chains plus BTC, biggest value first.
+  // Zero balances stay hidden unless asked for (native coin per chain
+  // only, so the list never floods with tracked-but-unheld tokens);
+  // imported tokens always show because the user chose them.
+  type AssetRow = {
+    key: string; symbol: string; name: string; chainId: number; chainName: string;
+    chainKey: ChainKey; address: string; logo?: string; amountText: string;
+    exactText: string; usd: number | null; raw: bigint | null; custom?: CustomToken;
+  };
+  const assetRows: AssetRow[] = [];
+  if (account) {
+    for (const chain of EVM_CHAINS) {
+      if (chainFilter !== "all" && chainFilter !== chain.chainId) continue;
+      const loaded = holdings[chain.chainId];
+      if (loaded?.state !== "ready") continue;
+      for (const { token, raw } of loaded.data.tokens) {
+        if (raw === null) continue;
+        const isNative = token.address.toLowerCase() === chain.nativeTokenAddress.toLowerCase();
+        if (raw === 0n && !(showZero && isNative)) continue;
+        const price = priceUsdFor(chain.chainId, token.address);
+        assetRows.push({
+          key: chain.chainId + ":" + token.address,
+          symbol: token.symbol, name: token.name, chainId: chain.chainId,
+          chainName: chain.name, chainKey: chain.key, address: token.address,
+          logo: token.logo,
+          amountText: tokenAmount(raw, token.decimals),
+          exactText: formatUnits(raw, token.decimals),
+          usd: raw === 0n ? 0 : price !== null ? Number(formatUnits(raw, token.decimals)) * price : null,
+          raw,
+        });
+      }
+    }
+    for (const token of customTokens) {
+      if (chainFilter !== "all" && chainFilter !== token.chainId) continue;
+      if (assetRows.some((row) => row.chainId === token.chainId &&
+          row.address.toLowerCase() === token.address.toLowerCase())) continue;
+      const raw = customBalances[token.chainId + ":" + token.address.toLowerCase()] ?? null;
+      const price = priceUsdFor(token.chainId, token.address);
+      assetRows.push({
+        key: "custom:" + token.chainId + ":" + token.address,
+        symbol: token.symbol, name: token.name + " · imported, unverified",
+        chainId: token.chainId, chainName: chainNameForId(token.chainId),
+        chainKey: chainKeyForId(token.chainId) ?? "base", address: token.address,
+        amountText: raw === null ? "—" : tokenAmount(raw, token.decimals),
+        exactText: raw === null ? "unknown" : formatUnits(raw, token.decimals),
+        usd: raw === 0n ? 0 : raw !== null && raw > 0n && price !== null
+          ? Number(formatUnits(raw, token.decimals)) * price : null,
+        raw, custom: token,
+      });
+    }
+    if (isEmbeddedWallet && bitcoinAddress && (chainFilter === "all" || chainFilter === BITCOIN_CHAIN_ID)) {
+      const sats = bitcoin.state === "ready" && bitcoin.stats ? bitcoin.stats.balanceSats : null;
+      if (sats === null || sats > 0n || showZero) {
+        assetRows.push({
+          key: "bitcoin:btc", symbol: "BTC", name: "Bitcoin",
+          chainId: BITCOIN_CHAIN_ID, chainName: "Bitcoin", chainKey: "bitcoin",
+          address: BITCOIN_TOKEN_ADDRESS, logo: BITCOIN_LOGO,
+          amountText: sats === null ? "—" : formatBtc(sats),
+          exactText: sats === null ? "unknown" : formatBtc(sats),
+          usd: sats === 0n ? 0 : sats !== null && btcPriceUsd !== null
+            ? Number(sats) / 1e8 * btcPriceUsd : null,
+          raw: sats,
+        });
+      }
+    }
+  }
+  assetRows.sort((a, b) =>
+    (b.usd ?? -1) - (a.usd ?? -1) || a.symbol.localeCompare(b.symbol));
+  const assetQuery = assetSearch.trim().toLowerCase();
+  const visibleAssets = assetQuery
+    ? assetRows.filter((row) =>
+        row.symbol.toLowerCase().includes(assetQuery) ||
+        row.name.toLowerCase().includes(assetQuery) ||
+        row.chainName.toLowerCase().includes(assetQuery))
+    : assetRows;
+  const heldAssetCount = assetRows.filter((row) => row.raw !== null && row.raw > 0n).length;
+  const chainsLoading = EVM_CHAINS.some((chain) => {
+    const loaded = holdings[chain.chainId];
+    return !loaded || loaded.state === "loading";
+  });
+  const chainsFailed = EVM_CHAINS.filter((chain) => holdings[chain.chainId]?.state === "failed").length;
+
   const visibleChains = EVM_CHAINS.filter((chain) => chainFilter === "all" || chainFilter === chain.chainId);
   const showBitcoinGroup = chainFilter === "all" || chainFilter === BITCOIN_CHAIN_ID;
   const receiveIsBitcoin = receiveChain === BITCOIN_CHAIN_ID;
@@ -452,32 +544,90 @@ export default function AppWallet() {
 
   return (
     <main className="mx-auto w-full max-w-[620px]">
-      <p className="text-[11px] uppercase tracking-[.28em] text-faint">Portfolio</p>
-      <h1 className="mt-2 text-[21px] font-semibold text-paper">EVM Wallet</h1>
-      <p className="mt-1.5 text-[12px] leading-6 text-mute">
-        One wallet for the EVM chains PLUCO supports and Bitcoin. BTC is one asset of this wallet.
-      </p>
-
-      <section aria-label="EVM Wallet" className="card mt-6 rounded-2xl p-5 sm:p-6">
+      <h1 className="sr-only">Wallet</h1>
+      <section aria-label="EVM Wallet" className="card rounded-2xl p-5 sm:p-6">
         {account ? (
           <>
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[11px] text-faint">{activeName || "EVM Wallet"}</p>
-                <p className="num mt-1.5 break-all text-[13.5px] text-paper">{account}</p>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <WalletAvatar address={account} size={40} />
+                <div className="min-w-0">
+                  <p className="truncate text-[14px] font-semibold text-paper">{activeName || "EVM Wallet"}</p>
+                  <button
+                    type="button"
+                    onClick={() => void copyText(account, setCopied)}
+                    title={account}
+                    aria-label={"Copy wallet address " + account}
+                    className="focus-ring mt-0.5 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-2.5 py-1 font-mono text-[11px] text-mute transition hover:text-paper"
+                  >
+                    {shortAddress(account)}
+                    {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                    {copied ? "Copied" : null}
+                  </button>
+                </div>
               </div>
               <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-[11px] text-body">
                 {currentChainKey ? <ChainIcon chain={currentChainKey} size={14} /> : null}
-                Connected · {currentChainName}
+                {currentChainName}
               </span>
             </div>
-            <p className="mt-3 text-[12px] leading-6 text-mute">
-              One wallet, one EVM address that works on each EVM chain PLUCO supports — same wallet, same address, no bridge
-              needed to hold tokens on any of them — and Bitcoin held at the wallet&apos;s Bitcoin address. Your
-              wallet is currently on {currentChainName}; trading switches networks for the chain you pay from.
-            </p>
 
-            <div className="mt-4 flex flex-wrap gap-2">
+            <div className="mt-5 text-center">
+              <p className="text-[11px] uppercase tracking-[.18em] text-faint">Total balance</p>
+              <div className="mt-1 flex items-center justify-center gap-2">
+                <p className="num text-[34px] font-semibold leading-tight text-paper" aria-live="polite">
+                  {hideBalance ? "••••••" : hasPriced ? "≈ " + formatUsdValue(knownTotalUsd) : chainsLoading ? "…" : "—"}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setHideBalance((value) => !value)}
+                  aria-pressed={hideBalance}
+                  aria-label={hideBalance ? "Show balance" : "Hide balance"}
+                  className="focus-ring grid h-11 w-11 place-items-center rounded-full text-mute transition hover:text-paper"
+                >
+                  {hideBalance ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                </button>
+              </div>
+              <p className="mx-auto mt-1 max-w-[440px] text-[11px] leading-5 text-mute">
+                {hasUnpriced
+                  ? "Priced assets only — " + total.unpricedCount + " balance/price read(s) loading, failed or unpriced, so the true total may be higher. NFTs are not included."
+                  : "All held token and Bitcoin balances priced. NFTs are not included."}
+              </p>
+            </div>
+
+            <nav aria-label="Wallet actions" className="mt-5 grid grid-cols-4 gap-2">
+              {[
+                { label: "Send", href: "#wallet-send", icon: Send },
+                { label: "Receive", href: "#wallet-receive", icon: Download },
+                { label: "Swap", href: "/trade/", icon: ArrowLeftRight },
+              ].map((action) => (
+                <a
+                  key={action.label}
+                  href={action.href}
+                  className="focus-ring flex min-h-11 flex-col items-center gap-1.5 rounded-2xl py-2 text-[12px] font-medium text-paper transition hover:bg-paper/[.06]"
+                >
+                  <span className="grid h-11 w-11 place-items-center rounded-full bg-paper text-ink">
+                    <action.icon size={17} aria-hidden="true" />
+                  </span>
+                  {action.label}
+                </a>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("activity");
+                  document.getElementById("wallet-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+                className="focus-ring flex min-h-11 flex-col items-center gap-1.5 rounded-2xl py-2 text-[12px] font-medium text-paper transition hover:bg-paper/[.06]"
+              >
+                <span className="grid h-11 w-11 place-items-center rounded-full bg-paper text-ink">
+                  <History size={17} aria-hidden="true" />
+                </span>
+                Activity
+              </button>
+            </nav>
+
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
               <button
                 type="button"
                 onClick={() => void refreshAll()}
@@ -485,11 +635,7 @@ export default function AppWallet() {
                 className="btn-secondary disabled:opacity-60"
               >
                 <RefreshCw size={13} aria-hidden="true" className={refreshing ? "animate-spin" : undefined} />
-                Refresh balances
-              </button>
-              <button type="button" onClick={() => void copyText(account, setCopied)} className="btn-secondary">
-                {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                {copied ? "Copied" : "Copy address"}
+                Refresh
               </button>
               <button
                 type="button"
@@ -516,7 +662,7 @@ export default function AppWallet() {
             ) : null}
             {copyFailed ? (
               <p role="alert" className="mt-2 text-[11px] leading-5 text-gold">
-                Copy is unavailable in this browser. Select the address above to copy it manually.
+                Copy is unavailable in this browser. The full address is in Receive below — select it to copy manually.
               </p>
             ) : null}
             {walletError ? (
@@ -536,43 +682,55 @@ export default function AppWallet() {
       </section>
 
       {account ? (
-        <section aria-label="Balances" className="mt-8">
+        <div id="wallet-tabs" className="mt-6 scroll-mt-24">
+          <div role="tablist" aria-label="Wallet" className="grid grid-cols-3 gap-1 rounded-full border border-line bg-surface p-1">
+            {([
+              { id: "assets", label: "Assets" },
+              { id: "nfts", label: "NFTs" },
+              { id: "activity", label: "Activity" },
+            ] as const).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.id}
+                onClick={() => setTab(item.id)}
+                className={"focus-ring min-h-11 rounded-full text-[13px] font-medium transition " +
+                  (tab === item.id ? "bg-paper text-ink" : "text-mute hover:text-paper")}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {account && tab === "assets" ? (
+        <section aria-label="Balances" className="mt-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-[16px] font-semibold text-paper">Balances</h2>
+            <h2 className="text-[16px] font-semibold text-paper">Assets</h2>
             <LiveIndicator feed={priceFeed} />
           </div>
-          <p className="mt-1.5 text-[12px] leading-6 text-mute">
-            One list for the whole EVM Wallet: the EVM chains PLUCO supports plus Bitcoin. Each chain reads its own
-            native balance and the verified tokens we track on it; a failed read shows as unknown (—), never as zero.
-          </p>
 
-          <div className="mt-4 flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-line bg-surface p-5">
-            <div>
-              <p className="text-[11px] uppercase tracking-[.18em] text-faint">Total value</p>
-              <p className="num mt-1.5 text-[21px] font-semibold text-paper">
-                {hasPriced ? "≈ " + formatUsdValue(knownTotalUsd) : "—"}
-              </p>
-              <p className="mt-1 text-[11px] leading-5 text-mute">
-                {hasUnpriced
-                  ? "Priced assets only — " + total.unpricedCount + " balance/price read(s) are loading, failed or unpriced, so the true total may be higher. NFTs are not included."
-                  : hasPriced
-                    ? "All held token and Bitcoin balances are priced. NFTs are not included."
-                    : "No priced holdings yet. NFTs are not included."}
-              </p>
-              <p className="mt-1 text-[11px] leading-5 text-faint">
-                {prices && prices.updatedAt
-                  ? "Prices from CoinGecko and DexScreener, updated " + (priceUpdatedLabel(prices.updatedAt) ?? "") +
-                    (prices.stale ? " (stale — the latest refresh failed, showing last-known prices)" : "") + "."
-                  : "Reading prices from CoinGecko and DexScreener…"}
-                {prices?.failures.length ? " " + prices.failures.join("; ") + "." : ""}
-              </p>
-            </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-surface px-3">
+              <Search size={14} aria-hidden="true" className="shrink-0 text-faint" />
+              <span className="sr-only">Search assets</span>
+              <input
+                value={assetSearch}
+                onChange={(event) => setAssetSearch(event.target.value)}
+                placeholder="Search assets"
+                autoComplete="off"
+                className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-paper outline-none placeholder:text-mute"
+              />
+            </label>
             <label className="grid gap-1 text-[11px] text-mute">
-              Chain
+              <span className="sr-only">Chain</span>
               <select
                 value={String(chainFilter)}
                 onChange={(event) => setChainFilter(event.target.value === "all" ? "all" : Number(event.target.value))}
-                className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+                aria-label="Filter by chain"
+                className="focus-ring h-11 rounded-full border border-line bg-surface px-3 py-2 text-[12px] text-paper"
               >
                 <option value="all">All chains</option>
                 <option value={String(BITCOIN_CHAIN_ID)}>Bitcoin</option>
@@ -583,6 +741,118 @@ export default function AppWallet() {
             </label>
           </div>
 
+          {visibleAssets.length ? (
+            <ul className="mt-3 divide-y divide-line rounded-2xl border border-line bg-surface px-4">
+              {visibleAssets.map((row) => {
+                const baseToken = row.chainId === 8453 ? tokenBySlug(row.symbol) : undefined;
+                const hasPage = Boolean(baseToken && baseToken.address.toLowerCase() === row.address.toLowerCase());
+                const inner = (
+                  <>
+                    <span className="flex min-w-0 items-center gap-3">
+                      <TokenIcon symbol={row.symbol} address={row.address} size={36} chain={row.chainKey} logoUrl={row.logo} unverified={Boolean(row.custom)} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-[14px] font-medium text-paper">{row.symbol}</span>
+                        <span className="flex items-center gap-1 truncate text-[11px] text-mute">
+                          <ChainIcon chain={row.chainKey} size={11} /> {row.chainName}
+                          {row.name && row.name !== row.symbol ? <span className="truncate">· {row.name}</span> : null}
+                        </span>
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="num block text-[14px] text-paper" title={row.exactText + " " + row.symbol + " (exact)"}>
+                        {hideBalance ? "••••" : row.amountText + " " + row.symbol}
+                      </span>
+                      <span className="num block text-[11px] text-mute">
+                        {hideBalance ? "••••" : row.usd !== null ? "≈ " + formatUsdValue(row.usd) : row.raw !== null && row.raw > 0n ? "USD price unavailable" : ""}
+                      </span>
+                    </span>
+                  </>
+                );
+                return (
+                  <li key={row.key}>
+                    {hasPage && baseToken ? (
+                      <Link href={tokenPagePath(baseToken)} aria-label={row.symbol + " price and data"} className="flex min-h-11 items-center justify-between gap-3 py-3">
+                        {inner}
+                      </Link>
+                    ) : (
+                      <div className="flex min-h-11 items-center justify-between gap-3 py-3">{inner}</div>
+                    )}
+                    {row.custom ? (
+                      <button
+                        type="button"
+                        onClick={() => removeImported(row.custom as CustomToken)}
+                        className="mb-2 inline-flex min-h-11 items-center text-[11px] text-mute underline underline-offset-4 hover:text-paper"
+                      >
+                        Remove import
+                      </button>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : chainsLoading ? (
+            <div role="status" aria-label="Reading balances" className="mt-3 grid gap-2">
+              {[0, 1, 2].map((i) => (
+                <div key={i} aria-hidden="true" className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3">
+                  <span className="h-9 w-9 animate-pulse rounded-full bg-surface-2" />
+                  <span className="grid flex-1 gap-1.5">
+                    <span className="h-3 w-20 animate-pulse rounded bg-surface-2" />
+                    <span className="h-2.5 w-28 animate-pulse rounded bg-surface-2" />
+                  </span>
+                  <span className="h-3 w-16 animate-pulse rounded bg-surface-2" />
+                </div>
+              ))}
+              <p className="text-[12px] text-mute">Reading balances across chains…</p>
+            </div>
+          ) : assetQuery ? (
+            <p role="status" className="mt-3 rounded-2xl border border-line bg-surface p-5 text-[13px] text-mute">
+              No assets match “{assetSearch.trim()}”.
+            </p>
+          ) : (
+            <div className="mt-3 rounded-2xl border border-line bg-surface p-6 text-center">
+              <p className="text-[15px] font-semibold text-paper">No crypto yet</p>
+              <p className="mx-auto mt-1.5 max-w-[380px] text-[12.5px] leading-6 text-mute">
+                Your wallet is ready. Receive crypto to your address, or swap into a token — balances appear here.
+              </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <a href="#wallet-receive" className="btn inline-flex min-h-11 items-center gap-1.5 px-4 text-[13px]">
+                  <Download size={14} aria-hidden="true" /> Receive
+                </a>
+                <Link href="/trade/" className="btn-secondary inline-flex min-h-11 items-center gap-1.5 px-4 text-[13px]">
+                  <ArrowLeftRight size={14} aria-hidden="true" /> Swap
+                </Link>
+              </div>
+            </div>
+          )}
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowZero((value) => !value)}
+              aria-pressed={showZero}
+              className="focus-ring inline-flex min-h-11 items-center text-[12px] text-mute underline underline-offset-4 hover:text-paper"
+            >
+              {showZero ? "Hide zero balances" : "Show zero balances"}
+            </button>
+            <p className="text-[11px] text-faint">
+              {heldAssetCount} held asset{heldAssetCount === 1 ? "" : "s"}
+              {chainsFailed ? " · " + chainsFailed + " chain read(s) failed — unknown, not zero" : ""}
+            </p>
+          </div>
+          <p className="mt-1 text-[11px] leading-5 text-faint">
+            {prices && prices.updatedAt
+              ? "Prices from CoinGecko and DexScreener, updated " + (priceUpdatedLabel(prices.updatedAt) ?? "") +
+                (prices.stale ? " (stale — the latest refresh failed, showing last-known prices)" : "") + "."
+              : "Reading prices from CoinGecko and DexScreener…"}
+            {prices?.failures.length ? " " + prices.failures.join("; ") + "." : ""}
+          </p>
+
+          <details className="group mt-4 rounded-2xl border border-line bg-surface">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-[13px] font-medium text-paper">
+              Balances by network
+              <span className="text-[11px] font-normal text-mute">every chain, native coin and tracked tokens</span>
+            </summary>
+            <div className="px-4 pb-4">
           <div className="mt-4 grid gap-4">
             {visibleChains.map((chain) => {
               const loaded = holdings[chain.chainId];
@@ -800,11 +1070,25 @@ export default function AppWallet() {
               </section>
             ) : null}
           </div>
+            </div>
+          </details>
+        </section>
+      ) : null}
+
+      {account && tab === "nfts" ? (
+        <section aria-label="NFT holdings" className="mt-5 rounded-2xl border border-line bg-surface p-5">
+          <NftHoldings />
+        </section>
+      ) : null}
+
+      {account && tab === "activity" ? (
+        <section aria-label="Wallet activity" className="mt-5 rounded-2xl border border-line bg-surface p-5">
+          <WalletActivity />
         </section>
       ) : null}
 
       {account ? (
-        <section aria-label="Receive" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+        <section id="wallet-receive" aria-label="Receive" className="mt-8 scroll-mt-24 rounded-2xl border border-line bg-surface p-5">
           <h2 className="text-[16px] font-semibold text-paper">Receive</h2>
           <p className="mt-1.5 text-[12px] leading-6 text-mute">
             Pick a network. Every EVM chain uses the same wallet address; Bitcoin uses the wallet&apos;s Bitcoin address.
@@ -960,36 +1244,12 @@ export default function AppWallet() {
       ) : null}
 
       {account ? (
-        <section aria-label="Send" className="mt-8 rounded-2xl border border-line bg-surface p-5">
+        <section id="wallet-send" aria-label="Send" className="mt-8 scroll-mt-24 rounded-2xl border border-line bg-surface p-5">
           <h2 className="text-[16px] font-semibold text-paper">Send</h2>
           <p className="mt-1.5 text-[12px] leading-6 text-mute">
             Send any asset in your EVM Wallet — an EVM token on a chain PLUCO supports or Bitcoin.
           </p>
           <WalletSend assets={sendAssets} onSent={() => void refreshAll()} />
-        </section>
-      ) : null}
-
-      {account ? (
-        <section aria-label="Trade" className="mt-8 rounded-2xl border border-line bg-surface p-5">
-          <h2 className="text-[16px] font-semibold text-paper">Trade</h2>
-          <p className="mt-1.5 text-[12px] leading-6 text-mute">
-            {isEmbeddedWallet
-              ? "Swap and trade every token in your EVM Wallet across chains — BTC is just another token you can pay with or receive into."
-              : "Swap and trade EVM tokens across chains with your connected wallet. Bitcoin trading needs the email, Google or passkey account wallet, because an external wallet app has no Bitcoin wallet in this session."}
-          </p>
-          <Link href="/trade/" className="btn-secondary mt-3 inline-flex min-h-11 items-center">Open token market</Link>
-        </section>
-      ) : null}
-
-      {account ? (
-        <section aria-label="NFT holdings" className="mt-8 rounded-2xl border border-line bg-surface p-5">
-          <NftHoldings />
-        </section>
-      ) : null}
-
-      {account ? (
-        <section aria-label="Wallet activity" className="mt-8 rounded-2xl border border-line bg-surface p-5">
-          <WalletActivity />
         </section>
       ) : null}
 

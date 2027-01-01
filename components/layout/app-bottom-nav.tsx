@@ -2,7 +2,7 @@
 
 /**
  * App-only bottom navigation: a glass pill over the app pages.
- * Home, Feed, Explore, Portfolio plus search. Search is distinct from
+ * Home, Feed, Explore, Wallet plus search. Search is distinct from
  * Explore: it opens Explore with its search field focused (or focuses it
  * in place when already there) instead of just landing on the same page.
  */
@@ -15,7 +15,7 @@ const ITEMS = [
   { href: "/app", label: "Home", icon: Home },
   { href: "/app/feed", label: "Feed", icon: Rss },
   { href: "/app/explore", label: "Explore", icon: Compass },
-  { href: "/app/wallet", label: "Portfolio", icon: Wallet },
+  { href: "/app/wallet", label: "Wallet", icon: Wallet },
 ] as const;
 
 export function AppBottomNav() {
