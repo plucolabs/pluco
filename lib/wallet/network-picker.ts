@@ -10,6 +10,7 @@
 
 import {
   BITCOIN_CHAIN_ID,
+  DEFAULT_EVM_CHAIN_ID,
   CHAIN_TOKENS,
   EVM_CHAINS,
   chainKeyForId,
@@ -27,9 +28,14 @@ export type ReceiveTokenOption = {
   symbol: string;
   name: string;
   logo: string;
-  /** Networks where this token is available, Base first, Bitcoin last. */
+  /** Networks where this token is available, Ethereum first, Bitcoin last. */
   networks: NetworkOption[];
 };
+
+function sortNetworks(networks: NetworkOption[]): NetworkOption[] {
+  const rank = (id: number) => id === DEFAULT_EVM_CHAIN_ID ? 0 : id === 8453 ? 1 : id === BITCOIN_CHAIN_ID ? 99 : 2;
+  return [...networks].sort((a, b) => rank(a.chainId) - rank(b.chainId));
+}
 
 function networkOption(chainId: number): NetworkOption | null {
   const chainKey = chainKeyForId(chainId);
@@ -60,6 +66,7 @@ export function receiveTokenOptions(): ReceiveTokenOption[] {
       }
     }
   }
+  for (const token of bySymbol.values()) token.networks = sortNetworks(token.networks);
   return [...bySymbol.values()].sort((a, b) =>
     a.symbol === "ETH" ? -1 : b.symbol === "ETH" ? 1 : a.symbol.localeCompare(b.symbol));
 }
@@ -87,5 +94,5 @@ export function sendNetworksForSymbol(
     seen.add(asset.chainId);
     networks.push(network);
   }
-  return networks;
+  return sortNetworks(networks);
 }

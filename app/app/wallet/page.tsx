@@ -99,7 +99,7 @@ export default function AppWallet() {
   const [refreshing, setRefreshing] = useState(false);
   const [bitcoin, setBitcoin] = useState<{ state: "idle" | "loading" | "ready" | "failed"; stats?: BitcoinAddressStats; error?: string }>({ state: "idle" });
   const [chainFilter, setChainFilter] = useState<"all" | number>("all");
-  const [receiveChain, setReceiveChain] = useState<number>(8453);
+  const [receiveChain, setReceiveChain] = useState<number>(1);
   const [receiveToken, setReceiveToken] = useState<string>("ETH");
   const [receiveCopied, setReceiveCopied] = useState(false);
   const [receiveQr, setReceiveQr] = useState(false);
@@ -108,7 +108,7 @@ export default function AppWallet() {
   const [prices, setPrices] = useState<PortfolioPrices | null>(null);
   const [customTokens, setCustomTokens] = useState<CustomToken[]>([]);
   const [customBalances, setCustomBalances] = useState<Record<string, bigint | null>>({});
-  const [importChain, setImportChain] = useState<number>(8453);
+  const [importChain, setImportChain] = useState<number>(1);
   const [importAddress, setImportAddress] = useState("");
   const [importBusy, setImportBusy] = useState(false);
   const [importFailure, setImportFailure] = useState<string | null>(null);
@@ -133,7 +133,7 @@ export default function AppWallet() {
         setShowQr(false);
         setReceiveQr(false);
         setChainFilter("all");
-        setReceiveChain(8453);
+        setReceiveChain(1);
         setReceiveAmount("");
         setCustomTokens(account ? loadCustomTokens(account) : []);
         setCustomBalances({});
@@ -545,7 +545,7 @@ export default function AppWallet() {
   const receiveNetworks = networksForToken(receiveToken);
   const receiveChainEffective = receiveNetworks.some((n) => n.chainId === receiveChain)
     ? receiveChain
-    : receiveNetworks[0]?.chainId ?? 8453;
+    : receiveNetworks[0]?.chainId ?? 1;
   const receiveTokenEntry = chainTokens(receiveChainEffective).find(
     (token) => token.symbol === receiveToken);
   const receiveIsBitcoin = receiveChainEffective === BITCOIN_CHAIN_ID;
@@ -658,7 +658,7 @@ export default function AppWallet() {
               </button>
               <a
                 className="btn-secondary"
-                href={explorerAddressUrl(chainId ?? 8453, account)}
+                href={explorerAddressUrl(chainId ?? 1, account)}
                 target="_blank"
                 rel="noreferrer"
               >

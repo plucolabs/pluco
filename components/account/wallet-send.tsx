@@ -686,7 +686,7 @@ export function WalletSend({
   const [selectedKey, setSelectedKey] = useState("");
   const [pickerLocked, setPickerLocked] = useState(false);
   const selected = useMemo(
-    () => assets.find((asset) => asset.key === selectedKey) ?? assets[0] ?? null,
+    () => assets.find((asset) => asset.key === selectedKey) ?? assets.find((asset) => asset.chainId === 1) ?? assets[0] ?? null,
     [assets, selectedKey],
   );
   // Token first, then network: only networks where this token is
@@ -723,7 +723,7 @@ export function WalletSend({
             disabled={pickerLocked}
             onChange={(event) => {
               if (pickerLocked) return;
-              const first = assets.find((asset) => asset.symbol === event.target.value);
+              const first = assets.find((asset) => asset.symbol === event.target.value && asset.chainId === 1) ?? assets.find((asset) => asset.symbol === event.target.value);
               if (first) setSelectedKey(first.key);
             }}
             className="focus-ring h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper disabled:opacity-60"

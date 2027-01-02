@@ -25,14 +25,14 @@ export function WalletHub() {
   const [balanceError, setBalanceError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [receiveChain, setReceiveChain] = useState<number>(8453);
+  const [receiveChain, setReceiveChain] = useState<number>(1);
   const [receiveToken, setReceiveToken] = useState<string>("ETH");
   const currentChainName = chainId === null ? "Unknown network" : chainNameForId(chainId);
   const currentChainKey = chainId === null ? null : chainKeyForId(chainId);
   const receiveNetworks = networksForToken(receiveToken);
   const receiveChainEffective = receiveNetworks.some((n) => n.chainId === receiveChain)
     ? receiveChain
-    : receiveNetworks[0]?.chainId ?? 8453;
+    : receiveNetworks[0]?.chainId ?? 1;
   const receiveTokenEntry = chainTokens(receiveChainEffective).find(
     (token) => token.symbol === receiveToken);
   const receiveIsBitcoin = receiveChainEffective === BITCOIN_CHAIN_ID;

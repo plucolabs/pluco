@@ -83,6 +83,7 @@ import {
 
 const API = "https://li.quest/v1";
 const BASE = 8453;
+const DEFAULT_CHAIN = 1; // Ethereum: wallet/trade EVM default
 const TRADING_ENABLED = process.env.NEXT_PUBLIC_TRADING_ENABLED !== "false";
 const PAY_CHAIN_IDS: readonly number[] = [...EVM_CHAIN_IDS, BITCOIN_CHAIN_ID];
 const RECEIVE_CHAIN_IDS: readonly number[] = [...EVM_CHAIN_IDS, BITCOIN_CHAIN_ID];
@@ -155,6 +156,7 @@ function nativeTokenFor(chainId: number): Token {
   };
 }
 const nativeBaseToken = nativeTokenFor(BASE);
+const nativeDefaultToken = nativeTokenFor(DEFAULT_CHAIN);
 
 function displayAmount(value: string, decimals: number, precision = 6): string {
   try { return truncateDecimal(formatUnits(BigInt(value), decimals), precision); }
@@ -195,7 +197,7 @@ function curatedTokensFor(chainId: number, discovered: Map<string, Token>): Toke
   }));
 }
 
-async function fetchTokenList(chainId: number = BASE): Promise<Token[]> {
+async function fetchTokenList(chainId: number = DEFAULT_CHAIN): Promise<Token[]> {
   if (chainId === BITCOIN_CHAIN_ID) return [nativeTokenFor(BITCOIN_CHAIN_ID)];
   if (!isSupportedEvmChainId(chainId)) throw new Error("That chain is not supported.");
   const cached = tokenListCache.get(chainId);
@@ -246,14 +248,17 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     connecting,
     isEmbeddedWallet,
   } = useWallet();
-  const [tokenLists, setTokenLists] = useState<Record<number, Token[]>>({ [BASE]: [nativeBaseToken] });
+  const [tokenLists, setTokenLists] = useState<Record<number, Token[]>>({ [DEFAULT_CHAIN]: [nativeDefaultToken] });
   const [picker, setPicker] = useState<"from" | "to" | null>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   useDialog({ open: picker !== null, onClose: () => setPicker(null), containerRef: pickerRef, initialFocus: 'input[aria-label^="Search tokens"]' });
-  const [pickerChainId, setPickerChainId] = useState<number>(BASE);
-  const [from, setFrom] = useState<Token>(nativeBaseToken);
+  const [pickerChainId, setPickerChainId] = useState<number>(DEFAULT_CHAIN);
+  const [from, setFrom] = useState<Token>(nativeDefaultToken);
   const [to, setTo] = useState<Token | null>(() => {
     const preset = presetToSymbol ? CURATED_TOKENS.find((t) => t.symbol.toLowerCase() === presetToSymbol.toLowerCase()) : undefined;
+    const wanted = !preset || preset.symbol === "ETH" ? "USDC" : preset.symbol;
+    const onDefault = (CHAIN_TOKENS[DEFAULT_CHAIN] ?? []).find((t) => t.symbol === wanted);
+    if (onDefault) return { address: onDefault.address, chainId: DEFAULT_CHAIN, symbol: onDefault.symbol, name: onDefault.name, decimals: onDefault.decimals, verificationStatus: "verified", logoURI: onDefault.logo };
     const target = preset?.symbol === "ETH" ? CURATED_TOKENS.find((t) => t.symbol === "USDC") : preset;
     return target ? { address: target.address, chainId: BASE, symbol: target.symbol, name: target.name, decimals: target.decimals, verificationStatus: "verified", logoURI: target.icon } : null;
   });
@@ -309,7 +314,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
 
   const unverified = !isExplicitlyVerified(from.verificationStatus) || (to !== null && !isExplicitlyVerified(to.verificationStatus));
   const fromChainName = chainNameForId(from.chainId);
-  const toChainName = to ? chainNameForId(to.chainId) : chainNameForId(BASE);
+  const toChainName = to ? chainNameForId(to.chainId) : chainNameForId(DEFAULT_CHAIN);
   const pickerTokens = useMemo(
     () => tokenLists[pickerChainId] ?? (pickerChainId === BITCOIN_CHAIN_ID ? [nativeTokenFor(BITCOIN_CHAIN_ID)] : []),
     [tokenLists, pickerChainId],
@@ -382,7 +387,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   }, []);
 
   const fromChain = from.chainId;
-  const toChain = to?.chainId ?? BASE;
+  const toChain = to?.chainId ?? DEFAULT_CHAIN;
   useEffect(() => {
     queueMicrotask(() => {
       void loadChainTokens(fromChain);
@@ -396,7 +401,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
   const fromDecimals = from.decimals;
   const toAddress = to?.address ?? null;
   const toDecimals = to?.decimals ?? 18;
-  const toChainIdForBalance = to?.chainId ?? BASE;
+  const toChainIdForBalance = to?.chainId ?? DEFAULT_CHAIN;
   useEffect(() => {
     let cancelled = false;
     async function loadBalances() {
@@ -829,7 +834,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
       slippageBps: Math.round(Math.min(3, Math.max(0.1, Number(slippage) || 0.5)) * 100),
       acknowledgeUnverified,
       fromChainId: from.chainId,
-      toChainId: to?.chainId ?? BASE,
+      toChainId: to?.chainId ?? DEFAULT_CHAIN,
       lifiFeeEnabled: lifiFeeEnabled === true,
     };
     if (!quoteSnapshot || !quoteSnapshotMatches(quoteSnapshot, currentSnapshot)) {
@@ -1406,7 +1411,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             <label htmlFor="swap-to-chain" className="text-[10px] font-medium uppercase tracking-[.18em] text-faint">Receive on chain</label>
             <div className="relative mt-2">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">{to && chainKeyForId(to.chainId) ? <ChainIcon chain={chainKeyForId(to.chainId)!} size={16} /> : null}</span>
-              <select id="swap-to-chain" aria-label="Receive on chain" disabled={busy || Boolean(unknownOutcome)} value={to?.chainId ?? BASE} onChange={(event) => selectChain("to", Number(event.target.value))} className="h-11 w-full appearance-none rounded-full border border-line bg-ink pl-9 pr-9 text-[12.5px] text-paper outline-none hover:border-line-strong">
+              <select id="swap-to-chain" aria-label="Receive on chain" disabled={busy || Boolean(unknownOutcome)} value={to?.chainId ?? DEFAULT_CHAIN} onChange={(event) => selectChain("to", Number(event.target.value))} className="h-11 w-full appearance-none rounded-full border border-line bg-ink pl-9 pr-9 text-[12.5px] text-paper outline-none hover:border-line-strong">
                 {RECEIVE_CHAIN_IDS.map((id) => <option key={id} value={id}>{shortChainName(id)}</option>)}
               </select>
               <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mute" />
@@ -1449,7 +1454,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           <div className="flex items-center justify-between text-[11px] text-mute"><span className="inline-flex items-center gap-1.5">You receive</span><span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden="true" />Balance: {toBalance} {to?.symbol || ""}</span></div>
           <div className="mt-3 flex items-center gap-3">
             <div title={quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : undefined} className="num min-w-0 flex-1 truncate text-[26px] font-medium tracking-tight text-paper">{quote ? displayAmount(quote.estimate.toAmount, to?.decimals || 18) : "—"}</div>
-            <button type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? BASE); setQuery(""); }} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
+            <button type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => { setPicker("to"); setPickerChainId(to?.chainId ?? DEFAULT_CHAIN); setQuery(""); }} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-2 text-[13px] font-medium hover:border-line-strong">
               {to ? <TokenIcon symbol={to.symbol} address={to.address} size={24} logoUrl={isExplicitlyVerified(to.verificationStatus) ? to.logoURI : undefined} unverified={!isExplicitlyVerified(to.verificationStatus)} chain={chainKeyForId(to.chainId) ?? undefined} /> : null}{to?.symbol || "Choose"}<ChevronDown size={14} aria-hidden="true" />
             </button>
           </div>

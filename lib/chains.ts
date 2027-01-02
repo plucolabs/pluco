@@ -96,6 +96,8 @@ export const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 export const MULTICALL3_ADDRESS = "0xcA11bde05977b3631167028862bE2a173976CA11";
 export const MULTICALL3_ADDRESS_ZKSYNC = "0xF9cda624FBC7e059355ce98a31693d299FACd963";
 
+/** Wallet/trade EVM default chain: Ethereum. NFTs/marketplace stay Base. */
+export const DEFAULT_EVM_CHAIN_ID = 1;
 export const BITCOIN_CHAIN_ID = 20000000000001;
 export const BITCOIN_CHAIN_KEY = "btc";
 export const BITCOIN_TOKEN_ADDRESS = "bitcoin";
