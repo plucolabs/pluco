@@ -10,11 +10,12 @@
  * the post-login prompt was dismissed.
  */
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Fingerprint, Loader2, Mail, Wallet } from "lucide-react";
-import { GoogleIcon } from "@/components/ui/brand-icons";
+import { GoogleIcon, MetaMaskIcon } from "@/components/ui/brand-icons";
 import { useWallet } from "@/components/account/wallet-provider";
 import { hasLinkedKind, type LinkedAccountSummary } from "@/lib/wallet/linked-accounts";
+import { metamaskDappDeepLink } from "@/lib/wallet/link-wallet";
 
 const KIND_LABEL: Record<LinkedAccountSummary["kind"], string> = {
   email: "Email",
@@ -29,6 +30,14 @@ export function AccountSettings() {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // Mobile fallback: open this page inside the MetaMask app browser,
+  // where its wallet is injected and linking cannot hang waiting for
+  // a WalletConnect deep link that never arrives.
+  const metamaskLink = useSyncExternalStore(
+    () => () => {},
+    () => metamaskDappDeepLink(window.location.href),
+    () => null,
+  );
 
   if (!account) {
     return (
@@ -156,10 +165,17 @@ export function AccountSettings() {
         <button type="button" className={linkButton} onClick={() => linkAccount("wallet")}>
           <Wallet size={13} aria-hidden="true" /> Link a wallet
         </button>
+        {metamaskLink ? (
+          <a className={linkButton} href={metamaskLink}>
+            <MetaMaskIcon size={14} /> Open in MetaMask app
+          </a>
+        ) : null}
       </div>
       <p className="mt-2 text-[11px] leading-5 text-faint">
         A passkey can be added here at any time, including after dismissing the prompt shown after sign-in.
         If a method is not enabled in the sign-in project settings, linking it will say so and nothing changes.
+        Linking MetaMask on your phone opens the MetaMask app to approve — keep it installed and unlocked.
+        If it waits without opening, close the prompt and use “Open in MetaMask app” to link inside MetaMask instead.
       </p>
 
       {linkError ? <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{linkError}</p> : null}

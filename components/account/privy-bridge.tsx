@@ -57,6 +57,7 @@ import {
   shouldCreateBitcoinWallet,
   shouldCreateEmbeddedWallet,
 } from "@/lib/wallet/account-wallet";
+import { LINK_WALLET_TIMEOUT_MESSAGE, LINK_WALLET_TIMEOUT_MS } from "@/lib/wallet/link-wallet";
 import {
   freshUnlinkRow,
   linkErrorMessage,
@@ -168,9 +169,21 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProps, "appId" | "children">) {
   const { ready, authenticated, logout, createWallet, user } = usePrivy();
   const [linkError, setLinkError] = useState<string | null>(null);
+  // Wallet linking can hang in Privy's modal ("Waiting for MetaMask")
+  // when the wallet app never answers. Never trap the user there:
+  // after the timeout, surface how to escape and retry. Success or a
+  // Privy error clears the timer first.
+  const linkWalletTimer = useRef<number | null>(null);
+  const clearLinkWalletTimer = useCallback(() => {
+    if (linkWalletTimer.current !== null) {
+      window.clearTimeout(linkWalletTimer.current);
+      linkWalletTimer.current = null;
+    }
+  }, []);
+  useEffect(() => clearLinkWalletTimer, [clearLinkWalletTimer]);
   const link = useLinkAccount({
-    onSuccess: () => setLinkError(null),
-    onError: (error) => setLinkError(linkErrorMessage(error, "Linking that account")),
+    onSuccess: () => { clearLinkWalletTimer(); setLinkError(null); },
+    onError: (error) => { clearLinkWalletTimer(); setLinkError(linkErrorMessage(error, "Linking that account")); },
   });
   const { linkPasskey, linkEmail, linkGoogle, linkWallet } = link;
   const { unlink: unlinkEmail } = useUnlinkEmail();
@@ -405,7 +418,14 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
           if (kind === "email") linkEmail();
           else if (kind === "google") linkGoogle();
           else if (kind === "passkey") linkPasskey();
-          else linkWallet();
+          else {
+            linkWallet();
+            clearLinkWalletTimer();
+            linkWalletTimer.current = window.setTimeout(() => {
+              linkWalletTimer.current = null;
+              setLinkError(LINK_WALLET_TIMEOUT_MESSAGE);
+            }, LINK_WALLET_TIMEOUT_MS);
+          }
         } catch (error) {
           setLinkError(linkErrorMessage(error, "Linking that account"));
         }
@@ -460,7 +480,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         await exportExtendedWallet({ address: address || bitcoinAddress });
       },
     });
-  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, attemptCreateBitcoinWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash]);
+  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, attemptCreateBitcoinWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash, clearLinkWalletTimer]);
 
   useEffect(() => () => onControls(null), [onControls]);
 
@@ -552,6 +572,7 @@ export default function PrivyBridge({ appId, onControls, onSession, onLoginError
       theme: "dark",
       accentColor: "#ffffff",
       logo: window.location.origin + basePath + "/brand/pluco-wordmark-white.png",
+      walletList: ["metamask", "coinbase_wallet", "wallet_connect", "detected_wallets"],
       landingHeader: "Log in or sign up",
       loginMessage: "Your EVM Wallet is created automatically — one wallet for the EVM chains PLUCO supports and Bitcoin, synced across devices.",
     },
@@ -562,8 +583,15 @@ export default function PrivyBridge({ appId, onControls, onSession, onLoginError
       ethereum: { createOnLogin: "users-without-wallets" },
       solana: { createOnLogin: "off" },
     },
-    // External wallets connect through pluco's direct SDK buttons, not Privy.
-    externalWallets: { disableAllExternalWallets: true },
+    // Sign-in stays email/Google/passkey (loginMethods above) and
+    // external wallets connect through pluco's direct SDK buttons —
+    // but LINKING a wallet to the account goes through Privy's modal,
+    // which reaches MetaMask over WalletConnect. That needs external
+    // wallets enabled plus the WalletConnect Cloud project id;
+    // without them the modal waits for MetaMask forever on mobile.
+    walletConnectCloudProjectId:
+      process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || "399fb0ee03b4e2afa8d1682f56a11788",
+    externalWallets: { walletConnect: { enabled: true } },
     defaultChain: baseChain,
     supportedChains,
   };
