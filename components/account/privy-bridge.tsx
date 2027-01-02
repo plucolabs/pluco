@@ -31,6 +31,7 @@ import {
   PrivyProvider,
   useExportWallet,
   useLinkAccount,
+  useLinkWithSiwe,
   useLogin,
   useLoginWithPasskey,
   useSignupWithPasskey,
@@ -49,7 +50,7 @@ import {
 } from "@privy-io/react-auth/extended-chains";
 import { BASE_CHAIN_ID, readChainId, type InjectedProvider } from "@/lib/injected-wallet";
 import { EVM_CHAINS, type EvmChain } from "@/lib/chains";
-import { adaptProvider } from "@/lib/wallet-apps";
+import { adaptProvider, connectWalletConnect } from "@/lib/wallet-apps";
 import {
   bitcoinWalletFromUser,
   classifyBitcoinWalletCreationError,
@@ -59,7 +60,17 @@ import {
   shouldCreateBitcoinWallet,
   shouldCreateEmbeddedWallet,
 } from "@/lib/wallet/account-wallet";
-import { LINK_WALLET_TIMEOUT_MESSAGE, LINK_WALLET_TIMEOUT_MS } from "@/lib/wallet/link-wallet";
+import {
+  LINK_WALLET_OPENING_MESSAGE,
+  LINK_WALLET_SIGN_MESSAGE,
+  LINK_WALLET_SUCCESS_MESSAGE,
+  LINK_WALLET_TIMEOUT_MESSAGE,
+  LINK_WALLET_TIMEOUT_MS,
+  METAMASK_APP_LINK,
+  metamaskWalletConnectDeepLink,
+  personalSignMessageHex,
+  shouldUseMetaMaskDeepLinkLink,
+} from "@/lib/wallet/link-wallet";
 import { passkeyErrorMessage } from "@/lib/wallet/passkey-flow";
 import { detectInAppBrowser, googlePasskeyBlockedInApp, IN_APP_GOOGLE_MESSAGE } from "@/lib/wallet/in-app-browser";
 import { chooseActiveWallet, summarizeAccountWallets, type AccountWalletSummary } from "@/lib/wallet/account-wallets";
@@ -92,6 +103,8 @@ export type PrivyControls = {
   unlinkAccount: (row: LinkedAccountSummary) => Promise<void>;
   /** Last link/unlink failure, plain-language; null when none. */
   linkError: string | null;
+  /** In-progress / success link status, plain-language; null when none. */
+  linkStatus: string | null;
   /** Every wallet on the account (embedded, linked external, Bitcoin). */
   accountWallets: AccountWalletSummary[];
   /** Create a NEW additional embedded wallet and make it active. */
@@ -181,6 +194,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProps, "appId" | "children">) {
   const { ready, authenticated, logout, createWallet, user } = usePrivy();
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkStatus, setLinkStatus] = useState<string | null>(null);
   // Wallet linking can hang in Privy's modal ("Waiting for MetaMask")
   // when the wallet app never answers. Never trap the user there:
   // after the timeout, surface how to escape and retry. Success or a
@@ -198,6 +212,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     onError: (error) => { clearLinkWalletTimer(); setLinkError(linkErrorMessage(error, "Linking that account")); },
   });
   const { linkPasskey, linkEmail, linkGoogle, linkWallet } = link;
+  const { generateSiweMessage, linkWithSiwe } = useLinkWithSiwe();
   const { unlink: unlinkEmail } = useUnlinkEmail();
   const { unlink: unlinkOAuth } = useUnlinkOAuth();
   const { unlink: unlinkPasskey } = useUnlinkPasskey();
@@ -465,17 +480,77 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
       hasPasskey,
       linkedAccounts: JSON.parse(linkedAccountsKey) as LinkedAccountSummary[],
       linkError,
+      linkStatus,
       linkAccount: (kind: LinkAccountKind) => {
         if (!authenticated) {
           setLinkError("Sign in with your account wallet first, then link another sign-in method.");
           return;
         }
         setLinkError(null);
+        setLinkStatus(null);
         try {
           if (kind === "email") linkEmail();
           else if (kind === "google") linkGoogle();
           else if (kind === "passkey") linkPasskey();
-          else {
+          else if (shouldUseMetaMaskDeepLinkLink({
+            userAgent: window.navigator.userAgent,
+            hasInjectedWallet: Boolean(
+              (window as Window & { ethereum?: unknown }).ethereum),
+          })) {
+            // iOS/Android Safari: Privy's modal never pops MetaMask
+            // open ("Waiting for MetaMask" forever). Pair over
+            // WalletConnect ourselves and deep-link the pairing URI
+            // straight into MetaMask so its approval popup appears,
+            // then sign Privy's SIWE message there and link headlessly.
+            void (async () => {
+              try {
+                setLinkStatus(LINK_WALLET_OPENING_MESSAGE);
+                const projectId =
+                  process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID ||
+                  "399fb0ee03b4e2afa8d1682f56a11788";
+                const session = await connectWalletConnect(
+                  projectId,
+                  false,
+                  (uri) => {
+                    const deepLink = metamaskWalletConnectDeepLink(uri);
+                    if (deepLink) window.location.href = deepLink;
+                  },
+                  { promptSwitchToBase: false },
+                );
+                if (!session) throw new Error("MetaMask did not provide an account.");
+                const chainId = "eip155:" + BASE_CHAIN_ID;
+                const message = await generateSiweMessage({
+                  address: session.address,
+                  chainId,
+                });
+                setLinkStatus(LINK_WALLET_SIGN_MESSAGE);
+                const signaturePromise = session.provider.request({
+                  method: "personal_sign",
+                  params: [personalSignMessageHex(message), session.address],
+                });
+                // Give the request a beat to reach the relay, then
+                // pop MetaMask open so its sign popup is in front.
+                window.setTimeout(() => {
+                  window.location.href = METAMASK_APP_LINK;
+                }, 600);
+                const signature = await signaturePromise;
+                if (typeof signature !== "string" || !signature) {
+                  throw new Error("MetaMask did not return a signature.");
+                }
+                await linkWithSiwe({
+                  message,
+                  signature,
+                  chainId,
+                  walletClientType: "metamask",
+                  connectorType: "wallet_connect_v2",
+                });
+                setLinkStatus(LINK_WALLET_SUCCESS_MESSAGE);
+              } catch (error) {
+                setLinkStatus(null);
+                setLinkError(linkErrorMessage(error, "Linking that wallet"));
+              }
+            })();
+          } else {
             linkWallet();
             clearLinkWalletTimer();
             linkWalletTimer.current = window.setTimeout(() => {
@@ -566,7 +641,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         await exportExtendedWallet({ address: address || bitcoinAddress });
       },
     });
-  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, attemptCreateBitcoinWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash, clearLinkWalletTimer, accountWalletsKey, createWallet, savePreferred, wallets, signupWithPasskey, loginWithPasskey, onLoginError]);
+  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, attemptCreateBitcoinWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, linkStatus, generateSiweMessage, linkWithSiwe, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash, clearLinkWalletTimer, accountWalletsKey, createWallet, savePreferred, wallets, signupWithPasskey, loginWithPasskey, onLoginError]);
 
   useEffect(() => () => onControls(null), [onControls]);
 

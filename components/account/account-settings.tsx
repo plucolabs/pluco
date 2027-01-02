@@ -27,7 +27,7 @@ const KIND_LABEL: Record<LinkedAccountSummary["kind"], string> = {
 };
 
 export function AccountSettings() {
-  const { account, isEmbeddedWallet, linkedAccounts, linkError, linkAccount, unlinkAccount, accountWallets, createAdditionalWallet, setActiveWallet } = useWallet();
+  const { account, isEmbeddedWallet, linkedAccounts, linkError, linkStatus, linkAccount, unlinkAccount, accountWallets, createAdditionalWallet, setActiveWallet } = useWallet();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -297,10 +297,10 @@ export function AccountSettings() {
       <p className="mt-2 text-[11px] leading-5 text-faint">
         A passkey can be added here at any time, including after dismissing the prompt shown after sign-in.
         If a method is not enabled in the sign-in project settings, linking it will say so and nothing changes.
-        Linking MetaMask on your phone opens the MetaMask app to approve — keep it installed and unlocked.
-        If it waits without opening, close the prompt and use “Open in MetaMask app” to link inside MetaMask instead.
+        Linking MetaMask on your phone opens the MetaMask app to approve the connection, then again to sign — keep it installed and unlocked, and come back to this tab after each approval.
       </p>
 
+      {linkStatus ? <p role="status" className="mt-3 text-[12px] leading-5 text-body">{linkStatus}</p> : null}
       {linkError ? <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{linkError}</p> : null}
       {failure ? <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{failure}</p> : null}
       {notice ? <p role="status" className="mt-3 text-[12px] leading-5 text-body">{notice}</p> : null}

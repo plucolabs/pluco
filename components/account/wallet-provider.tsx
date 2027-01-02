@@ -67,6 +67,7 @@ type WalletState = {
   linkedAccounts: LinkedAccountSummary[];
   /** Last link/unlink failure (embedded session only), or null. */
   linkError: string | null;
+  linkStatus: string | null;
   /** Link another sign-in method to the account (embedded session only). */
   linkAccount: (kind: LinkAccountKind) => void;
   /** Unlink one linked account (embedded session only). */
@@ -212,6 +213,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [linkedAccounts, setLinkedAccounts] = useState<LinkedAccountSummary[]>([]);
   const [accountWallets, setAccountWallets] = useState<AccountWalletSummary[]>([]);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkStatus, setLinkStatus] = useState<string | null>(null);
   useEffect(() => {
     if (privyWanted) return;
     if (storedWallet() === "privy" || privyIntent() || isPrivyWriteRoute(pathname)) {
@@ -325,6 +327,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       setLinkedAccounts((current) =>
         JSON.stringify(current) === JSON.stringify(nextLinked) ? current : nextLinked);
       setLinkError(controls.linkError ?? null);
+      setLinkStatus(controls.linkStatus ?? null);
       const nextWallets = controls.accountWallets ?? [];
       setAccountWallets((current) =>
         JSON.stringify(current) === JSON.stringify(nextWallets) ? current : nextWallets);
@@ -900,12 +903,13 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     exportRecovery,
     linkedAccounts: selected?.rdns === "privy" ? linkedAccounts : [],
     linkError: selected?.rdns === "privy" ? linkError : null,
+    linkStatus: selected?.rdns === "privy" ? linkStatus : null,
     linkAccount,
     unlinkAccount,
     accountWallets: selected?.rdns === "privy" ? accountWallets : [],
     createAdditionalWallet,
     setActiveWallet,
-  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, signBitcoinHash, connect, preloadPrivy, disconnect, switchToBase, switchChain, exportRecovery, linkedAccounts, linkError, linkAccount, unlinkAccount, accountWallets, createAdditionalWallet, setActiveWallet]);
+  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, signBitcoinHash, connect, preloadPrivy, disconnect, switchToBase, switchChain, exportRecovery, linkedAccounts, linkError, linkStatus, linkAccount, unlinkAccount, accountWallets, createAdditionalWallet, setActiveWallet]);
 
   return (
     <WalletContext.Provider value={value}>

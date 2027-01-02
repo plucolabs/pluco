@@ -14,6 +14,8 @@ import { ExternalLink, Loader2, Send } from "lucide-react";
 import { BitcoinSend } from "@/components/account/bitcoin-send";
 import { useWallet } from "@/components/account/wallet-provider";
 import { TokenIcon } from "@/components/ui/token-icon";
+import { NetworkPicker } from "@/components/account/network-picker";
+import { sendNetworksForSymbol } from "@/lib/wallet/network-picker";
 import {
   BITCOIN_CHAIN_ID,
   CHAIN_TOKENS,
@@ -687,6 +689,13 @@ export function WalletSend({
     () => assets.find((asset) => asset.key === selectedKey) ?? assets[0] ?? null,
     [assets, selectedKey],
   );
+  // Token first, then network: only networks where this token is
+  // actually held (available to send), never every network.
+  const sendSymbols = useMemo(
+    () => [...new Map(assets.map((asset) => [asset.symbol, asset])).values()],
+    [assets],
+  );
+  const sendNetworks = selected ? sendNetworksForSymbol(assets, selected.symbol) : [];
 
   if (!account) {
     return (
@@ -706,21 +715,45 @@ export function WalletSend({
   return (
     <div>
       <label className="grid max-w-[480px] gap-1 text-[12px] text-mute">
-        Asset
-        <select
-          value={selected?.key ?? ""}
-          disabled={pickerLocked}
-          onChange={(event) => { if (!pickerLocked) setSelectedKey(event.target.value); }}
-          className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper disabled:opacity-60"
-        >
-          {assets.map((asset) => (
-            <option key={asset.key} value={asset.key}>
-              {asset.symbol} · {chainNameForId(asset.chainId)}
-              {asset.balance ? " · " + asset.balance : ""}
-            </option>
-          ))}
-        </select>
+        Token to send
+        <span className="flex items-center gap-2">
+          {selected ? <TokenIcon symbol={selected.symbol} logoUrl={selected.logo} size={22} /> : null}
+          <select
+            value={selected?.symbol ?? ""}
+            disabled={pickerLocked}
+            onChange={(event) => {
+              if (pickerLocked) return;
+              const first = assets.find((asset) => asset.symbol === event.target.value);
+              if (first) setSelectedKey(first.key);
+            }}
+            className="focus-ring h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper disabled:opacity-60"
+          >
+            {sendSymbols.map((asset) => (
+              <option key={asset.symbol} value={asset.symbol}>
+                {asset.symbol} · {asset.name}
+              </option>
+            ))}
+          </select>
+        </span>
       </label>
+      {selected ? (
+        <div className="mt-3">
+          <NetworkPicker
+            label={"Network to send " + selected.symbol + " on"}
+            networks={sendNetworks}
+            value={selected.chainId}
+            disabled={pickerLocked}
+            onChange={(chainId) => {
+              const match = assets.find(
+                (asset) => asset.symbol === selected.symbol && asset.chainId === chainId);
+              if (match) setSelectedKey(match.key);
+            }}
+          />
+          <p className="mt-1.5 text-[11px] leading-5 text-faint">
+            Balance on {chainNameForId(selected.chainId)}: {selected.balance ?? "—"} {selected.symbol}
+          </p>
+        </div>
+      ) : null}
       {selected?.chainId === BITCOIN_CHAIN_ID ? (
         bitcoinAddress ? (
           <BitcoinSend

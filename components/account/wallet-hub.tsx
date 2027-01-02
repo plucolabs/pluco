@@ -3,13 +3,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowDownToLine, Copy, ExternalLink, LogOut, RefreshCw, TriangleAlert, Wallet } from "lucide-react";
 import { ChainIcon } from "@/components/ui/chain-icon";
+import { TokenIcon } from "@/components/ui/token-icon";
+import { NetworkPicker } from "@/components/account/network-picker";
+import { networksForToken, receiveTokenOptions } from "@/lib/wallet/network-picker";
+import { chainTokens } from "@/lib/chains";
 import { WalletButtons } from "@/components/account/wallet-buttons";
 import { WalletRecovery } from "@/components/account/wallet-recovery";
 import { useWallet } from "@/components/account/wallet-provider";
 import { formatEth } from "@/lib/chain-config";
 import {
   BITCOIN_CHAIN_ID,
-  EVM_CHAINS,
   chainKeyForId,
   chainNameForId,
   evmChainById,
@@ -23,15 +26,20 @@ export function WalletHub() {
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [receiveChain, setReceiveChain] = useState<number>(8453);
+  const [receiveToken, setReceiveToken] = useState<string>("ETH");
   const currentChainName = chainId === null ? "Unknown network" : chainNameForId(chainId);
   const currentChainKey = chainId === null ? null : chainKeyForId(chainId);
-  const receiveIsBitcoin = receiveChain === BITCOIN_CHAIN_ID;
+  const receiveNetworks = networksForToken(receiveToken);
+  const receiveChainEffective = receiveNetworks.some((n) => n.chainId === receiveChain)
+    ? receiveChain
+    : receiveNetworks[0]?.chainId ?? 8453;
+  const receiveTokenEntry = chainTokens(receiveChainEffective).find(
+    (token) => token.symbol === receiveToken);
+  const receiveIsBitcoin = receiveChainEffective === BITCOIN_CHAIN_ID;
   const receiveAddress = receiveIsBitcoin ? bitcoinAddress : account;
-  const receiveLabel = receiveIsBitcoin ? "Bitcoin" : chainNameForId(receiveChain);
+  const receiveLabel = receiveIsBitcoin ? "Bitcoin" : chainNameForId(receiveChainEffective);
   const nativeSymbol = chainId === null ? "ETH" : evmChainById(chainId)?.nativeSymbol ?? "ETH";
-  const receiveNativeSymbol = receiveIsBitcoin
-    ? "BTC"
-    : evmChainById(receiveChain)?.nativeSymbol ?? "ETH";
+  const receiveNativeSymbol = receiveToken;
 
   const refreshBalance = useCallback(async () => {
     if (!account || !provider) {
@@ -131,24 +139,34 @@ export function WalletHub() {
                 <button type="button" onClick={() => void copyAddress()} className="btn-secondary">
                   <Copy size={13} aria-hidden="true" /> {receiveIsBitcoin ? "Copy BTC address" : "Copy address"}
                 </button>
-                <a className="btn-secondary" href={explorerAddressUrl(receiveChain, receiveAddress)} target="_blank" rel="noreferrer">
+                <a className="btn-secondary" href={explorerAddressUrl(receiveChainEffective, receiveAddress)} target="_blank" rel="noreferrer">
                   <ExternalLink size={13} aria-hidden="true" /> {receiveIsBitcoin ? "Mempool.space" : receiveLabel + " explorer"}
                 </a>
               </div>
             ) : null}
             <label className="mt-4 grid gap-1 border-t border-line pt-4 text-[11px] text-faint">
-              Network to receive on
-              <select
-                value={String(receiveChain)}
-                onChange={(event) => setReceiveChain(Number(event.target.value))}
-                className="focus-ring h-11 rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-paper"
-              >
-                <option value={String(BITCOIN_CHAIN_ID)}>Bitcoin</option>
-                {EVM_CHAINS.map((chain) => (
-                  <option key={chain.chainId} value={String(chain.chainId)}>{chain.name}</option>
-                ))}
-              </select>
+              Token to receive
+              <span className="flex items-center gap-2">
+                <TokenIcon symbol={receiveToken} logoUrl={receiveTokenEntry?.logo} size={22} />
+                <select
+                  value={receiveToken}
+                  onChange={(event) => setReceiveToken(event.target.value)}
+                  className="focus-ring h-11 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-paper"
+                >
+                  {receiveTokenOptions().map((token) => (
+                    <option key={token.symbol} value={token.symbol}>{token.symbol} · {token.name}</option>
+                  ))}
+                </select>
+              </span>
             </label>
+            <div className="mt-3">
+              <NetworkPicker
+                label={"Network to receive " + receiveToken + " on"}
+                networks={receiveNetworks}
+                value={receiveChainEffective}
+                onChange={setReceiveChain}
+              />
+            </div>
             {receiveIsBitcoin && !bitcoinAddress ? (
               <p role="status" className="mt-2 text-[11px] leading-5 text-body">
                 {bitcoinUnavailable
@@ -200,7 +218,7 @@ export function WalletHub() {
           ) : null}
         </div>
       ) : null}
-      {account ? <WalletRecovery /> : null}
+      {account ? <div className="mt-10 border-t border-line pt-8"><WalletRecovery /></div> : null}
       {account && error ? <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{error}</p> : null}
       {notice && <p role="status" className="mt-3 text-[12px] leading-5 text-mute">{notice}</p>}
       <div className="mt-5 border-t border-line pt-4">

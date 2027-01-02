@@ -350,7 +350,9 @@ export async function connectWalletConnect(
   projectId: string,
   restore = false,
   onDisplayUri?: DisplayUriHandler,
+  options?: { promptSwitchToBase?: boolean },
 ): Promise<WalletAppSession | null> {
+  const promptSwitchToBase = options?.promptSwitchToBase ?? true;
   let raw = await getWalletConnectProvider(projectId);
   const hadSession = Boolean(raw.session && walletConnectAccounts(raw).length);
 
@@ -374,7 +376,7 @@ export async function connectWalletConnect(
 
   if (hadSession) {
     try {
-      return await buildSession();
+      return await buildSession(promptSwitchToBase);
     } catch {
       // Existing session is stale/unusable: reset it and re-pair once
       // instead of failing every connect until storage is cleared by hand.
@@ -393,7 +395,7 @@ export async function connectWalletConnect(
     raw = await getWalletConnectProvider(projectId);
     await pairWalletConnect(raw, onDisplayUri);
   }
-  return buildSession();
+  return buildSession(promptSwitchToBase);
 }
 
 export async function connectWalletApp(

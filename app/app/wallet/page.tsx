@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatUnits } from "ethers";
+import { formatUnits, parseUnits } from "ethers";
 import { ArrowLeftRight, Check, Copy, Download, ExternalLink, Eye, EyeOff, History, Loader2, QrCode, RefreshCw, Search, Send } from "lucide-react";
 import Link from "next/link";
 import { WalletPanel } from "@/components/account/wallet-panel";
@@ -28,6 +28,9 @@ import { WalletSend, type WalletSendAsset } from "@/components/account/wallet-se
 import { shortAddress, useWallet } from "@/components/account/wallet-provider";
 import { WalletAvatar } from "@/components/account/wallet-avatar";
 import { AddressQr } from "@/components/account/address-qr";
+import { NetworkPicker } from "@/components/account/network-picker";
+import { networksForToken, receiveTokenOptions } from "@/lib/wallet/network-picker";
+import { chainTokens } from "@/lib/chains";
 import { TokenIcon } from "@/components/ui/token-icon";
 import { ChainIcon } from "@/components/ui/chain-icon";
 import {
@@ -97,6 +100,7 @@ export default function AppWallet() {
   const [bitcoin, setBitcoin] = useState<{ state: "idle" | "loading" | "ready" | "failed"; stats?: BitcoinAddressStats; error?: string }>({ state: "idle" });
   const [chainFilter, setChainFilter] = useState<"all" | number>("all");
   const [receiveChain, setReceiveChain] = useState<number>(8453);
+  const [receiveToken, setReceiveToken] = useState<string>("ETH");
   const [receiveCopied, setReceiveCopied] = useState(false);
   const [receiveQr, setReceiveQr] = useState(false);
   const [receiveAmount, setReceiveAmount] = useState("");
@@ -538,9 +542,15 @@ export default function AppWallet() {
 
   const visibleChains = EVM_CHAINS.filter((chain) => chainFilter === "all" || chainFilter === chain.chainId);
   const showBitcoinGroup = chainFilter === "all" || chainFilter === BITCOIN_CHAIN_ID;
-  const receiveIsBitcoin = receiveChain === BITCOIN_CHAIN_ID;
+  const receiveNetworks = networksForToken(receiveToken);
+  const receiveChainEffective = receiveNetworks.some((n) => n.chainId === receiveChain)
+    ? receiveChain
+    : receiveNetworks[0]?.chainId ?? 8453;
+  const receiveTokenEntry = chainTokens(receiveChainEffective).find(
+    (token) => token.symbol === receiveToken);
+  const receiveIsBitcoin = receiveChainEffective === BITCOIN_CHAIN_ID;
   const receiveAddress = receiveIsBitcoin ? bitcoinAddress : account;
-  const receiveLabel = receiveIsBitcoin ? "Bitcoin" : chainNameForId(receiveChain);
+  const receiveLabel = receiveIsBitcoin ? "Bitcoin" : chainNameForId(receiveChainEffective);
 
   return (
     <main className="mx-auto w-full max-w-[620px]">
@@ -1043,7 +1053,7 @@ export default function AppWallet() {
                         {btcCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                         {btcCopied ? "Copied" : "Copy BTC address"}
                       </button>
-                      <button type="button" onClick={() => { setReceiveChain(BITCOIN_CHAIN_ID); setReceiveQr(true); }} className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]">
+                      <button type="button" onClick={() => { setReceiveToken("BTC"); setReceiveChain(BITCOIN_CHAIN_ID); setReceiveQr(true); }} className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]">
                         <QrCode size={13} aria-hidden="true" /> Receive BTC
                       </button>
                       <a href={BITCOIN_EXPLORER + "/address/" + bitcoinAddress} target="_blank" rel="noreferrer" className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]">
@@ -1091,21 +1101,31 @@ export default function AppWallet() {
         <section id="wallet-receive" aria-label="Receive" className="mt-8 scroll-mt-24 rounded-2xl border border-line bg-surface p-5">
           <h2 className="text-[16px] font-semibold text-paper">Receive</h2>
           <p className="mt-1.5 text-[12px] leading-6 text-mute">
-            Pick a network. Every EVM chain uses the same wallet address; Bitcoin uses the wallet&apos;s Bitcoin address.
+            Pick a token, then a network it is available on. Every EVM chain uses the same wallet address; Bitcoin uses the wallet&apos;s Bitcoin address.
           </p>
           <label className="mt-3 grid max-w-[480px] gap-1 text-[11px] text-mute">
-            Network
-            <select
-              value={String(receiveChain)}
-              onChange={(event) => { setReceiveChain(Number(event.target.value)); setReceiveCopied(false); }}
-              className="focus-ring h-11 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
-            >
-              <option value={String(BITCOIN_CHAIN_ID)}>Bitcoin</option>
-              {EVM_CHAINS.map((chain) => (
-                <option key={chain.chainId} value={String(chain.chainId)}>{chain.name}</option>
-              ))}
-            </select>
+            Token to receive
+            <span className="flex items-center gap-2">
+              <TokenIcon symbol={receiveToken} logoUrl={receiveTokenEntry?.logo} size={22} />
+              <select
+                value={receiveToken}
+                onChange={(event) => { setReceiveToken(event.target.value); setReceiveCopied(false); }}
+                className="focus-ring h-11 min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 py-2 text-[12px] text-paper"
+              >
+                {receiveTokenOptions().map((token) => (
+                  <option key={token.symbol} value={token.symbol}>{token.symbol} · {token.name}</option>
+                ))}
+              </select>
+            </span>
           </label>
+          <div className="mt-3">
+            <NetworkPicker
+              label={"Network to receive " + receiveToken + " on"}
+              networks={receiveNetworks}
+              value={receiveChainEffective}
+              onChange={(chainId) => { setReceiveChain(chainId); setReceiveCopied(false); }}
+            />
+          </div>
           {receiveIsBitcoin && !receiveAddress ? (
             <p role="status" className="mt-3 text-[12px] leading-6 text-body">
               {bitcoinUnavailable
@@ -1120,11 +1140,11 @@ export default function AppWallet() {
               <p className="mt-2 text-[11px] leading-5 text-mute">
                 {receiveIsBitcoin
                   ? "Send only Bitcoin to this address."
-                  : "Same address on the EVM chains PLUCO supports — send only " + receiveLabel + " network assets to it. " +
+                  : "Send only " + receiveToken + " on " + receiveLabel + " to this address. " +
                     "Assets sent on the wrong network may not be recoverable."}
               </p>
               <label className="mt-3 grid max-w-[480px] gap-1 text-[11px] text-mute">
-                Request amount (optional, {receiveIsBitcoin ? "BTC" : (EVM_CHAINS.find((chain) => chain.chainId === receiveChain)?.nativeSymbol ?? "native token")})
+                Request amount (optional, {receiveToken})
                 <input
                   value={receiveAmount}
                   onChange={(event) => setReceiveAmount(event.target.value)}
@@ -1147,7 +1167,7 @@ export default function AppWallet() {
                 </button>
                 <a
                   className="btn-secondary"
-                  href={explorerAddressUrl(receiveChain, receiveAddress)}
+                  href={explorerAddressUrl(receiveChainEffective, receiveAddress)}
                   target="_blank"
                   rel="noreferrer"
                 >
@@ -1159,7 +1179,9 @@ export default function AppWallet() {
                   <AddressQr
                     value={receiveIsBitcoin
                       ? bip21Uri(receiveAddress, receiveAmount.trim() || undefined)
-                      : eip681Uri({ chainId: receiveChain, address: receiveAddress, amount: receiveAmount.trim() || undefined })}
+                      : receiveTokenEntry && receiveTokenEntry.address !== "0x0000000000000000000000000000000000000000"
+                        ? eip681Uri({ chainId: receiveChainEffective, address: receiveAddress, tokenAddress: receiveTokenEntry.address, rawAmount: (() => { try { return receiveAmount.trim() ? parseUnits(receiveAmount.trim(), receiveTokenEntry.decimals).toString() : undefined; } catch { return undefined; } })() })
+                        : eip681Uri({ chainId: receiveChainEffective, address: receiveAddress, amount: receiveAmount.trim() || undefined })}
                     label={(receiveIsBitcoin ? "Scan to send Bitcoin" : "Scan to send on " + receiveLabel) +
                       (receiveAmount.trim() ? " · " + receiveAmount.trim() + " requested" : "")}
                   />
@@ -1173,7 +1195,7 @@ export default function AppWallet() {
               <p className="mt-1">
                 PLUCO does not sell crypto and this account wallet has no built-in buy feature. To fund it, buy on
                 an exchange or in another wallet app you control, then withdraw/send to the address above on the
-                exact network you selected — for example {receiveIsBitcoin ? "BTC on the Bitcoin network" : (EVM_CHAINS.find((chain) => chain.chainId === receiveChain)?.nativeSymbol ?? "the native token") + " on " + receiveLabel}.
+                exact network you selected — for example {receiveIsBitcoin ? "BTC on the Bitcoin network" : receiveToken + " on " + receiveLabel}.
                 Start with a small test amount and check it arrives before sending more.
               </p>
             ) : (
