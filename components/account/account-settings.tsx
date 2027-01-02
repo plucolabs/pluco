@@ -11,11 +11,12 @@
  */
 
 import { useState, useSyncExternalStore } from "react";
-import { Fingerprint, Loader2, Mail, Wallet } from "lucide-react";
+import { Fingerprint, Loader2, Mail, Plus, Wallet } from "lucide-react";
 import { GoogleIcon, MetaMaskIcon } from "@/components/ui/brand-icons";
 import { useWallet } from "@/components/account/wallet-provider";
 import { hasLinkedKind, type LinkedAccountSummary } from "@/lib/wallet/linked-accounts";
 import { metamaskDappDeepLink } from "@/lib/wallet/link-wallet";
+import { WalletAvatar } from "@/components/account/wallet-avatar";
 
 const KIND_LABEL: Record<LinkedAccountSummary["kind"], string> = {
   email: "Email",
@@ -25,7 +26,7 @@ const KIND_LABEL: Record<LinkedAccountSummary["kind"], string> = {
 };
 
 export function AccountSettings() {
-  const { account, isEmbeddedWallet, linkedAccounts, linkError, linkAccount, unlinkAccount } = useWallet();
+  const { account, isEmbeddedWallet, linkedAccounts, linkError, linkAccount, unlinkAccount, accountWallets, createAdditionalWallet, setActiveWallet } = useWallet();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -82,15 +83,117 @@ export function AccountSettings() {
     }
   }
 
+  async function createWallet() {
+    if (busyId) return;
+    setBusyId("create-wallet"); setNotice(null); setFailure(null);
+    try {
+      const address = await createAdditionalWallet();
+      setNotice("New wallet created and active: " + address.slice(0, 8) + "…" + address.slice(-6) + ". It is empty — send funds to it before using it.");
+    } catch (cause) {
+      setFailure(cause instanceof Error ? cause.message : "Creating a wallet did not complete. Nothing changed.");
+    } finally { setBusyId(null); }
+  }
+  async function switchWallet(address: string) {
+    if (busyId) return;
+    setBusyId("switch:" + address); setNotice(null); setFailure(null);
+    try {
+      await setActiveWallet(address);
+      setNotice("Active wallet switched. Balances, minting and trading now use this wallet.");
+    } catch (cause) {
+      setFailure(cause instanceof Error ? cause.message : "Switching did not complete. Nothing changed.");
+    } finally { setBusyId(null); }
+  }
+  async function removeWallet(address: string) {
+    const row = linkedAccounts.find((r) => r.kind === "wallet" && r.id.toLowerCase() === address.toLowerCase());
+    if (!row) { setFailure("That wallet is no longer linked. Nothing changed."); return; }
+    await unlink(row);
+  }
+
   const linkButton = "btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]";
 
   return (
-    <div>
+    <div className="min-w-0">
       <h2 className="text-[16px] font-semibold text-paper">Account settings</h2>
       <p className="mt-1.5 text-[12px] leading-6 text-mute">
         Sign-in methods linked to this account. Any of them signs you back into the same wallet; linking another
         method never creates a new wallet.
       </p>
+
+      <h3 className="mt-6 text-[14px] font-semibold text-paper">Your wallets</h3>
+      <p className="mt-1.5 text-[12px] leading-6 text-mute">
+        Add more wallets to this same account: create a new one, or link/import an existing
+        MetaMask, Coinbase or WalletConnect wallet. To import a seed phrase, import it inside
+        that wallet app first, then link it here — never paste a seed phrase or private key into PLUCO.
+      </p>
+      {accountWallets.length ? (
+        <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-ink px-4">
+          {accountWallets.map((wallet) => (
+            <li key={wallet.address} className="flex flex-wrap items-center justify-between gap-2 py-3">
+              <span className="flex min-w-0 items-center gap-2.5">
+                <WalletAvatar address={wallet.address} size={36} />
+                <span className="min-w-0">
+                <span className="block text-[12px] font-medium text-paper">
+                  {wallet.label}{wallet.active ? " · Active" : ""}
+                </span>
+                <span className="block break-all text-[11.5px] leading-5 text-mute">{wallet.shortAddress}</span>
+                {!wallet.canRemove && wallet.removeBlockedReason ? (
+                  <span className="block text-[11px] leading-5 text-faint">{wallet.removeBlockedReason}</span>
+                ) : null}
+                </span>
+              </span>
+              <span className="flex min-w-0 flex-wrap items-center gap-2">
+                {wallet.canSwitch && !wallet.active ? (
+                  <button type="button" disabled={busyId !== null}
+                    onClick={() => void switchWallet(wallet.address)}
+                    className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px] disabled:opacity-50">
+                    {busyId === "switch:" + wallet.address ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : null}
+                    Use this wallet
+                  </button>
+                ) : null}
+                {wallet.canRemove && confirmId !== "wallet:" + wallet.address ? (
+                  <button type="button" disabled={busyId !== null}
+                    onClick={() => { setConfirmId("wallet:" + wallet.address); setNotice(null); setFailure(null); }}
+                    className="btn-secondary inline-flex min-h-11 items-center text-[12px] disabled:opacity-50">
+                    Remove
+                  </button>
+                ) : null}
+                {wallet.canRemove && confirmId === "wallet:" + wallet.address ? (
+                  <>
+                    <span role="alert" className="text-[11.5px] leading-5 text-gold">
+                      Remove from this account? Assets stay in the wallet app.
+                    </span>
+                    <button type="button" disabled={busyId !== null}
+                      onClick={() => { setConfirmId(null); void removeWallet(wallet.address); }}
+                      className="btn-secondary inline-flex min-h-11 items-center text-[12px] disabled:opacity-50">
+                      Confirm remove
+                    </button>
+                    <button type="button" disabled={busyId !== null} onClick={() => setConfirmId(null)}
+                      className="btn-secondary inline-flex min-h-11 items-center text-[12px] disabled:opacity-50">
+                      Cancel
+                    </button>
+                  </>
+                ) : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p role="status" className="mt-3 text-[12px] leading-6 text-mute">Reading your wallets…</p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={linkButton} disabled={busyId !== null} onClick={() => void createWallet()}>
+          {busyId === "create-wallet" ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
+          Create new wallet
+        </button>
+        <button type="button" className={linkButton} onClick={() => linkAccount("wallet")}>
+          <Wallet size={13} aria-hidden="true" /> Link / import existing wallet
+        </button>
+        {metamaskLink ? (
+          <a className={linkButton} href={metamaskLink}>
+            <MetaMaskIcon size={14} /> Open in MetaMask app
+          </a>
+        ) : null}
+      </div>
 
       {linkedAccounts.length ? (
         <ul className="mt-4 divide-y divide-line rounded-xl border border-line bg-ink px-4">
@@ -108,13 +211,13 @@ export function AccountSettings() {
                   type="button"
                   disabled={busyId !== null}
                   onClick={() => { setConfirmId(row.kind + ":" + row.id); setNotice(null); setFailure(null); }}
-                  className="btn-secondary inline-flex min-h-11 shrink-0 items-center gap-1.5 text-[12px] disabled:opacity-50"
+                  className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px] disabled:opacity-50"
                 >
                   Unlink
                 </button>
               ) : null}
               {row.canUnlink && confirmId === row.kind + ":" + row.id ? (
-                <span className="flex shrink-0 flex-wrap items-center gap-2">
+                <span className="flex min-w-0 flex-wrap items-center gap-2">
                   <span role="alert" className="text-[11.5px] leading-5 text-gold">
                     Unlink this {KIND_LABEL[row.kind].toLowerCase()}? You will no longer be able to sign in with it.
                   </span>
@@ -162,14 +265,6 @@ export function AccountSettings() {
         <button type="button" className={linkButton} onClick={() => linkAccount("passkey")}>
           <Fingerprint size={13} aria-hidden="true" /> {hasPasskey ? "Add another passkey" : "Add a passkey"}
         </button>
-        <button type="button" className={linkButton} onClick={() => linkAccount("wallet")}>
-          <Wallet size={13} aria-hidden="true" /> Link a wallet
-        </button>
-        {metamaskLink ? (
-          <a className={linkButton} href={metamaskLink}>
-            <MetaMaskIcon size={14} /> Open in MetaMask app
-          </a>
-        ) : null}
       </div>
       <p className="mt-2 text-[11px] leading-5 text-faint">
         A passkey can be added here at any time, including after dismissing the prompt shown after sign-in.

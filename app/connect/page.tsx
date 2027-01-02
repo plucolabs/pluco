@@ -19,14 +19,14 @@ export default function ConnectPage() {
         title="Your EVM Wallet. Your collection."
         body="Continue with email and a self-custodial EVM Wallet is created for you — one wallet that works on the EVM chains PLUCO supports and holds Bitcoin too, synced across devices — or connect Coinbase Wallet, MetaMask, or any wallet app."
       />
-      <section className="wrap grid gap-12 py-12 lg:grid-cols-[1.15fr_0.85fr]">
-        <div className="grid content-start gap-8">
+      <section className="wrap grid min-w-0 gap-12 py-12 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+        <div className="grid min-w-0 content-start gap-8">
           <WalletHub />
-          <section id="account-settings" aria-label="Account settings" className="card scroll-mt-24 rounded-2xl p-5 sm:p-7">
+          <section id="account-settings" aria-label="Account settings" className="card w-full min-w-0 scroll-mt-24 overflow-hidden rounded-2xl p-4 sm:p-7">
             <AccountSettings />
           </section>
         </div>
-        <div>
+        <div className="min-w-0">
           <div className="border-t border-line">
             {[
               ["Continue with email, Google or passkey", "Sign-up creates your EVM Wallet automatically. The same wallet syncs across your devices, like OpenSea."],

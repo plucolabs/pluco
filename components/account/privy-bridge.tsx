@@ -32,6 +32,8 @@ import {
   useExportWallet,
   useLinkAccount,
   useLogin,
+  useLoginWithPasskey,
+  useSignupWithPasskey,
   usePrivy,
   useUnlinkEmail,
   useUnlinkOAuth,
@@ -58,6 +60,9 @@ import {
   shouldCreateEmbeddedWallet,
 } from "@/lib/wallet/account-wallet";
 import { LINK_WALLET_TIMEOUT_MESSAGE, LINK_WALLET_TIMEOUT_MS } from "@/lib/wallet/link-wallet";
+import { passkeyErrorMessage } from "@/lib/wallet/passkey-flow";
+import { detectInAppBrowser, googlePasskeyBlockedInApp, IN_APP_GOOGLE_MESSAGE } from "@/lib/wallet/in-app-browser";
+import { chooseActiveWallet, summarizeAccountWallets, type AccountWalletSummary } from "@/lib/wallet/account-wallets";
 import {
   freshUnlinkRow,
   linkErrorMessage,
@@ -66,9 +71,10 @@ import {
 } from "@/lib/wallet/linked-accounts";
 
 export type { LinkedAccountSummary };
+export type { AccountWalletSummary };
 export type LinkAccountKind = "email" | "google" | "passkey" | "wallet";
 
-export type PrivyLoginMethod = "email" | "google" | "passkey";
+export type PrivyLoginMethod = "email" | "google" | "passkey" | "passkey-signup";
 
 export type PrivyControls = {
   ready: boolean;
@@ -86,6 +92,12 @@ export type PrivyControls = {
   unlinkAccount: (row: LinkedAccountSummary) => Promise<void>;
   /** Last link/unlink failure, plain-language; null when none. */
   linkError: string | null;
+  /** Every wallet on the account (embedded, linked external, Bitcoin). */
+  accountWallets: AccountWalletSummary[];
+  /** Create a NEW additional embedded wallet and make it active. */
+  createAdditionalWallet: () => Promise<string>;
+  /** Switch the active EVM wallet to another wallet on the account. */
+  setActiveWallet: (address: string) => Promise<void>;
   /**
    * Open Privy's secure export window (recovery phrase / private key) for
    * the account's embedded EVM wallet. The phrase/key stays inside Privy's
@@ -210,6 +222,24 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     } catch { /* prompt simply shows */ }
   }, [user?.id]);
   const { wallets, ready: walletsReady } = useWallets();
+  const [preferredAddress, setPreferredAddress] = useState<string | null>(null);
+  const userId = user?.id;
+  useEffect(() => {
+    let saved: string | null = null;
+    try {
+      saved = userId ? window.localStorage.getItem("pluco.active-wallet:" + userId) : null;
+    } catch { saved = null; }
+    queueMicrotask(() => setPreferredAddress(saved));
+  }, [userId]);
+  const savePreferred = useCallback((address: string | null) => {
+    setPreferredAddress(address);
+    try {
+      if (userId) {
+        if (address) window.localStorage.setItem("pluco.active-wallet:" + userId, address);
+        else window.localStorage.removeItem("pluco.active-wallet:" + userId);
+      }
+    } catch { /* session-only choice */ }
+  }, [userId]);
   const { login } = useLogin({
     onError: (error) => {
       const code = typeof error === "string" ? error : "";
@@ -217,6 +247,12 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         ? "Wallet connection cancelled."
         : "Sign-in did not complete. Try again.", "login");
     },
+  });
+  const { signupWithPasskey } = useSignupWithPasskey({
+    onError: (error) => onLoginError(passkeyErrorMessage(error, "signup"), "login"),
+  });
+  const { loginWithPasskey } = useLoginWithPasskey({
+    onError: (error) => onLoginError(passkeyErrorMessage(error, "login"), "login"),
   });
   const reported = useRef<string | null>(null);
   // Address Base was already forced for: forcing happens only on the
@@ -237,6 +273,9 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
   // EVM wallet on every login, never a fresh address. Its single address
   // works on every supported EVM chain.
   const embedded = primaryEmbeddedWallet(wallets);
+  const activeWallet = chooseActiveWallet(wallets, preferredAddress, embedded);
+  const accountWallets = summarizeAccountWallets(user?.linkedAccounts, activeWallet?.address ?? null);
+  const accountWalletsKey = JSON.stringify(accountWallets);
   // The account already owns an embedded wallet (even if `wallets` has not
   // listed it yet): never create another one in that case.
   const hasLinkedEmbedded = hasEmbeddedWalletOnUser(user?.linkedAccounts);
@@ -401,7 +440,25 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
           }
           return;
         }
-        login({ loginMethods: [method] });
+        if ((method === "google" || method === "passkey" || method === "passkey-signup") &&
+            googlePasskeyBlockedInApp(detectInAppBrowser(
+              window.navigator.userAgent,
+              (window as Window & { ethereum?: { isMetaMask?: unknown } }).ethereum,
+            ))) {
+          onLoginError(IN_APP_GOOGLE_MESSAGE, "login");
+          return;
+        }
+        if (method === "passkey-signup") {
+          // Sign-up CREATES the passkey + account; the generic modal
+          // passkey path only logs in and dead-ends new users.
+          void signupWithPasskey().catch((error) =>
+            onLoginError(passkeyErrorMessage(error, "signup"), "login"));
+        } else if (method === "passkey") {
+          void loginWithPasskey().catch((error) =>
+            onLoginError(passkeyErrorMessage(error, "login"), "login"));
+        } else {
+          login({ loginMethods: [method] });
+        }
       },
       logout,
       linkPasskey: () => { setLinkError(null); linkPasskey(); },
@@ -450,11 +507,40 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
           throw new Error(message);
         }
       },
-      exportWallet: async (address?: string) => {
-        if (!authenticated || !embedded) {
-          throw new Error("Your email wallet is not ready to export yet.");
+      accountWallets: JSON.parse(accountWalletsKey) as AccountWalletSummary[],
+      createAdditionalWallet: async () => {
+        if (!authenticated) throw new Error("Sign in first, then add a wallet.");
+        setLinkError(null);
+        try {
+          const wallet = embedded || hasLinkedEmbedded
+            ? await withTimeout(createWallet({ createAdditional: true }), 60000)
+            : await withTimeout(createWallet(), 60000);
+          const address = (wallet as { address?: string })?.address;
+          if (!address) throw new Error("The new wallet was created but its address was not returned. Reload to see it.");
+          savePreferred(address);
+          return address;
+        } catch (error) {
+          const message = linkErrorMessage(error, "Creating a new wallet");
+          setLinkError(message);
+          throw new Error(message);
         }
-        await exportWallet({ address: address || embedded.address });
+      },
+      setActiveWallet: async (address: string) => {
+        if (!authenticated) throw new Error("Sign in first, then switch wallets.");
+        const match = wallets.find((w) => w.address.toLowerCase() === address.toLowerCase());
+        if (!match) {
+          throw new Error("That wallet is linked but not connected on this device yet. Use Link / import existing wallet and approve it in the wallet app, then switch.");
+        }
+        savePreferred(match.address);
+      },
+      exportWallet: async (address?: string) => {
+        const target = address || embedded?.address;
+        const isEmbedded = Boolean(target) && (JSON.parse(accountWalletsKey) as AccountWalletSummary[]).some(
+          (w) => w.kind === "embedded" && w.address.toLowerCase() === target!.toLowerCase());
+        if (!authenticated || !target || !isEmbedded) {
+          throw new Error("Recovery export is only available for an embedded account wallet.");
+        }
+        await exportWallet({ address: target });
       },
       bitcoinAddress: bitcoinUnavailable && !bitcoinAddress ? null : bitcoinAddress,
       bitcoinPublicKey: bitcoinUnavailable && !bitcoinAddress ? null : bitcoinPublicKey,
@@ -480,13 +566,13 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         await exportExtendedWallet({ address: address || bitcoinAddress });
       },
     });
-  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, attemptCreateBitcoinWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash, clearLinkWalletTimer]);
+  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, attemptCreateBitcoinWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash, clearLinkWalletTimer, accountWalletsKey, createWallet, savePreferred, wallets, signupWithPasskey, loginWithPasskey, onLoginError]);
 
   useEffect(() => () => onControls(null), [onControls]);
 
   useEffect(() => {
     if (!ready) return;
-    if (!authenticated || !embedded) {
+    if (!authenticated || !activeWallet) {
       if (reported.current !== null) {
         reported.current = null;
         baseForcedFor.current = null;
@@ -499,8 +585,8 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
     // never re-force Base mid-flow: Base is forced only on the first
     // report per address. Provider chainChanged events keep the app's
     // chain state current after that.
-    const addressKey = embedded.address.toLowerCase();
-    const key = addressKey + ":" + embedded.chainId;
+    const addressKey = activeWallet.address.toLowerCase();
+    const key = addressKey + ":" + activeWallet.chainId;
     if (reported.current === addressKey && handledRetryNonce.current === retryNonce) return;
     // A failed load must not retry in a tight loop just because the
     // wallets array identity changed; explicit Continue taps bump the
@@ -514,17 +600,17 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         // Base is the default network on first report for this address;
         // the same address is valid on every supported EVM chain and
         // trading switches network before signing.
-        if (baseForcedFor.current !== addressKey && embedded.chainId !== "eip155:" + BASE_CHAIN_ID) {
-          await withTimeout(embedded.switchChain(BASE_CHAIN_ID), 60000);
+        if (baseForcedFor.current !== addressKey && activeWallet.chainId !== "eip155:" + BASE_CHAIN_ID) {
+          await withTimeout(activeWallet.switchChain(BASE_CHAIN_ID), 60000);
         }
-        const raw = await withTimeout(embedded.getEthereumProvider(), 60000);
+        const raw = await withTimeout(activeWallet.getEthereumProvider(), 60000);
         const provider = adaptProvider(raw as Parameters<typeof adaptProvider>[0]);
         const chainId = await readChainId(provider);
         if (!live) return;
         baseForcedFor.current = addressKey;
         reported.current = addressKey;
         handledRetryNonce.current = retryNonce;
-        onSession({ address: embedded.address, chainId, provider });
+        onSession({ address: activeWallet.address, chainId, provider });
       } catch (error) {
         // Allow a later retry to report this wallet again. The failure is
         // always surfaced to the provider, never swallowed here. A failed
@@ -536,7 +622,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
       }
     })();
     return () => { live = false; };
-  }, [ready, authenticated, embedded, onSession, onLoginError, retryNonce]);
+  }, [ready, authenticated, activeWallet, onSession, onLoginError, retryNonce]);
 
   if (!ready || !authenticated || hasPasskey || passkeyDismissed) return null;
   return (

@@ -17,7 +17,7 @@ import {
 } from "@/lib/injected-wallet";
 import { loadChainConfig } from "@/lib/chain-config";
 import { evmChainById, isSupportedEvmChainId } from "@/lib/chains";
-import type { LinkAccountKind, LinkedAccountSummary, PrivyControls, PrivyLoginMethod, PrivySession } from "@/components/account/privy-bridge";
+import type { AccountWalletSummary, LinkAccountKind, LinkedAccountSummary, PrivyControls, PrivyLoginMethod, PrivySession } from "@/components/account/privy-bridge";
 import type { WalletAppId } from "@/lib/wallet-apps";
 import { WalletConnectModal } from "@/components/account/walletconnect-modal";
 import { privyLoginIntentActive, serializePrivyLoginIntent, shouldAttachEmbeddedSession } from "@/lib/wallet/account-wallet";
@@ -71,6 +71,12 @@ type WalletState = {
   linkAccount: (kind: LinkAccountKind) => void;
   /** Unlink one linked account (embedded session only). */
   unlinkAccount: (row: LinkedAccountSummary) => Promise<void>;
+  /** Every wallet on the account (embedded session only). */
+  accountWallets: AccountWalletSummary[];
+  /** Create a new additional embedded wallet, make it active. */
+  createAdditionalWallet: () => Promise<string>;
+  /** Switch active EVM wallet to another wallet on the account. */
+  setActiveWallet: (address: string) => Promise<void>;
 };
 
 type SelectedWallet = WalletOption & { disconnectSdk?: () => Promise<void> };
@@ -204,6 +210,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [bitcoinPublicKey, setBitcoinPublicKey] = useState<string | null>(null);
   const [bitcoinUnavailable, setBitcoinUnavailable] = useState(false);
   const [linkedAccounts, setLinkedAccounts] = useState<LinkedAccountSummary[]>([]);
+  const [accountWallets, setAccountWallets] = useState<AccountWalletSummary[]>([]);
   const [linkError, setLinkError] = useState<string | null>(null);
   useEffect(() => {
     if (privyWanted) return;
@@ -318,11 +325,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       setLinkedAccounts((current) =>
         JSON.stringify(current) === JSON.stringify(nextLinked) ? current : nextLinked);
       setLinkError(controls.linkError ?? null);
+      const nextWallets = controls.accountWallets ?? [];
+      setAccountWallets((current) =>
+        JSON.stringify(current) === JSON.stringify(nextWallets) ? current : nextWallets);
     } else {
       setBitcoinAddress(null);
       setBitcoinPublicKey(null);
       setBitcoinUnavailable(false);
       setLinkedAccounts((current) => (current.length ? [] : current));
+      setAccountWallets((current) => (current.length ? [] : current));
       setLinkError(null);
     }
   }, []);
@@ -482,6 +493,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setBitcoinPublicKey(null);
     setBitcoinUnavailable(false);
     setLinkedAccounts([]);
+    setAccountWallets([]);
     setLinkError(null);
     setConnecting(false);
     setError(null);
@@ -605,7 +617,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (target === "privy" || target.startsWith("privy:")) {
       const rawMethod = target.split(":")[1] || "email";
       const method: PrivyLoginMethod =
-        rawMethod === "google" || rawMethod === "passkey" ? rawMethod : "email";
+        rawMethod === "google" || rawMethod === "passkey" || rawMethod === "passkey-signup"
+          ? rawMethod
+          : "email";
       if (privyLogoutRef.current) {
         // Block reconnect until the previous sign-out settles; the
         // cached session was already cleared, so this then proceeds
@@ -850,6 +864,19 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     await controls.unlinkAccount(row);
   }, []);
 
+  const createAdditionalWallet = useCallback(async () => {
+    if (selectedRef.current?.rdns !== "privy" || !privyControls.current) {
+      throw new Error("Adding a wallet is available in your email, Google or passkey account — connect that first.");
+    }
+    return privyControls.current.createAdditionalWallet();
+  }, []);
+  const setActiveWallet = useCallback(async (address: string) => {
+    if (selectedRef.current?.rdns !== "privy" || !privyControls.current) {
+      throw new Error("Switching account wallets is available in your email, Google or passkey account — connect that first.");
+    }
+    await privyControls.current.setActiveWallet(address);
+  }, []);
+
   const value = useMemo<WalletState>(() => ({
     account,
     provider: selected?.provider ?? null,
@@ -875,7 +902,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     linkError: selected?.rdns === "privy" ? linkError : null,
     linkAccount,
     unlinkAccount,
-  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, signBitcoinHash, connect, preloadPrivy, disconnect, switchToBase, switchChain, exportRecovery, linkedAccounts, linkError, linkAccount, unlinkAccount]);
+    accountWallets: selected?.rdns === "privy" ? accountWallets : [],
+    createAdditionalWallet,
+    setActiveWallet,
+  }), [account, selected, chainId, connecting, error, options, emailWallet, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, signBitcoinHash, connect, preloadPrivy, disconnect, switchToBase, switchChain, exportRecovery, linkedAccounts, linkError, linkAccount, unlinkAccount, accountWallets, createAdditionalWallet, setActiveWallet]);
 
   return (
     <WalletContext.Provider value={value}>

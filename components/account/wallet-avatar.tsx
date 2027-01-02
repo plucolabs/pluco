@@ -1,43 +1,80 @@
 "use client";
 
 /**
- * Account avatar for the embedded wallet: a 5x5 pixel grid whose letter is the first
- * character of the wallet address. Pure CSS grid, no image. Decorative:
- * the account is always named beside it (or by the owning button's
- * aria-label), so the tile and its letter stay out of the a11y tree.
+ * Account avatar: a 5x5 mosaic derived from the wallet address that
+ * FILLS the circle edge to edge — the grid spans the full diameter
+ * and the round clip cuts the corners, so there is never a square
+ * tile floating inside a circle. Decorative: the account is named
+ * beside it (or by the owning button's aria-label).
  */
 
 export function WalletAvatar({ address, size = 36 }: { address: string; size?: number }) {
-  const letter = (address.replace(/^0x/i, "")[0] ?? "0").toUpperCase();
-  const code = letter.charCodeAt(0);
+  const seed = address.replace(/^0x/i, "") || "0";
+  const letter = (seed[0] ?? "0").toUpperCase();
+  // Deterministic mosaic from the whole address, mirrored left-right
+  // like classic identicons so it reads as one mark, not noise.
   const cells = Array.from({ length: 25 }, (_, i) => {
-    // Deterministic pattern from the letter so each address gets a stable tile.
     const row = Math.floor(i / 5);
     const col = i % 5;
-    const bit = (code >> ((row * 5 + col) % 7)) & 1;
-    const border = row === 0 || row === 4 || col === 0 || col === 4;
-    return border || bit === 1;
+    const mirroredCol = col > 2 ? 4 - col : col;
+    const char = seed[(row * 3 + mirroredCol) % seed.length] ?? "0";
+    return parseInt(char, 16) % 2 === 0;
   });
 
   return (
     <span
-      className="grid shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2"
+      className="relative block shrink-0 overflow-hidden rounded-full border border-line-strong bg-ink"
       style={{ width: size, height: size }}
       aria-hidden="true"
     >
       <span
-        className="relative grid"
-        style={{ gridTemplateColumns: "repeat(5, 1fr)", width: size * 0.72, height: size * 0.72 }}
+        className="absolute inset-0 grid"
+        style={{ gridTemplateColumns: "repeat(5, 1fr)", gridTemplateRows: "repeat(5, 1fr)" }}
       >
         {cells.map((on, i) => (
-          <span key={i} style={{ background: on ? "#f5f5f3" : "transparent" }} />
+          <span key={i} style={{ background: on ? "#f5f5f3" : "#171717" }} />
         ))}
-        <span
-          className="absolute inset-0 grid place-items-center text-[10px] font-bold leading-none text-ink"
-          style={{ textShadow: "none" }}
-        >
-          <span className="rounded-sm bg-paper px-0.5 text-[9px] leading-tight text-ink">{letter}</span>
-        </span>
+      </span>
+      <span
+        className="absolute inset-0 grid place-items-center font-bold leading-none text-ink"
+        style={{
+          fontSize: Math.max(9, Math.round(size * 0.34)),
+          textShadow: "0 0 3px #f5f5f3, 0 0 3px #f5f5f3, 0 0 6px #f5f5f3",
+        }}
+      >
+        {letter}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Account chip: full-fill mosaic avatar + short address in one pill.
+ * Used wherever the active account/wallet needs naming at a glance
+ * (navbar, drawer, wallet rows). Presentational; wrap in a button
+ * or link when it should act.
+ */
+export function AccountChip({
+  address,
+  label,
+  size = 28,
+  className = "",
+}: {
+  address: string;
+  label?: string;
+  size?: number;
+  className?: string;
+}) {
+  const short = address.length > 12 ? address.slice(0, 6) + "…" + address.slice(-4) : address;
+  return (
+    <span
+      className={"inline-flex min-w-0 items-center gap-2 rounded-full border border-line bg-ink py-1 pl-1 pr-3 " + className}
+      title={address}
+    >
+      <WalletAvatar address={address} size={size} />
+      <span className="min-w-0 truncate text-[12px] font-medium text-paper">
+        {label ? label + " · " : ""}
+        <span className="font-mono text-[11px] text-mute">{short}</span>
       </span>
     </span>
   );

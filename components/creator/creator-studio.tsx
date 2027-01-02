@@ -30,6 +30,7 @@ import { useCatalog } from "@/lib/market/use-catalog";
 import { useActivityStats, statsFor } from "@/lib/market/use-activity-stats";
 import { compact, formatEth, formatEthExact } from "@/lib/market/format";
 import { classifyTxError } from "@/lib/tx-errors";
+import { humanTxError, profileSaveIssue } from "@/lib/creator-profile-save";
 import { EthIcon } from "@/components/ui/eth-icon";
 import { GatewayImg } from "@/components/ui/gateway-img";
 import {
@@ -113,7 +114,7 @@ function persistStudioLock(hash: string, label: string) {
 
 function errorMessage(error: unknown, fallback: string): string {
   if (classifyTxError(error).kind === "rejected") return "Transaction cancelled in wallet. Nothing was sent.";
-  return error instanceof Error ? error.message : fallback;
+  return humanTxError(error, fallback);
 }
 
 export function CreatorStudio() {
@@ -353,6 +354,9 @@ export function CreatorStudio() {
 
   async function signerContract(address: string, abi: string[]) {
     if (!provider || !account) throw new Error("Connect the wallet that owns this collection.");
+    if (!isAddress(address)) {
+      throw new Error("A wallet or collection address was missing or invalid, so nothing was sent. Reconnect the owner wallet, refresh Studio, and try again.");
+    }
     await switchChain(BASE_MAINNET);
     const wallet = new BrowserProvider(provider as never);
     const network = await wallet.getNetwork();
@@ -527,8 +531,10 @@ export function CreatorStudio() {
     let submittedAction = "profile registry update";
     try {
       setNotice("Publishing collection profile…");
-      const uri = await publishCollectionProfile(row.name, profileForm, collectionPageUrl(row.address));
+      const uri = await publishCollectionProfile(row.name, profileForm, collectionPageUrl(row.address), { account, provider });
       const config = await loadChainConfig();
+      const issue = profileSaveIssue({ collectionAddress: row.address, registryAddress: config.registry, uri });
+      if (issue) throw new Error(issue);
       const registry = await signerContract(config.registry, REGISTRY_ABI);
       await registry.setMetadataURI.staticCall(row.address, uri);
       const tx = await registry.setMetadataURI(row.address, uri);

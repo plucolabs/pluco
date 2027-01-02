@@ -21,7 +21,7 @@ import { useWallet } from "@/components/account/wallet-provider";
 import { trackWalletActivity } from "@/lib/wallet/activity";
 import { BASE_MAINNET, loadChainConfig } from "@/lib/chain-config";
 import { basescanAddress, readMarketFee } from "@/lib/onchain";
-import { getBaseProvider, waitForReceipt } from "@/lib/rpc";
+import { getBaseProvider, waitForReceipt, explainRpcError } from "@/lib/rpc";
 import { marketplaceVersionFor, saleBreakdown, type MarketplaceConfigLike } from "@/lib/market/sale-math";
 import {
   ERC20_ABI,
@@ -158,7 +158,7 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
     }).catch((cause: unknown) => {
       if (!live) return;
       // Keep already-loaded events; a failed refresh is not an empty history.
-      setActivityError(cause instanceof Error ? cause.message : "Recent onchain activity is unavailable.");
+      setActivityError(explainRpcError(cause));
     }).finally(() => {
       if (live) setActivityLoadedKey(activityKey);
     });
@@ -508,7 +508,9 @@ export function ItemDetail({ id: idProp }: { id?: string } = {}) {
                   {activityError && !events.length ? (
                     <p role="alert" className="flex items-start gap-2.5 border border-line bg-surface px-4 py-6 text-[12.5px] leading-6 text-mute">
                       <TriangleAlert size={14} aria-hidden="true" className="mt-1 shrink-0" />
-                      <span>Recent activity for this token could not be read, so whether events exist is unknown — this is not an empty history. {activityError}</span>
+                      <span>Recent activity for this token could not be read, so whether events exist is unknown — this is not an empty history. {activityError}{" "}
+                        <button type="button" onClick={() => setActivityNonce((n) => n + 1)} className="inline-flex min-h-11 items-center rounded-full border border-line px-3 text-[11px] text-paper">Retry</button>
+                      </span>
                     </p>
                   ) : (
                     <ActivityTable events={events} empty="No marketplace events for this token in the recent activity window. See the full activity feed for older records." />

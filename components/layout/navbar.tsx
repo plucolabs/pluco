@@ -36,7 +36,7 @@ const AlertsButton = dynamic(() => import("./alerts-button").then((m) => m.Alert
   loading: () => <span aria-hidden="true" className="inline-flex h-11 w-11" />,
 });
 const SearchResults = dynamic(() => import("./search-results").then((m) => m.SearchResults), { ssr: false });
-import { WalletAvatar } from "../account/wallet-avatar";
+import { AccountChip, WalletAvatar } from "../account/wallet-avatar";
 import { useWallet } from "../account/wallet-provider";
 import { searchPatternRoutes } from "@/lib/search-core";
 import { watchlistHasItems, WATCHLIST_EVENT } from "@/lib/watchlist";
@@ -333,7 +333,8 @@ export function Navbar() {
                 onClick={() => { setMenuOpen(false); setOpen((value) => !value); }}
                 className="focus-ring inline-flex h-11 min-w-11 items-center justify-center rounded-full transition hover:opacity-90"
               >
-                <WalletAvatar address={address} size={32} />
+                <span className="sm:hidden"><WalletAvatar address={address} size={36} /></span>
+                <span className="hidden sm:inline-flex"><AccountChip address={address} size={32} /></span>
               </button>
             ) : (
               <WalletButton className="px-2.5 text-[11.5px] min-[400px]:px-3 min-[400px]:text-[12px]" />

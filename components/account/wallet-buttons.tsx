@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, Fingerprint, Loader2, Mail, Wallet } from "lucide-react";
 import { CoinbaseIcon, GoogleIcon, MetaMaskIcon, WalletConnectIcon } from "@/components/ui/brand-icons";
 import { useWallet } from "@/components/account/wallet-provider";
+import { detectInAppBrowser, googlePasskeyBlockedInApp, IN_APP_GOOGLE_MESSAGE } from "@/lib/wallet/in-app-browser";
 
 export function WalletButtons({
   className = "",
@@ -19,6 +20,14 @@ export function WalletButtons({
   // of idle-preloading it for every browse-only visitor.
   useEffect(() => { preloadPrivy(); }, [preloadPrivy]);
   const [clicked, setClicked] = useState<string | null>(null);
+  const [inApp] = useState(() =>
+    typeof window === "undefined"
+      ? null
+      : detectInAppBrowser(
+          window.navigator.userAgent,
+          (window as Window & { ethereum?: { isMetaMask?: unknown } }).ethereum,
+        ));
+  const blocked = googlePasskeyBlockedInApp(inApp);
 
   async function choose(id: string) {
     setClicked(id);
@@ -87,26 +96,31 @@ export function WalletButtons({
       privySub(intent === "signup" ? "New wallet sign-in · one-time code · wallet created for you" : "One-time code · wallet created for you"),
       privyDisabled,
     )}
-    {row(
+    {blocked ? (
+      <p role="note" className="border border-line px-4 py-3 text-[11px] leading-5 text-faint">
+        {IN_APP_GOOGLE_MESSAGE}
+      </p>
+    ) : null}
+    {!blocked && row(
       "privy:google",
       <GoogleIcon size={18} />,
       "Wallet sign-in with Google",
       privySub(intent === "signup" ? "New wallet sign-in · wallet created for you, synced across devices" : "Wallet created for you, synced across devices"),
       privyDisabled,
     )}
-    {intent === "signup" ? (
-      <p className="border border-line px-4 py-3 text-[11px] leading-5 text-faint">
-        Passkeys are for existing wallet sign-ins only — a brand-new wallet sign-in
-        cannot start with one. Sign up with email or Google above, then add a
-        passkey when prompted after sign-in for faster return visits.
-      </p>
+    {!blocked && (intent === "signup" ? row(
+      "privy:passkey-signup",
+      <Fingerprint size={18} aria-hidden="true" />,
+      "Sign up with a passkey",
+      privySub("Creates your passkey and wallet · no password to remember"),
+      privyDisabled,
     ) : row(
       "privy:passkey",
       <Fingerprint size={18} aria-hidden="true" />,
-      "Wallet sign-in with passkey (existing only)",
-      privySub("Only if you already added a passkey to this wallet sign-in"),
+      "Log in with passkey",
+      privySub("Uses the passkey already on this account · email/Google above if none yet"),
       privyDisabled,
-    )}
+    ))}
     <div className="flex items-center gap-3 px-1 py-1" aria-hidden="true">
       <span className="h-px min-w-0 flex-1 bg-line" />
       <span className="shrink-0 text-[10px] font-medium uppercase tracking-[.18em] text-faint">

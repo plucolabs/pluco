@@ -1,4 +1,5 @@
 "use client";
+import { explainRpcError } from "@/lib/rpc-errors";
 
 /**
  * One collection, marketplace-style: banner with overlapping avatar,
@@ -274,7 +275,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
       .catch((cause: unknown) => {
         if (!live) return;
         setEvents([]);
-        setActivityError(cause instanceof Error ? cause.message : "Recent onchain activity is unavailable.");
+        setActivityError(explainRpcError(cause));
       });
     return () => {
       live = false;

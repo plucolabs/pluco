@@ -5,7 +5,7 @@ import { Contract, getAddress, Interface, toBeHex, zeroPadValue, ZeroAddress } f
 import { ArrowRight, ExternalLink, History, Loader2, TriangleAlert, UserX, Wallet } from "lucide-react";
 import { ACTIVITY_KIND_ICONS } from "@/components/ui/market-icons";
 import { loadChainConfig } from "@/lib/chain-config";
-import { getBaseProvider } from "@/lib/rpc";
+import { explainRpcError, getBaseProvider } from "@/lib/rpc";
 
 const ABI = [
   "event Transfer(address indexed from,address indexed to,uint256 indexed tokenId)",
@@ -98,26 +98,37 @@ async function readOwnership(collection: string, tokenId: string, toBlock?: numb
   };
 }
 
+const ownershipCache = new Map<string, { at: number; result: OwnershipResult }>();
+
 export function OwnershipHistory({ collection, tokenId }: { collection: string; tokenId: string | number }) {
   const [state, setState] = useState<OwnershipResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [olderLoading, setOlderLoading] = useState(false);
   const [error, setError] = useState("");
+  const [nonce, setNonce] = useState(0);
   const token = String(tokenId);
 
   useEffect(() => {
     let live = true;
+    const cacheKey = collection.toLowerCase() + ":" + token;
+    const cached = ownershipCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 60_000 && nonce === 0) {
+      queueMicrotask(() => { if (live) { setState(cached.result); setError(""); setLoading(false); } });
+      return () => { live = false; };
+    }
+    queueMicrotask(() => { if (live) setLoading(true); });
     void readOwnership(collection, token).then((result) => {
+      ownershipCache.set(cacheKey, { at: Date.now(), result });
       if (!live) return;
       setState(result);
       setError("");
     }).catch((cause: unknown) => {
-      if (live) setError(cause instanceof Error ? cause.message : "Could not read token ownership from Base.");
+      if (live) setError(explainRpcError(cause));
     }).finally(() => {
       if (live) setLoading(false);
     });
     return () => { live = false; };
-  }, [collection, token]);
+  }, [collection, token, nonce]);
 
   async function loadOlder() {
     if (!state?.historyAvailable || state.fromBlock <= state.deploymentBlock) return;
@@ -132,7 +143,7 @@ export function OwnershipHistory({ collection, tokenId }: { collection: string; 
           .sort((a, b) => b.blockNumber - a.blockNumber),
       } : older);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load older ownership events.");
+      setError(explainRpcError(cause));
     } finally {
       setOlderLoading(false);
     }
@@ -145,7 +156,12 @@ export function OwnershipHistory({ collection, tokenId }: { collection: string; 
         {state?.owner ? <a href={"https://basescan.org/address/" + state.owner} target="_blank" rel="noreferrer" className="inline-flex min-h-11 max-w-full items-center gap-1.5 break-all font-mono text-[11px] text-body underline underline-offset-4"><Wallet size={14} aria-hidden="true" />{state.owner} <ExternalLink size={14} aria-hidden="true" /></a> : null}
       </div>
       {loading ? <p className="mt-4 flex items-center gap-2 text-xs text-faint"><Loader2 size={14} aria-hidden="true" className="animate-spin" /> Reading ownerOf and transfer logs…</p> : null}
-      {error ? <p role="alert" className="mt-4 flex items-center gap-2 text-xs text-mute"><TriangleAlert size={14} aria-hidden="true" className="shrink-0" />{error}</p> : null}
+      {error ? (
+        <p role="alert" className="mt-4 flex flex-wrap items-center gap-2 text-xs text-mute">
+          <TriangleAlert size={14} aria-hidden="true" className="shrink-0" />{error}
+          <button type="button" onClick={() => setNonce((n) => n + 1)} className="inline-flex min-h-11 items-center rounded-full border border-line px-3 text-[11px] text-paper">Retry</button>
+        </p>
+      ) : null}
       {!loading && !error && !state?.owner ? <p className="mt-4 flex items-start gap-2 text-xs text-mute"><UserX size={14} aria-hidden="true" className="mt-0.5 shrink-0" /><span>Current owner is unavailable. The token may not exist, may have been burned, or the collection may not expose ERC-721 ownerOf.</span></p> : null}
       {state?.historyAvailable ? (
         <>
