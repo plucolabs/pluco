@@ -51,11 +51,11 @@ export function EarningsCalculator() {
             Launching and listing carry no PLUCO fee — only Base gas. When a piece
             resells here, your royalty (you set it, up to 20%) is credited to you
             onchain in the same transaction. The marketplace fee below is read
-            live from the contract, not typed into this page.
+            live from the contract, not typed into this page; the exact rate is in the Terms.
           </p>
           <ul className="mt-6 grid gap-2 text-[13px] leading-6 text-mute">
-            <li>Launch a collection — <span className="text-paper">0% PLUCO fee</span>, gas only</li>
-            <li>List a piece — <span className="text-paper">0% PLUCO fee</span>, gas only</li>
+            <li>Launch a collection — <span className="text-paper">no PLUCO fee</span>, gas only</li>
+            <li>List a piece — <span className="text-paper">no PLUCO fee</span>, gas only</li>
             <li>Already have an ERC-721 on Base? <span className="text-paper">Register it in Studio</span> and sell here without redeploying</li>
           </ul>
         </div>
@@ -119,7 +119,7 @@ export function EarningsCalculator() {
                 <dd className="num font-semibold text-paper">{formatEth(totals.royaltyEth)} ETH</dd>
               </div>
               <div className="flex justify-between py-2.5">
-                <dt className="text-mute">Marketplace fee ({feePercent}%, read onchain)</dt>
+                <dt className="text-mute">Marketplace fee (read onchain)</dt>
                 <dd className="num text-body">{formatEth(totals.feeEth)} ETH</dd>
               </div>
               <div className="flex justify-between py-2.5">

@@ -210,5 +210,5 @@ test("marketplace fee is read live and disclosed on the collection page", () => 
   const detail = read("components/market/collection-detail.tsx");
   assert.match(detail, /readMarketFee/);
   assert.match(detail, /Marketplace fee/);
-  assert.match(detail, /capped at 5% in the contract/);
+  assert.match(detail, /exact rate in sale details and Terms/);
 });

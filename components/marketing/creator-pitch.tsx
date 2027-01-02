@@ -60,7 +60,7 @@ const features = [
   {
     icon: Gem,
     title: "No listing fees",
-    body: "Launching and listing carry no PLUCO fee — just Base network gas, which varies with network conditions. A marketplace fee (read onchain, capped at 5%) applies only when a piece sells.",
+    body: "Launching and listing carry no PLUCO fee — just Base network gas, which varies with network conditions. A marketplace fee applies only when a piece sells; the exact rate is in the sale details and Terms.",
   },
   {
     icon: ShieldCheck,
@@ -82,7 +82,7 @@ const features = [
 const faqs = [
   {
     q: "What does it cost to launch a collection?",
-    a: "No PLUCO fee to create or register a collection, and no fee to list a piece — you only pay Base network gas, which varies with network conditions. Two fees apply later: primary mints carry a mint fee to the PLUCO treasury, currently 2.5% by default at launch (you can set it at deploy, capped at 10% in the contract), and when a piece resells on the PLUCO marketplace, the marketplace fee (currently 2.5%, capped at 5% in the contract, read live on the protocol page) is deducted from the sale proceeds.",
+    a: "No PLUCO fee to create or register a collection, and no fee to list a piece — you only pay Base network gas, which varies with network conditions. Two fees apply later: primary mints carry a fixed mint fee to the PLUCO treasury (set at launch, not editable), and when a piece resells on the PLUCO marketplace, a marketplace fee is deducted from the sale proceeds. Exact rates are shown in the relevant transaction details and in the Terms.",
   },
   {
     q: "How do royalties work?",

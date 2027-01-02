@@ -723,7 +723,7 @@ export function CollectionDetail({ address: rawAddress }: { address: string }) {
           <span className="inline-flex items-center gap-1.5"><STAT_ICONS.mint size={14} aria-hidden="true" className="text-faint" />Mint price <span className="num text-paper">{data.mintPriceEth ? data.mintPriceEth + " ETH" : "—"}</span></span>
           <span className="inline-flex items-center gap-1.5"><ShoppingBag size={14} aria-hidden="true" className="text-faint" />Sale <span className="text-paper">{data.saleOpen === null ? "—" : data.saleOpen ? "Open" : "Closed"}</span></span>
           <span className="inline-flex items-center gap-1.5"><STAT_ICONS.royalty size={14} aria-hidden="true" className="text-faint" />Royalty <span className="num text-paper">{data.royaltyPercent === null ? "—" : data.royaltyPercent + "%"}</span></span>
-          <span className="inline-flex items-center gap-1.5"><STAT_ICONS.volume size={14} aria-hidden="true" className="text-faint" />Marketplace fee <span className="num text-paper">{marketFee === null ? "—" : marketFee + "%"}</span><span className="text-faint">read live, capped at 5% in the contract; deducted from the seller&apos;s proceeds on PLUCO sales</span></span>
+          <span className="inline-flex items-center gap-1.5"><STAT_ICONS.volume size={14} aria-hidden="true" className="text-faint" />Marketplace fee <span className="text-faint">applies on PLUCO sales, deducted from the seller&apos;s proceeds; exact rate in sale details and Terms</span></span>
           {saleStats && (saleStats.lastSaleAmount || saleStats.lastSaleEth != null) ? (
             <span className="inline-flex items-center gap-1.5">
               <STAT_ICONS.sales size={14} aria-hidden="true" className="text-faint" />

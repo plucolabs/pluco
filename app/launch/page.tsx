@@ -646,7 +646,7 @@ export default function LaunchPage() {
     if (!/^\d+$/.test(perWallet) || !Number.isInteger(perWalletNum) || perWalletNum < 0 || perWalletNum > supplyNum) return setStatus("Per-wallet limit must be a whole number between 0 and the supply (0 = no per-wallet limit).");
     if (!isAddress(royaltyAddress) || royaltyAddress.toLowerCase() === ZERO_ADDRESS) return setStatus("Royalty receiver must be a valid non-zero address — the zero address would burn every royalty.");
     if (!isAddress(treasury) || treasury.toLowerCase() === ZERO_ADDRESS) return setStatus("Treasury must be a valid non-zero address — mint fees sent to the zero address are burned.");
-    if (fee !== 250 || treasury.toLowerCase() !== TREASURY_DEFAULT.toLowerCase()) return setStatus("PLUCO mint fee is fixed at 2.5% to the PLUCO treasury.");
+    if (fee !== 250 || treasury.toLowerCase() !== TREASURY_DEFAULT.toLowerCase()) return setStatus("The PLUCO mint fee is fixed and cannot be changed.");
     let priceWei: bigint;
     try {
       priceWei = parseEth(price);
@@ -1005,16 +1005,6 @@ export default function LaunchPage() {
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper min-h-11"
                 />
               </label>
-              <label className="block">
-                <span className="text-xs text-body">PLUCO mint fee · 2.5% (fixed)</span>
-                <input
-                  value="250"
-                  readOnly
-                  aria-readonly="true"
-                  inputMode="numeric"
-                  className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-paper min-h-11"
-                />
-              </label>
               <label className="block sm:col-span-2">
                 <span className="text-xs text-body">Royalty receiver <span className="text-faint">(initial royalty 7.5%; empty = your wallet)</span></span>
                 <input
@@ -1037,7 +1027,7 @@ export default function LaunchPage() {
                   spellCheck={false}
                   className="focus-ring mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2 font-mono text-xs text-paper min-h-11"
                 />
-                <span className="mt-2 block text-[11px] text-faint">PLUCO default treasury ({short(TREASURY_DEFAULT)}), fixed at 2.5% mint fee — not editable and never restored from saved form state.</span>
+                <span className="mt-2 block text-[11px] text-faint">PLUCO default treasury ({short(TREASURY_DEFAULT)}), fixed — not editable and never restored from saved form state.</span>
               </label>
             </div>
 
@@ -1155,7 +1145,7 @@ export default function LaunchPage() {
                   <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Supply</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{supply || "—"}</dd></div>
                   <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Mint price</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{price || "—"} ETH</dd></div>
                   <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Royalty (initial)</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">7.5%</dd></div>
-                  <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Mint fee</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{/^\d+$/.test(feeBps) ? (Number(feeBps) / 100) + "%" : "—"}</dd></div>
+                  <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Mint fee</dt><dd className="mt-1 text-[13px] font-semibold text-paper">Fixed</dd></div>
                   <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Per wallet</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{perWallet === "0" ? "No limit" : perWallet || "—"}</dd></div>
                   <div><dt className="text-[10px] uppercase tracking-[.1em] text-faint">Sale at deploy</dt><dd className="num mt-1 text-[13px] font-semibold text-paper">{address ? (saleOpen === null ? "Unknown — check" : saleOpen ? "Open" : "Closed") : "Closed"}</dd></div>
                 </dl>
@@ -1171,7 +1161,7 @@ export default function LaunchPage() {
               <li>The square collection artwork is set onchain (contractURI) at launch, so the collection shows its icon on BaseScan, OpenSea and wallets — not only on PLUCO.</li>
               <li>7.5% initial EIP-2981 royalty, credited to the receiver on PLUCO marketplace resales (withdraw from Studio); other venues may not honour it. Adjustable later in Studio.</li>
               <li>
-                {/^\d+$/.test(feeBps) ? (Number(feeBps) / 100) + "%" : feeBps} ({feeBps || "0"} bps) of every primary mint paid straight to the treasury above, capped at 1000 bps (10%).
+                A fixed PLUCO mint fee on every primary mint, paid straight to the treasury above and not editable; the exact rate is in the Terms.
               </li>
               <li>Price and supply fixed at deploy, so nobody can move them mid-drop.</li>
               <li>Owner reserve: you can mint pieces to yourself without paying.</li>

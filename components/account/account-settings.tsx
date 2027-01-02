@@ -11,12 +11,13 @@
  */
 
 import { useState, useSyncExternalStore } from "react";
-import { Fingerprint, Loader2, Mail, Plus, Wallet } from "lucide-react";
+import { Fingerprint, Loader2, Mail, Plus, ImagePlus, Shuffle, Trash2, Wallet } from "lucide-react";
 import { GoogleIcon, MetaMaskIcon } from "@/components/ui/brand-icons";
 import { useWallet } from "@/components/account/wallet-provider";
 import { hasLinkedKind, type LinkedAccountSummary } from "@/lib/wallet/linked-accounts";
 import { metamaskDappDeepLink } from "@/lib/wallet/link-wallet";
 import { WalletAvatar } from "@/components/account/wallet-avatar";
+import { getAvatarPhoto, photoFileToDataUrl, setAvatarPhoto, shuffleMosaicSeed } from "@/lib/wallet/mosaic";
 
 const KIND_LABEL: Record<LinkedAccountSummary["kind"], string> = {
   email: "Email",
@@ -31,6 +32,7 @@ export function AccountSettings() {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [, setPhotoTick] = useState(0);
   // Mobile fallback: open this page inside the MetaMask app browser,
   // where its wallet is injected and linking cannot hang waiting for
   // a WalletConnect deep link that never arrives.
@@ -142,6 +144,32 @@ export function AccountSettings() {
                 </span>
               </span>
               <span className="flex min-w-0 flex-wrap items-center gap-2">
+                <label className="btn-secondary inline-flex min-h-11 cursor-pointer items-center gap-1.5 text-[12px]">
+                  <ImagePlus size={13} aria-hidden="true" /> Upload photo
+                  <input type="file" accept="image/*" className="sr-only" aria-label={"Upload profile photo for " + wallet.label}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!file) return;
+                      void photoFileToDataUrl(file).then((dataUrl) => {
+                        if (setAvatarPhoto(wallet.address, dataUrl)) { setPhotoTick((n) => n + 1); setNotice("Profile photo saved. It replaces your mosaic everywhere your account shows."); }
+                        else setFailure("Photo could not be saved on this device. Nothing changed.");
+                      }).catch((cause) => setFailure(cause instanceof Error ? cause.message : "Photo could not be processed. Nothing changed."));
+                    }} />
+                </label>
+                {getAvatarPhoto(wallet.address) ? (
+                  <button type="button" aria-label={"Remove photo for " + wallet.label}
+                    onClick={() => { setAvatarPhoto(wallet.address, null); setPhotoTick((n) => n + 1); setNotice("Photo removed. Your mosaic is back."); }}
+                    className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]">
+                    <Trash2 size={13} aria-hidden="true" /> Remove photo
+                  </button>
+                ) : (
+                  <button type="button" aria-label={"Shuffle avatar for " + wallet.label}
+                    onClick={() => { shuffleMosaicSeed(wallet.address); setNotice("Avatar shuffled. Your new mosaic is saved on this device."); }}
+                    className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]">
+                    <Shuffle size={13} aria-hidden="true" /> Shuffle avatar
+                  </button>
+                )}
                 {wallet.canSwitch && !wallet.active ? (
                   <button type="button" disabled={busyId !== null}
                     onClick={() => void switchWallet(wallet.address)}

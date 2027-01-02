@@ -37,7 +37,7 @@ const layers = [
   {
     k: "04",
     t: "Treasury",
-    d: "Currently 2.5% on secondary sales, hard-capped at 5% in the contract and read live in the app above. The marketplace owner can change the rate within the cap, change the treasury address, and point the marketplace at a different registry. The fee is deducted from sale proceeds and credited to the treasury in native ETH on Base, to be withdrawn — the buyer pays the listed price, not price plus fee.",
+    d: "A marketplace fee on secondary sales is deducted from sale proceeds and credited to the treasury in native ETH on Base, to be withdrawn — the buyer pays the listed price, not price plus fee. The exact rate is shown in each sale's details and in the Terms; it is capped in the contract and read live in the app.",
   },
 ];
 

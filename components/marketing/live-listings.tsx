@@ -268,8 +268,8 @@ export function LiveListings({ max = 24, filter = "All" }: { max?: number; filte
       <p role="status" className="ml-auto num text-[12px] text-faint">{visibleRows.length} shown · {state.rows.length} in scan (newest {max} active listings scanned per marketplace; more may exist beyond the scan)</p>
     </div>
     <p className="mt-3 max-w-[720px] text-[12px] leading-5 text-faint">
-      Buying pays the listed price plus Base network gas. The marketplace fee (currently 2.5%,
-      capped at 5% in the contract) and the creator royalty are deducted from the seller&apos;s
+      Buying pays the listed price plus Base network gas. A marketplace fee
+      and the creator royalty are deducted from the seller&apos;s
       proceeds, not added to your price — but check the collection&apos;s royalty first: set
       sufficiently high, it can make a sale fail to settle. Repriced/cancelled listings also cost gas.
     </p>

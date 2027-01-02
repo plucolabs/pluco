@@ -30,7 +30,7 @@ const facts = [
   ["Chain", "Base mainnet"],
   ["Settlement", "Native ETH"],
   ["Contracts", "Deployed on Base mainnet"],
-  ["Marketplace fee", "Currently 2.5%, capped at 5%, read live in app"],
+  ["Marketplace fee", "Applies on sales; exact rate in sale details and Terms"],
 ];
 
 export default function AboutPage() {

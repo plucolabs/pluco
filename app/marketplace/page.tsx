@@ -18,7 +18,7 @@ export default function MarketplacePage() {
       <PageHero
         eyebrow="Marketplace"
         title="One market for art."
-        body="Listings settle onchain through the PLUCO marketplace on Base. The seller keeps the token until it sells. Creator royalties are honoured on PLUCO marketplace resales; other venues may not honour EIP-2981. The marketplace fee is currently 2.5%, capped at 5% in the contract, and read live in the app."
+        body="Listings settle onchain through the PLUCO marketplace on Base. The seller keeps the token until it sells. Creator royalties are honoured on PLUCO marketplace resales; other venues may not honour EIP-2981. A marketplace fee applies on sales; the exact rate is shown in each sale's details and in the Terms."
       />
       <section className="wrap py-16">
         <LiveListings max={100} />

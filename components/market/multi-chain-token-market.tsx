@@ -1388,8 +1388,8 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           </button>
         </div>
         <p className="mt-2 hidden text-[12px] leading-6 text-mute sm:block">{account && !isEmbeddedWallet
-          ? "Trade EVM tokens across the EVM chains PLUCO supports with your connected external wallet — same chain or across chains. Bitcoin buying/selling needs the email, Google or passkey account wallet, because an external wallet app has no Bitcoin wallet in this session. " + (lifiFeeEnabled ? "PLUCO charges a 0.5% swap fee" : "PLUCO adds no swap fee") + "; routing fees are shown in the quote before you sign."
-          : "Trade tokens in your wallet across the EVM chains PLUCO supports — same chain or across chains — buy Bitcoin with an EVM token, or sell Bitcoin for an EVM token. One wallet, one EVM address that works on each of those chains, and Bitcoin as one of its assets. " + (lifiFeeEnabled ? "PLUCO charges a 0.5% swap fee" : "PLUCO adds no swap fee") + "; routing fees are shown in the quote before you sign."}</p>
+          ? "Trade EVM tokens across the EVM chains PLUCO supports with your connected external wallet — same chain or across chains. Bitcoin buying/selling needs the email, Google or passkey account wallet, because an external wallet app has no Bitcoin wallet in this session. " + "Swap and routing fees are shown in the quote details before you sign."
+          : "Trade tokens in your wallet across the EVM chains PLUCO supports — same chain or across chains — buy Bitcoin with an EVM token, or sell Bitcoin for an EVM token. One wallet, one EVM address that works on each of those chains, and Bitcoin as one of its assets. " + "Swap and routing fees are shown in the quote details before you sign."}</p>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <div>
@@ -1461,7 +1461,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
           <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-xl border border-line bg-paper/[.03] p-3.5 text-[11px] sm:grid-cols-4">
             <div><dt className="text-faint">Rate</dt><dd className="num mt-0.5 text-paper">1 {from.symbol} ≈ {(() => { const inn = Number(formatUnits(BigInt(quote.action.fromAmount), from.decimals)); const out = Number(formatUnits(BigInt(quote.estimate.toAmount), to?.decimals || 18)); return inn > 0 && Number.isFinite(out / inn) ? (out / inn).toLocaleString("en-US", { maximumFractionDigits: 6 }) : "—"; })()} {to?.symbol}</dd></div>
             <div><dt className="text-faint">Min received</dt><dd className="num mt-0.5 text-paper">{displayAmount(quote.estimate.toAmountMin, to?.decimals || 18)} {to?.symbol}</dd></div>
-            <div><dt className="text-faint">PLUCO fee</dt><dd className="mt-0.5 text-paper">{plucoFeeLabel(lifiFeeEnabled === true)}</dd></div>
+            <div><dt className="text-faint">PLUCO fee</dt><dd className="mt-0.5 text-paper">{lifiFeeEnabled ? "Included in quote" : "None"}</dd></div>
             <div><dt className="text-faint">{etaLabel ? "Est. time" : "Route"}</dt><dd className="mt-0.5 text-paper">{etaLabel ?? quote.toolDetails?.name ?? "LI.FI route"}</dd></div>
           </dl>
         ) : null}

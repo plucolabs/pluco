@@ -37,10 +37,10 @@ test("wallet total dedupes custom tokens already curated", () => {
   assert.match(wallet, /unknown, not zero/);
 });
 
-test("launch mint fee fixed 2.5% to PLUCO treasury", () => {
+test("launch mint fee fixed, not editable, not prominent", () => {
   const launch = read("app/launch/page.tsx");
-  assert.match(launch, /PLUCO mint fee is fixed at 2\.5%/);
-  assert.match(launch, /value="250"\s+readOnly/);
+  assert.match(launch, /fee !== 250/);
+  assert.doesNotMatch(launch, /PLUCO mint fee ·/);
 });
 
 test("supabase client never parses session from URL", () => {

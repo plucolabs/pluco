@@ -324,9 +324,10 @@ test("dead embeddedProvider/readPortfolio exports are gone, recovery page ungate
   assert.doesNotMatch(recovery, /useWallet|account \?/);
 });
 
-test("preserved rules: 2.5% fee copy, Reown retired, wallet types kept", () => {
+test("preserved rules: fee discreet, Reown retired, wallet types kept", () => {
   const marketing = read("components/marketing/live-listings.tsx");
-  assert.match(marketing, /2\.5%/);
+  assert.doesNotMatch(marketing, /2\.5%/);
+  assert.match(read("app/legal/page.tsx"), /2\.5%/);
   const all = [
     read("components/account/wallet-buttons.tsx"),
     read("lib/wallet-apps.ts"),
