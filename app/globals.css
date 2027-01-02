@@ -90,6 +90,12 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     color-scheme: dark;
+    /* Both html and body: iOS Safari ignores body-only overflow-x
+       and lets one wide child make the whole view scroll sideways /
+       render zoomed-out and abnormal. clip (not hidden) keeps
+       position: sticky working. */
+    overflow-x: clip;
+    max-width: 100%;
   }
 
   body {
@@ -99,7 +105,20 @@
     font-family: var(--font-body), system-ui, Arial, sans-serif;
     font-size: 14px;
     line-height: 1.5;
-    overflow-x: hidden;
+    overflow-x: clip;
+    max-width: 100%;
+    position: relative;
+  }
+
+  img, video, canvas, svg { max-width: 100%; }
+  pre, code { overflow-wrap: anywhere; }
+
+  /* iOS Safari auto-zooms the whole page when a focused input's
+     font-size is under 16px, and does not zoom back — the view
+     stays abnormally magnified/shifted. 16px form text on phones
+     prevents the zoom entirely. */
+  @media (max-width: 640px) {
+    input, select, textarea { font-size: 16px !important; }
   }
 
   h1, h2, h3, h4 {

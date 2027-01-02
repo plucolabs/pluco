@@ -44,6 +44,17 @@ export function percentOfBalance(balanceRaw: bigint, percent: number, decimals: 
   return fraction ? whole.toString() + "." + fraction : whole.toString();
 }
 
+/**
+ * Max spendable after reserving `reserveRaw` for gas/network fee paid
+ * from the same balance (native-token and BTC swaps). Full-balance
+ * Max with no reserve always fails at signing. "0" when the reserve
+ * eats the balance.
+ */
+export function maxSpendableAmount(balanceRaw: bigint, reserveRaw: bigint, decimals: number): string {
+  if (balanceRaw <= reserveRaw) return "0";
+  return percentOfBalance(balanceRaw - reserveRaw, 100, decimals);
+}
+
 /** First usable positive USD price from candidates (live feed, token list, quote). */
 export function tokenUsdPrice(candidates: Array<number | string | undefined | null>): number | null {
   for (const candidate of candidates) {

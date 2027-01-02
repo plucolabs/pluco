@@ -18,10 +18,13 @@ export const LINK_WALLET_TIMEOUT_MESSAGE =
   "MetaMask did not respond. Close that prompt, make sure the MetaMask app is installed and unlocked, then tap Link a wallet again — or use “Open in MetaMask app” below to link inside MetaMask. Nothing was linked or changed.";
 
 export const LINK_WALLET_OPENING_MESSAGE =
-  "Opening MetaMask… approve the connection there, then come back to this tab to sign and finish linking.";
+  "Preparing your MetaMask link… one moment.";
+
+export const LINK_WALLET_APPROVE_MESSAGE =
+  "Tap “Approve in MetaMask” below — MetaMask opens to approve the connection, then come back to this tab to sign and finish linking.";
 
 export const LINK_WALLET_SIGN_MESSAGE =
-  "Connected. Opening MetaMask again to sign the link request — approve it there, then come back to this tab.";
+  "Connected. Tap “Sign in MetaMask” below to sign the link request there, then come back to this tab.";
 
 export const LINK_WALLET_SUCCESS_MESSAGE =
   "Wallet linked to this account. It now appears under Your wallets.";

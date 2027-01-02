@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowRight, Fingerprint, Loader2, Mail, Wallet } from "lucide-react";
 import { CoinbaseIcon, GoogleIcon, MetaMaskIcon, WalletConnectIcon } from "@/components/ui/brand-icons";
 import { useWallet } from "@/components/account/wallet-provider";
@@ -20,13 +20,17 @@ export function WalletButtons({
   // of idle-preloading it for every browse-only visitor.
   useEffect(() => { preloadPrivy(); }, [preloadPrivy]);
   const [clicked, setClicked] = useState<string | null>(null);
-  const [inApp] = useState(() =>
-    typeof window === "undefined"
-      ? null
-      : detectInAppBrowser(
-          window.navigator.userAgent,
-          (window as Window & { ethereum?: { isMetaMask?: unknown } }).ethereum,
-        ));
+  // useSyncExternalStore, not a window-reading useState initializer:
+  // the server renders null, and a different first client render is a
+  // hydration mismatch that can break the whole sign-in panel.
+  const inApp = useSyncExternalStore(
+    () => () => {},
+    () => detectInAppBrowser(
+      window.navigator.userAgent,
+      (window as Window & { ethereum?: { isMetaMask?: unknown } }).ethereum,
+    ),
+    () => null,
+  );
   const blocked = googlePasskeyBlockedInApp(inApp);
 
   async function choose(id: string) {

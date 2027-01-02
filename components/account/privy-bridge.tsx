@@ -61,6 +61,7 @@ import {
   shouldCreateEmbeddedWallet,
 } from "@/lib/wallet/account-wallet";
 import {
+  LINK_WALLET_APPROVE_MESSAGE,
   LINK_WALLET_OPENING_MESSAGE,
   LINK_WALLET_SIGN_MESSAGE,
   LINK_WALLET_SUCCESS_MESSAGE,
@@ -105,6 +106,12 @@ export type PrivyControls = {
   linkError: string | null;
   /** In-progress / success link status, plain-language; null when none. */
   linkStatus: string | null;
+  /**
+   * Tap-to-open wallet action for mobile linking. iOS Safari does not
+   * open apps for JavaScript-triggered universal-link redirects, so
+   * the pairing/sign deep link must be a real anchor the user taps.
+   */
+  linkAction: { label: string; href: string } | null;
   /** Every wallet on the account (embedded, linked external, Bitcoin). */
   accountWallets: AccountWalletSummary[];
   /** Create a NEW additional embedded wallet and make it active. */
@@ -178,13 +185,13 @@ const supportedChains = EVM_CHAINS.map(privyChain);
 const baseChain = supportedChains[0];
 
 /** Reject if Privy's wallet plumbing hangs, so the UI can offer a retry. */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms: number, message?: string): Promise<T> {
   let timer = 0;
   return Promise.race([
     promise,
     new Promise<never>((_resolve, reject) => {
       timer = window.setTimeout(
-        () => reject(new Error("Your email wallet took too long to load. Tap Continue again to retry.")),
+        () => reject(new Error(message ?? "Your email wallet took too long to load. Tap Continue again to retry.")),
         ms,
       );
     }),
@@ -195,6 +202,8 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
   const { ready, authenticated, logout, createWallet, user } = usePrivy();
   const [linkError, setLinkError] = useState<string | null>(null);
   const [linkStatus, setLinkStatus] = useState<string | null>(null);
+  const [linkAction, setLinkAction] = useState<{ label: string; href: string } | null>(null);
+  const linkInFlight = useRef(false);
   // Wallet linking can hang in Privy's modal ("Waiting for MetaMask")
   // when the wallet app never answers. Never trap the user there:
   // after the timeout, surface how to escape and retry. Success or a
@@ -208,8 +217,8 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
   }, []);
   useEffect(() => clearLinkWalletTimer, [clearLinkWalletTimer]);
   const link = useLinkAccount({
-    onSuccess: () => { clearLinkWalletTimer(); setLinkError(null); },
-    onError: (error) => { clearLinkWalletTimer(); setLinkError(linkErrorMessage(error, "Linking that account")); },
+    onSuccess: () => { clearLinkWalletTimer(); setLinkError(null); setLinkStatus(LINK_WALLET_SUCCESS_MESSAGE); setLinkAction(null); },
+    onError: (error) => { clearLinkWalletTimer(); setLinkStatus(null); setLinkAction(null); setLinkError(linkErrorMessage(error, "Linking that account")); },
   });
   const { linkPasskey, linkEmail, linkGoogle, linkWallet } = link;
   const { generateSiweMessage, linkWithSiwe } = useLinkWithSiwe();
@@ -481,13 +490,16 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
       linkedAccounts: JSON.parse(linkedAccountsKey) as LinkedAccountSummary[],
       linkError,
       linkStatus,
+      linkAction,
       linkAccount: (kind: LinkAccountKind) => {
         if (!authenticated) {
           setLinkError("Sign in with your account wallet first, then link another sign-in method.");
           return;
         }
+        if (kind === "wallet" && linkInFlight.current) return;
         setLinkError(null);
         setLinkStatus(null);
+        setLinkAction(null);
         try {
           if (kind === "email") linkEmail();
           else if (kind === "google") linkGoogle();
@@ -498,25 +510,34 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
               (window as Window & { ethereum?: unknown }).ethereum),
           })) {
             // iOS/Android Safari: Privy's modal never pops MetaMask
-            // open ("Waiting for MetaMask" forever). Pair over
-            // WalletConnect ourselves and deep-link the pairing URI
-            // straight into MetaMask so its approval popup appears,
-            // then sign Privy's SIWE message there and link headlessly.
+            // open ("Waiting for MetaMask" forever), and iOS does not
+            // open apps for JavaScript-triggered universal-link
+            // redirects either — a window.location deep link silently
+            // goes nowhere on the device. Pair over WalletConnect
+            // ourselves and surface the pairing URI as a real anchor
+            // the user taps (a user gesture opens MetaMask's approval
+            // popup), then sign Privy's SIWE message there the same
+            // way and link headlessly. Immediate status on tap, an
+            // in-flight guard, and a hard timeout: never a dead button.
+            linkInFlight.current = true;
+            setLinkStatus(LINK_WALLET_OPENING_MESSAGE);
             void (async () => {
               try {
-                setLinkStatus(LINK_WALLET_OPENING_MESSAGE);
                 const projectId =
                   process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID ||
                   "399fb0ee03b4e2afa8d1682f56a11788";
-                const session = await connectWalletConnect(
+                const session = await withTimeout(connectWalletConnect(
                   projectId,
                   false,
                   (uri) => {
                     const deepLink = metamaskWalletConnectDeepLink(uri);
-                    if (deepLink) window.location.href = deepLink;
+                    if (deepLink) {
+                      setLinkStatus(LINK_WALLET_APPROVE_MESSAGE);
+                      setLinkAction({ label: "Approve in MetaMask", href: deepLink });
+                    }
                   },
                   { promptSwitchToBase: false },
-                );
+                ), LINK_WALLET_TIMEOUT_MS, LINK_WALLET_TIMEOUT_MESSAGE);
                 if (!session) throw new Error("MetaMask did not provide an account.");
                 const chainId = "eip155:" + BASE_CHAIN_ID;
                 const message = await generateSiweMessage({
@@ -524,16 +545,11 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
                   chainId,
                 });
                 setLinkStatus(LINK_WALLET_SIGN_MESSAGE);
-                const signaturePromise = session.provider.request({
+                setLinkAction({ label: "Sign in MetaMask", href: METAMASK_APP_LINK });
+                const signature = await withTimeout(session.provider.request({
                   method: "personal_sign",
                   params: [personalSignMessageHex(message), session.address],
-                });
-                // Give the request a beat to reach the relay, then
-                // pop MetaMask open so its sign popup is in front.
-                window.setTimeout(() => {
-                  window.location.href = METAMASK_APP_LINK;
-                }, 600);
-                const signature = await signaturePromise;
+                }), LINK_WALLET_TIMEOUT_MS, LINK_WALLET_TIMEOUT_MESSAGE);
                 if (typeof signature !== "string" || !signature) {
                   throw new Error("MetaMask did not return a signature.");
                 }
@@ -544,17 +560,23 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
                   walletClientType: "metamask",
                   connectorType: "wallet_connect_v2",
                 });
+                setLinkAction(null);
                 setLinkStatus(LINK_WALLET_SUCCESS_MESSAGE);
               } catch (error) {
+                setLinkAction(null);
                 setLinkStatus(null);
                 setLinkError(linkErrorMessage(error, "Linking that wallet"));
+              } finally {
+                linkInFlight.current = false;
               }
             })();
           } else {
+            setLinkStatus("Opening the wallet link prompt… approve it in your wallet app.");
             linkWallet();
             clearLinkWalletTimer();
             linkWalletTimer.current = window.setTimeout(() => {
               linkWalletTimer.current = null;
+              setLinkStatus(null);
               setLinkError(LINK_WALLET_TIMEOUT_MESSAGE);
             }, LINK_WALLET_TIMEOUT_MS);
           }
@@ -641,7 +663,7 @@ function PrivySync({ onControls, onSession, onLoginError }: Omit<PrivyBridgeProp
         await exportExtendedWallet({ address: address || bitcoinAddress });
       },
     });
-  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, attemptCreateBitcoinWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, linkStatus, generateSiweMessage, linkWithSiwe, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash, clearLinkWalletTimer, accountWalletsKey, createWallet, savePreferred, wallets, signupWithPasskey, loginWithPasskey, onLoginError]);
+  }, [ready, authenticated, embedded, bitcoinAddress, bitcoinPublicKey, bitcoinUnavailable, hasLinkedEmbedded, login, logout, onControls, attemptCreateWallet, attemptCreateBitcoinWallet, linkEmail, linkGoogle, linkWallet, linkPasskey, hasPasskey, linkedAccountsKey, linkError, linkStatus, linkAction, generateSiweMessage, linkWithSiwe, unlinkEmail, unlinkOAuth, unlinkPasskey, unlinkWallet, exportWallet, exportExtendedWallet, signRawHash, clearLinkWalletTimer, accountWalletsKey, createWallet, savePreferred, wallets, signupWithPasskey, loginWithPasskey, onLoginError]);
 
   useEffect(() => () => onControls(null), [onControls]);
 

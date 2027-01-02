@@ -59,7 +59,7 @@ import {
 import { CURATED_TOKENS } from "@/lib/tokens";
 import { priceFor, useTokenPrices } from "@/lib/token-prices";
 import { LivePrice } from "@/components/market/live-price";
-import { amountExceedsBalance, formatExecutionDuration, percentOfBalance, sanitizeAmountInput, tokenUsdPrice, usdForAmount } from "@/lib/market/trade-interface";
+import { amountExceedsBalance, formatExecutionDuration, maxSpendableAmount, percentOfBalance, sanitizeAmountInput, tokenUsdPrice, usdForAmount } from "@/lib/market/trade-interface";
 import { formatBtc, readBitcoinBalance } from "@/lib/wallet/multichain";
 import {
   bitcoinKeyMatchesAddress,
@@ -1377,6 +1377,31 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
     })();
     return () => { cancelled = true; };
   }, [picker, account, pickerTokens, bitcoinAddress]);
+  // Max on a native token / BTC must leave room for gas / network
+  // fee paid from the same balance, or signing always fails.
+  const fillPercent = async (pct: number) => {
+    if (fromBalanceRaw === null) return;
+    setFailure(""); invalidateQuote();
+    if (pct < 100) { setAmount(percentOfBalance(fromBalanceRaw, pct, from.decimals)); return; }
+    let reserve = 0n;
+    try {
+      if (from.chainId === BITCOIN_CHAIN_ID) {
+        const { fetchBitcoinFeeRates } = await import("@/lib/wallet/bitcoin-actions");
+        const rates = await fetchBitcoinFeeRates();
+        reserve = BigInt(Math.ceil(250 * rates.halfHour)); // ~250 vB route tx
+      } else if (isNativeAsset(from.chainId, from.address)) {
+        const feeData = await getChainProvider(from.chainId).getFeeData();
+        const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
+        if (gasPrice) reserve = 500_000n * gasPrice;
+      }
+    } catch { reserve = 0n; }
+    const max = maxSpendableAmount(fromBalanceRaw, reserve, from.decimals);
+    if (max === "0") { setFailure("Balance does not cover the amount plus " + fromChainName + " gas."); return; }
+    setAmount(max);
+    if (reserve === 0n && (from.chainId === BITCOIN_CHAIN_ID || isNativeAsset(from.chainId, from.address))) {
+      setFailure("Max filled with the full balance; gas is paid from the same balance, so reduce slightly if signing fails.");
+    }
+  };
   const shortChainName = (id: number) => id === BITCOIN_CHAIN_ID ? "Bitcoin" : evmChainById(id)?.short ?? chainNameForId(id);
   const fromNativeSymbol = from.chainId === BITCOIN_CHAIN_ID ? "BTC" : evmChainById(from.chainId)?.nativeSymbol ?? "ETH";
 
@@ -1435,7 +1460,7 @@ export function BaseTokenMarket({ presetToSymbol, hideAssets = false }: { preset
             {account && fromBalanceRaw !== null && fromBalanceRaw > 0n ? (
               <span className="ml-auto inline-flex gap-1">
                 {[25, 50, 75, 100].map((pct) => (
-                  <button key={pct} type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => { setAmount(percentOfBalance(fromBalanceRaw, pct, from.decimals)); setFailure(""); invalidateQuote(); }} className="min-h-8 rounded-full border border-line px-2.5 text-[10.5px] text-mute hover:border-line-strong hover:text-paper disabled:opacity-50">{pct === 100 ? "Max" : pct + "%"}</button>
+                  <button key={pct} type="button" disabled={busy || Boolean(unknownOutcome)} onClick={() => { void fillPercent(pct); }} className="min-h-8 rounded-full border border-line px-2.5 text-[10.5px] text-mute hover:border-line-strong hover:text-paper disabled:opacity-50">{pct === 100 ? "Max" : pct + "%"}</button>
                 ))}
               </span>
             ) : null}

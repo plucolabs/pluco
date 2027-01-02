@@ -37,7 +37,7 @@ export default function ConnectPage() {
               ["One account for collecting and creating", "Your wallet is your PLUCO account. The same account collects and creates at will — launch, mint, sell and use Creator Studio with no separate signup, no role and no approval step. Browsing needs no sign-in; buying, selling and creating ask for a wallet sign-in so the transaction can be signed."],
               ["Check the domain first", `The official PLUCO site is ${SITE_ORIGIN.replace("https://", "")}. Lookalike domains are a common scam: check the address bar before connecting or signing, and never enter a seed phrase on any website — PLUCO will never ask for one.`],
             ].map(([title, body], index) => (
-              <div key={title} className="grid grid-cols-[36px_1fr] gap-4 border-b border-line py-5">
+              <div key={title} className="grid grid-cols-[36px_minmax(0,1fr)] gap-4 border-b border-line py-5">
                 <span className="num pt-1 text-[11px] tracking-[.16em] text-faint">{String(index + 1).padStart(2, "0")}</span>
                 <div>
                   <h3 className="text-[15px]">{title}</h3>

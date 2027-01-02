@@ -101,7 +101,7 @@ export default function LegalPage() {
           {sections.map((s, i) => (
             <div
               key={s.h}
-              className="grid grid-cols-[36px_1fr] gap-3 border-b border-line py-5 sm:grid-cols-[48px_1fr] sm:gap-4 sm:py-6"
+              className="grid grid-cols-[36px_minmax(0,1fr)] gap-3 border-b border-line py-5 sm:grid-cols-[48px_minmax(0,1fr)] sm:gap-4 sm:py-6"
             >
               <span className="num text-[11px] tracking-[.18em] text-faint">
                 {String(i + 1).padStart(2, "0")}

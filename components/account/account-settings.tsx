@@ -27,7 +27,7 @@ const KIND_LABEL: Record<LinkedAccountSummary["kind"], string> = {
 };
 
 export function AccountSettings() {
-  const { account, isEmbeddedWallet, linkedAccounts, linkError, linkStatus, linkAccount, unlinkAccount, accountWallets, createAdditionalWallet, setActiveWallet } = useWallet();
+  const { account, isEmbeddedWallet, linkedAccounts, linkError, linkStatus, linkAction, linkAccount, unlinkAccount, accountWallets, createAdditionalWallet, setActiveWallet } = useWallet();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -207,8 +207,13 @@ export function AccountSettings() {
           {busyId === "create-wallet" ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
           Create new wallet
         </button>
-        <button type="button" className={linkButton} onClick={() => linkAccount("wallet")}>
-          <Wallet size={13} aria-hidden="true" /> Link / import existing wallet
+        <button type="button" className={linkButton + " disabled:opacity-50"}
+          disabled={Boolean(linkStatus && !linkStatus.startsWith("Wallet linked"))}
+          onClick={() => { setNotice(null); setFailure(null); linkAccount("wallet"); }}>
+          {linkStatus && !linkStatus.startsWith("Wallet linked")
+            ? <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+            : <Wallet size={13} aria-hidden="true" />}
+          Link / import existing wallet
         </button>
         {metamaskLink ? (
           <a className={linkButton} href={metamaskLink}>
@@ -216,6 +221,17 @@ export function AccountSettings() {
           </a>
         ) : null}
       </div>
+      {/* Link progress + the tap-to-open MetaMask action live directly
+          under the button: on a phone, status rendered at the bottom
+          of this panel is off-screen and the tap looks dead. */}
+      {linkStatus ? <p role="status" className="mt-3 text-[12px] leading-5 text-body">{linkStatus}</p> : null}
+      {linkAction ? (
+        <a href={linkAction.href}
+          className="btn mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 text-[13px] sm:w-auto">
+          <MetaMaskIcon size={16} /> {linkAction.label}
+        </a>
+      ) : null}
+      {linkError ? <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{linkError}</p> : null}
 
       {linkedAccounts.length ? (
         <ul className="mt-4 divide-y divide-line rounded-xl border border-line bg-ink px-4">
@@ -294,8 +310,6 @@ export function AccountSettings() {
         Linking MetaMask on your phone opens the MetaMask app to approve the connection, then again to sign — keep it installed and unlocked, and come back to this tab after each approval.
       </p>
 
-      {linkStatus ? <p role="status" className="mt-3 text-[12px] leading-5 text-body">{linkStatus}</p> : null}
-      {linkError ? <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{linkError}</p> : null}
       {failure ? <p role="alert" className="mt-3 text-[12px] leading-5 text-gold">{failure}</p> : null}
       {notice ? <p role="status" className="mt-3 text-[12px] leading-5 text-body">{notice}</p> : null}
     </div>

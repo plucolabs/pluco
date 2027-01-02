@@ -94,7 +94,7 @@ export function getAvatarPhoto(address: string): string | null {
   if (!address || typeof window === "undefined") return null;
   try {
     const value = window.localStorage.getItem(mosaicPhotoKey(address));
-    return value && value.startsWith("data:image/") ? value : null;
+    return value && /^data:image\/(jpeg|png|webp);base64,/.test(value) ? value : null;
   } catch { return null; }
 }
 export function setAvatarPhoto(address: string, dataUrl: string | null): boolean {
@@ -108,14 +108,24 @@ export function setAvatarPhoto(address: string, dataUrl: string | null): boolean
 }
 /** Resize an uploaded image file to a square 256px JPEG data URL. */
 export async function photoFileToDataUrl(file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
+  if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
+    throw new Error("Choose a photo image file (PNG, JPEG, WebP…).");
+  }
+  if (file.size > 15 * 1024 * 1024) throw new Error("That photo is over 15 MB. Choose a smaller one.");
   const bitmap = await createImageBitmap(file);
-  const size = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = size; canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Photo could not be processed on this device.");
-  const side = Math.min(bitmap.width, bitmap.height);
-  ctx.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);
-  return canvas.toDataURL("image/jpeg", 0.85);
+  try {
+    if (bitmap.width * bitmap.height > 80_000_000) {
+      throw new Error("That photo is too large to process on this device. Choose a smaller one.");
+    }
+    const size = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Photo could not be processed on this device.");
+    const side = Math.min(bitmap.width, bitmap.height);
+    ctx.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);
+    return canvas.toDataURL("image/jpeg", 0.85);
+  } finally {
+    bitmap.close();
+  }
 }

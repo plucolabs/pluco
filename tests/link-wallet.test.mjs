@@ -68,7 +68,9 @@ test("mobile link deep-links the WalletConnect URI into MetaMask popup", () => {
   assert.match(bridge, /shouldUseMetaMaskDeepLinkLink/);
   assert.match(bridge, /connectWalletConnect\(\s*projectId,\s*false,/);
   assert.match(bridge, /metamaskWalletConnectDeepLink\(uri\)/);
-  assert.match(bridge, /window\.location\.href = deepLink/);
+  // Tap anchor, not a JS redirect: iOS blocks JS universal links.
+  assert.match(bridge, /setLinkAction\(\{ label: "Approve in MetaMask", href: deepLink \}\)/);
+  assert.doesNotMatch(bridge, /window\.location\.href = deepLink/);
   assert.match(bridge, /generateSiweMessage/);
   assert.match(bridge, /personal_sign/);
   assert.match(bridge, /linkWithSiwe\(\{/);
