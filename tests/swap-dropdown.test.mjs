@@ -17,12 +17,13 @@ test("no all-assets grid listing; browse via dropdown picker", () => {
   assert.doesNotMatch(src, /Show all .* assets/);
   assert.doesNotMatch(src, /curatedUi/);
   assert.match(src, /Browse tokens/);
-  assert.match(src, /slice\(0, 40\)/);
+  assert.match(src, /slice\(0, 100\)/);
 });
 
 test("flip works both ways including Bitcoin", () => {
   assert.doesNotMatch(src, /to\.chainId !== BITCOIN_CHAIN_ID\) \{ setFrom\(to\)/);
-  assert.match(src, /if \(to\) \{ setFrom\(to\); setTo\(from\)/);
+  assert.match(src, /if \(to\) \{ const carried = quote/);
+  assert.match(src, /setFrom\(to\); setTo\(from\)/);
 });
 
 test("quote details show rate and PLUCO fee disclosure", () => {

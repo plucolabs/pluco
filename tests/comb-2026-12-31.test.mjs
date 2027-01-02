@@ -20,9 +20,10 @@ test("swap quoting waits for fee config (no fee-free quote disclosed as fee-incl
   assert.match(swap, /applyLifiFeeParams\(params, lifiFeeEnabled === true\)/);
 });
 
-test("flip clears amount across assets", () => {
+test("flip carries quoted output across assets (never a stale amount)", () => {
   const swap = read("components/market/multi-chain-token-market.tsx");
-  assert.match(swap, /setFrom\(to\); setTo\(from\); setAmount\(""\)/);
+  assert.match(swap, /const carried = quote \? formatUnits\(BigInt\(quote\.estimate\.toAmount\)/);
+  assert.match(swap, /setFrom\(to\); setTo\(from\); setAmount\(sanitizeAmountInput\(carried, to\.decimals\)\)/);
 });
 
 test("explore does not render empty state under results", () => {
