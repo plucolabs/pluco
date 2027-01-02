@@ -11,13 +11,13 @@
  */
 
 import { useState, useSyncExternalStore } from "react";
-import { Fingerprint, Loader2, Mail, Plus, ImagePlus, Shuffle, Trash2, Wallet } from "lucide-react";
+import { Fingerprint, Loader2, Mail, Plus, ImagePlus, Trash2, Wallet } from "lucide-react";
 import { GoogleIcon, MetaMaskIcon } from "@/components/ui/brand-icons";
 import { useWallet } from "@/components/account/wallet-provider";
 import { hasLinkedKind, type LinkedAccountSummary } from "@/lib/wallet/linked-accounts";
 import { metamaskDappDeepLink } from "@/lib/wallet/link-wallet";
 import { WalletAvatar } from "@/components/account/wallet-avatar";
-import { getAvatarPhoto, photoFileToDataUrl, setAvatarPhoto, shuffleMosaicSeed } from "@/lib/wallet/mosaic";
+import { getAvatarPhoto, photoFileToDataUrl, setAvatarPhoto } from "@/lib/wallet/mosaic";
 
 const KIND_LABEL: Record<LinkedAccountSummary["kind"], string> = {
   email: "Email",
@@ -163,13 +163,7 @@ export function AccountSettings() {
                     className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]">
                     <Trash2 size={13} aria-hidden="true" /> Remove photo
                   </button>
-                ) : (
-                  <button type="button" aria-label={"Shuffle avatar for " + wallet.label}
-                    onClick={() => { shuffleMosaicSeed(wallet.address); setNotice("Avatar shuffled. Your new mosaic is saved on this device."); }}
-                    className="btn-secondary inline-flex min-h-11 items-center gap-1.5 text-[12px]">
-                    <Shuffle size={13} aria-hidden="true" /> Shuffle avatar
-                  </button>
-                )}
+) : null}
                 {wallet.canSwitch && !wallet.active ? (
                   <button type="button" disabled={busyId !== null}
                     onClick={() => void switchWallet(wallet.address)}

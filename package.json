@@ -4,9 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/generate-logo-tile.mjs && next build",
     "start": "next start",
-    "build:workers": "opennextjs-cloudflare build",
+    "build:workers": "node scripts/generate-logo-tile.mjs && opennextjs-cloudflare build",
     "preview": "opennextjs-cloudflare preview",
     "deploy:workers": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "lint": "eslint .",

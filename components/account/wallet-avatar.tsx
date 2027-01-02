@@ -2,8 +2,8 @@
 
 /**
  * Account avatar: a randomly generated 5x5 mosaic, unique per
- * account/wallet and changeable by the user (shuffle in account
- * settings; seed persisted per address). It FILLS the circle edge
+ * account/wallet, generated once and permanent (seed persisted per
+ * address); only an uploaded profile photo replaces it. It FILLS the circle edge
  * to edge — the grid spans the full diameter and the round clip
  * cuts the corners, so there is never a square tile floating
  * inside a circle. No letters. Decorative: the account is named

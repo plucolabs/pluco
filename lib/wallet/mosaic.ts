@@ -1,11 +1,11 @@
 /**
  * Account mosaic avatar seeds.
  *
- * Each account/wallet gets a randomly generated seed the first time
- * its avatar renders on this device; the seed is persisted per
- * address so the mosaic is unique to that user and stable across
- * visits, and the user can shuffle it (a fresh random seed) from
- * account settings. No letters are ever drawn — pure mosaic.
+ * Each account/wallet gets a randomly generated seed ONCE, the first
+ * time its avatar renders; the seed is persisted per address so the
+ * mosaic is unique to that user and permanent — it is never
+ * regenerated or shuffled. The only way it changes is the owner
+ * uploading a profile photo. No letters — pure mosaic.
  */
 
 export const MOSAIC_EVENT = "pluco:mosaic-seed";
@@ -39,19 +39,6 @@ export function ensureMosaicSeed(address: string): string | null {
     if (isMosaicSeed(existing)) return existing.toLowerCase();
     const seed = randomMosaicSeed();
     window.localStorage.setItem(key, seed);
-    return seed;
-  } catch {
-    return null;
-  }
-}
-
-/** Replace the seed with a fresh random one and notify avatars. */
-export function shuffleMosaicSeed(address: string): string | null {
-  if (!address || typeof window === "undefined") return null;
-  try {
-    const seed = randomMosaicSeed();
-    window.localStorage.setItem(mosaicStorageKey(address), seed);
-    window.dispatchEvent(new CustomEvent(MOSAIC_EVENT, { detail: { address: address.toLowerCase(), seed } }));
     return seed;
   } catch {
     return null;

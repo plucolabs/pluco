@@ -34,7 +34,7 @@ test("mosaic cells fill 5x5 mirrored, no letters in avatar", () => {
   assert.match(settings, /Upload photo/);
   assert.match(settings, /Remove photo/);
   assert.match(settings, /photoFileToDataUrl/);
-  assert.match(settings, /shuffleMosaicSeed\(wallet\.address\)/);
+  assert.doesNotMatch(settings, /Shuffle avatar|shuffleMosaicSeed/);
 });
 
 test("owner percentages not editable and not prominent", () => {
